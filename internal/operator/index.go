@@ -43,6 +43,10 @@ type Record struct {
 	Task    string    `json:"task,omitempty"`
 	Name    string    `json:"name,omitempty"`
 	ReplyTo string    `json:"reply_to,omitempty"`
+	// Sys marks a record the operator side wrote about the conversation, such
+	// as "withdrawn". It is incoming (Dir "in") so an older reader shows it as
+	// a message; this reader never counts it as unread text.
+	Sys string `json:"sys,omitempty"`
 }
 
 // State is the parsed index.
@@ -97,7 +101,7 @@ func validRecord(r Record) bool {
 	case "read":
 		return true
 	case "msg":
-		return ValidAddress(r.ID) && (r.Dir == "in" || r.Dir == "out") && ValidAddress(r.Peer) && !r.At.IsZero()
+		return ValidAddress(r.ID) && (r.Dir == "in" || r.Dir == "out") && ValidAddress(r.Peer) && !r.At.IsZero() && (r.Sys == "" || (r.Dir == "in" && r.Sys == SysWithdrawn))
 	}
 	return false
 }
@@ -175,7 +179,23 @@ func (st *State) unread(thread string) int {
 		if r.Thread != thread {
 			continue
 		}
-		if seen >= st.read[thread] && r.Dir == "in" {
+		if seen >= st.read[thread] && r.Dir == "in" && r.Sys == "" {
+			n++
+		}
+		seen++
+	}
+	return n
+}
+
+// withdrawn returns the number of withdrawal notes in the thread indexed after
+// its last read marker.
+func (st *State) withdrawn(thread string) int {
+	n, seen := 0, 0
+	for _, r := range st.Messages {
+		if r.Thread != thread {
+			continue
+		}
+		if seen >= st.read[thread] && r.Sys == SysWithdrawn {
 			n++
 		}
 		seen++

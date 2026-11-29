@@ -11,7 +11,7 @@
     norm multi    20m agent:delta  Which test suites should run?
     norm text     15m agent:delta  What should the release be called?
 -- agent:epsilon  (1 open, 0 blocking)
-    norm confirm  10m agent:epsil~ [exp 7m] Rotate the staging logs now?
+    norm confirm  10m agent:epsil… [exp 7m] Rotate the staging logs now?
     fyi  notices   8m agent:zeta   (2) build 41 finished; tests are green
 
 

@@ -335,6 +335,8 @@ func TestOperatorKillSwitch(t *testing.T) {
 		{"operator", "dismiss", "ask-agent-one-x"},
 		{"operator", "send", "--to", "agent:one", "--text", "hi"},
 		{"operator", "list", "--format", "json"},
+		{"operator", "withdraw", "ask-agent-one-x", "--from", "agent:one", "--reason", "gone"},
+		{"operator", "listeners"},
 	}
 	modes := map[string]func(t *testing.T, stateRoot string){
 		"env":           func(t *testing.T, _ string) { t.Setenv("AKAGENT_OPERATOR", "off") },
@@ -393,6 +395,8 @@ func TestOperatorKillSwitch(t *testing.T) {
 				{"operator", "dismiss", "ask-agent-one-p"},
 				{"operator", "send", "--to", "agent:one", "--text", "hi"},
 				{"operator", "list"},
+				{"operator", "withdraw", "ask-agent-one-p", "--from", "agent:one"},
+				{"operator", "listeners"},
 				{"operator", "ask", "--from", "agent:one", "--type", "confirm", "--title", "more", "--dedupe", "q"},
 			} {
 				if r := runCommand(t, args); r.code != 1 || !strings.Contains(r.stdout, "category: disabled") {

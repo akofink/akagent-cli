@@ -1,0 +1,24 @@
+ akagent operator @akwin | open 1 | blocking 1 | fyi 0 | 15:00:30
+sent to Release notes writer: consumed (the receiver read it 10s ago)
+agent 11111111
+address
+workflow:v1:1111111111111111111111111111111111111111111111111111111111111111
+thread
+workflow:v1:1111111111111111111111111111111111111111111111111111111111111111
+name: derived from the address (no record names it)
+
+you  30s ago
+  hello
+
+
+
+
+
+
+
+
+
+
+
+
+Esc back  j/k PgUp/PgDn scroll  g/G top/bottom  m reply  ? help  q quit

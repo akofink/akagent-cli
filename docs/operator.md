@@ -50,6 +50,8 @@ akagent operator ask --from <addr> --type <confirm|poll|multi|text|provide|ack> 
     [--artifact <ref>] [--id <ask-id>] [--format toon|json]
 akagent operator [--once] [--refresh <1s..5m>]   # interactive on a terminal; the plain list with --once, a pipe, or --format
 akagent operator list [--format toon|json]        # the plain ranked list
+akagent operator withdraw <ask-id> --from <addr> [--reason <text>] [--format toon|json]   # agents: clear an ask that is no longer relevant
+akagent operator listeners [--format toon|json]   # who can hear a message: listening agents first, every row tagged
 akagent operator answer <ask-id> (--choice <key> | --choices <k,k> | --text <answer>) [--note <note>]
 akagent operator dismiss <ask-id> [--note <note>]
 akagent operator send --to <address> --text <message> [--reply-to <id>] [--id <id>]
@@ -98,6 +100,29 @@ This is a guard rail against accidents, not security: message senders and acknow
 There is no signing or verification in this version.
 The operator can run from an agent pane with `env -u AKAGENT_TASK_ID -u AKAGENT_EXECUTION_ID akagent operator answer ...`.
 
+### Withdraw
+
+An agent clears an ask that no longer matters, for example because the blocker is gone, so the operator is not left answering a stale question:
+
+```bash
+akagent operator withdraw ask-agent-one-pr123 --from agent:one --reason "the PR was closed"
+```
+
+`withdraw` is for agents and is allowed in dispatched-agent environments (unlike `answer`, `dismiss`, and `send`).
+It is refused with the usual structured `disabled` error when the kill switch is off, before anything is read or written.
+It sends `wd-<ask-id>` from the caller's `--from` address to the operator inbox with `--reply-to <ask-id>` and the body `akagent.withdraw/v1 {"ask":"<ask-id>","reason":"..."}` (the reason is optional, up to 1024 bytes).
+Nothing is ever sent back to the agent: the agent asked for it, and a `dis-` or `ans-` reply would look like a decision.
+
+The operator side closes the ask as `withdrawn` at its next refresh (any operator view, `operator list`, `threads`, or `thread` that may write does it): it records `withdrawn by <name>: <reason>` in the thread history of the asker, acknowledges the ask, and acknowledges the withdraw message.
+The ask therefore leaves the main queue at the next refresh. The thread history entry counts as `withdrawn N` in the interactive title bar until the thread is opened.
+A read-only view (agent environment) hides a withdrawn ask without closing it.
+If the operator answers or dismisses in the window between the agent's withdraw and that refresh, `answer` and `dismiss` report category `already_closed` with `withdrawn by sender` and send nothing to the agent.
+
+Results: `withdrawn` (queued for the operator view), `already_withdrawn` (an idempotent retry, with the same or a different reason; the first reason stands), `already_closed` (the ask was already answered, dismissed, or expired; nothing is sent), `not_found` (no such ask, or the id is not an ask), and `refused` (the caller's `--from` is not the ask's original sender).
+The same-sender check compares `--from` with the ask's sender, on the agent side and again on the operator side, so a forged `wd-` message from another address is ignored with a warning. It is a convention that prevents accidents, not security: any process can claim any address, like every other `from` field here.
+A withdrawn ask does not count toward the per-sender cap of five open asks.
+If the thread index cannot be written, the ask still closes and a warning says the history entry is missing.
+
 ### Dismiss
 
 `dismiss` closes an ask the operator will not answer, and the asker is told.
@@ -134,6 +159,43 @@ No process is signalled.
 The agent sees it only when its listener is armed (agent wake, for example a background `akagent message listen --inbox <addr>`) or when it next polls its inbox.
 An agent without a listener, or one that is not running, may not read it for a long time, and an unarmed agent never reads it at all.
 The confirmation `sent to <addr>` means the message was stored, not that anyone read it.
+
+### Listeners
+
+`operator listeners` prints the same candidates as the `M` picker, as TOON or JSON with full addresses, so scripts can find who can hear a message:
+
+```bash
+akagent operator listeners --format json
+```
+
+Every row is tagged `listening` or `no listener`, listening first (most recent heartbeat first), then the rest.
+`listening` means a live inbox receiver is registered on that exact address.
+`no listener` rows are the `task:<id>` convention entries (task records carry no inbox address) and finished or archived tasks with no live receiver: a message to them is stored but nothing reads it.
+A real agent listens on `workflow:v1:<64 hex characters>`; a message sent to its `task:<id>` convention address is never read.
+Fields: `name`, `tag`, `cli`, `age`, `where` (when known), `address`, `source` (`listener` or `task-convention`), `task`, `wake`, `wake_held`, `session`, `mode`, `why` (for no listener).
+
+#### What receiver discovery reads, and what it could not find
+
+Discovery is read-only and best effort; it never fails a command or the view.
+There is no stable cross-root listing CLI: `agent-workflow control` and `control-pilot` operate on one `--domain` at a time (`status`, `doctor --to`, `receipt --to --id`), so akagent reads the adapter's per-root receiver files directly. These files are the adapter's, not an akagent contract; unknown fields are ignored and a changed format degrades to "no listeners" plus a `malformed_receiver_files` count.
+
+- Where: `<state-home>/agent-workflow/v1/<install>/<domain-root>/receivers/<sha256(address)>/<generation>.json` (`$XDG_STATE_HOME`, default `~/.local/state`; `AKAGENT_WORKFLOW_STATE` overrides the `agent-workflow` directory). `workflow-root.json` next to `receivers/` names the host and the domain. A receiver file not touched for 10 minutes is not even read, because a live receiver rewrites it about every 20 seconds.
+- A receiver is `listening` only when its `state` is `ready`, its registration has not expired, it runs on this host, and its pid is alive. Otherwise it is `no listener` with the reason (`receiver process is gone`, `receiver registration expired`, `receiver unavailable`, `runs on another host`).
+- Wake: the receiver's `wake.state`. `ready` and `woke` mean an idle agent is signalled. Anything else (`unarmed`, `unsupported`, `gate_unavailable`, `deferred`, `busy_or_paused`, ...) is `wake_held`: the picker and compose screen say "agent may not see this until its next turn". A receiver with no wake state (Pi) omits the note.
+- Names, never invented: a receiver maps to an akagent task only when `sha256` of the compact JSON `[host, task, execution]` for an execution akagent holds equals the receiver's registered address (the formula the adapter uses), or when its CLI session id appears in an execution's session references. The task title is then the name. Otherwise the name is the CLI plus the first 8 characters of the session id, for example `Claude Code 8c33ee08`, and the CLI is `Claude Code`, `Codex`, `Pi`, or the raw client name. A receiver in a task domain whose address matches no known execution is not named after the task.
+- Where it runs: only when `hc` is installed and one of its live local terminals has the receiver's CLI process as its foreground process, shown as `hc t31 (dev / inbox)`. The receiver file itself carries no terminal, tmux pane, or herdr tab, and akagent does not guess one; where hc cannot tell, the field is empty. hc is queried at most every 30 seconds, with a 2 second timeout, and its absence is silent.
+- Delivery state (below) uses the adapter's `consumed/<sha256(address)>/<sha256(message-id)>.json` marker, which holds `consumed_at`; its absence only means the state stays `queued`.
+- Not found: any receiver registered by a different adapter or layout, receivers on other machines, and a stable machine-readable terminal or tab for a CLI session. The adapter root being absent (no adapter installed, or an isolated state home) is reported as `adapter_absent: true`, and the picker then shows only convention entries and addresses from threads and asks, all tagged `no listener`.
+
+#### Delivery state
+
+After `m` or `M` sends a message, the title area shows `sent to <name>: <state>` and keeps it up to date on every refresh for ten minutes:
+
+- `queued`: stored in the recipient's inbox, not read yet. A `no listener` recipient also says "nobody is listening, it will not be read"; a recipient whose wake is held says "agent may not see this until its next turn".
+- `consumed`: the receiver's adapter read it (the adapter wrote its `consumed` marker), with the age of that read.
+- `handled`: the recipient acknowledged it in the store, with the age of the acknowledgement.
+
+These are the same three states the adapter's receipts report separately. They come from the message store and the adapter marker, not from the agent's reply, so `handled` is the recipient's own acknowledgement.
 
 ### Threads
 
@@ -206,7 +268,7 @@ Never type a credential into an ask or answer.
 
 Bare `akagent operator` on a terminal opens the interactive view.
 It is plain Go over the same `Service` the CLI uses, with no new dependency and no model calls.
-`--once`, an explicit `--format`, a non-terminal stdout (a pipe or file), and every subcommand (`list`, `ask`, `answer`, `dismiss`, `send`, `ack-fyi`, `threads`, `thread`, `status`) keep their plain behavior, so scripts are unaffected.
+`--once`, an explicit `--format`, a non-terminal stdout (a pipe or file), and every subcommand (`list`, `ask`, `withdraw`, `answer`, `dismiss`, `send`, `ack-fyi`, `threads`, `thread`, `listeners`, `status`) keep their plain behavior, so scripts are unaffected.
 
 ```bash
 akagent operator                 # interactive on a terminal, list otherwise
@@ -236,8 +298,9 @@ It redraws on resize and polls the store on `--refresh`; `r` forces a refresh.
 | `A` | Acknowledge all fyi notices from the selected sender |
 | `d` | Snooze a non-blocking ask for 1 hour; local only, no answer is sent |
 | `x` | Dismiss the ask: the asker gets a `dismissed` reply. A blocking ask shows a one-line confirm; `Enter` confirms, any other key cancels |
-| `m` | Message the selected ask's sender (a plain note; the ask stays open). On a thread row, in the threads view, or inside a conversation it replies in that thread. With nothing selected it opens the recipient picker |
-| `M` | Message anyone: recipient picker (ranked by task status), then the prompt; selecting starts or continues a thread |
+| `m` | Reply to the selected ask's sender. The screen says `Replying to <name> about: <ask title>`, the address, and whether anything is listening; it is a plain note and the ask stays open. On a thread row, in the threads view, or inside a conversation it replies in that thread. With nothing selected it opens the recipient picker |
+| `M` | Message anyone: recipient picker (listening agents first, then no-listener entries), then the prompt; selecting starts or continues a thread |
+| `R` | Restart into a newer installed `akagent` (the title bar shows `UPDATED: R restarts` and a line says `updated: press R to restart`) |
 | `g` | Cycle grouping: flat, by sender, by task |
 | `r` | Refresh now |
 | `?` | Help |
@@ -260,13 +323,13 @@ Rules worth knowing:
 All multi-line or long text wraps at the pane width on word boundaries, with a hard wrap for a token longer than a line, and it never splits a double-width character (widths come from the same table as the rest of the view). Control, escape, and invisible formatting characters render as `?`.
 The ask detail (title, detail, options, notes), conversations, and the compose draft are shown in full; when they are longer than the pane, `PgUp`/`PgDn`, `g`/`G` and `j`/`k` scroll and the footer shows `[lines a-b of n]`.
 A conversation opens at its newest message and keeps following new ones until you scroll up; `G` follows again.
-The list shows one-line previews: an ask title ends with `~` when cut, a thread preview ends with an ellipsis (`…`); open the row to read the whole text.
+The list shows one-line previews: a long name, title, or preview ends with an ellipsis (`…`) at the pane width and never wraps onto a second row; open the row to read the whole text. Rows prefer short labels: an agent without a task record is `Claude Code 8c33ee08` rather than its 64 character address, which stays in the detail line and in `operator listeners`.
 The draft is shown wrapped under `draft:` and the prompt line keeps the end of it.
 
 ### Threads in the view
 
 The main list shows open asks first, then threads with unread messages (rows marked `thr`, `N new`), and a footer hint says how many threads have new messages.
-The title bar adds `unread N` when there are any.
+The title bar adds `unread N` when there are any, and `withdrawn N` for asks agents took back (see [Withdraw](#withdraw)) until the thread is opened; a withdrawn ask shows in the thread history as `withdrawn by <name>: <reason>`.
 `T` toggles the threads view: every conversation, newest activity first, with its readable name, unread count, last message preview and age.
 `Enter` opens the conversation (oldest first, newest at the bottom, new messages flagged `[new]`) and clears its unread marker; `m` replies in the thread; `Esc` goes back one level.
 A reply goes out inside an `akagent.msg/v1` envelope with the thread id and, when the last message came from the other side, with `--reply-to` of that message; the compose screen says whether it is a reply or a new thread. A note sent with `m` on an ask stays plain text with `reply-to` set to the ask.
@@ -278,30 +341,39 @@ Keystrokes: open an unread thread and reply with a short line is `T`, `Enter`, `
 
 ### Messaging an agent from the view
 
-`m` starts a message. With an ask selected (in the list or the detail) the recipient is that ask's sender and the message goes out with `--reply-to <ask-id>`, as a note that does not answer or close the ask.
-With no ask selected, or with `M`, a recipient picker opens first. It ranks candidates by akagent task status, each shown with its readable name and a status badge:
+`m` starts a message. With an ask selected (in the list or the detail) the recipient defaults to that ask's sender and the message goes out with `--reply-to <ask-id>`, as a note that does not answer or close the ask. The compose screen says so on screen:
 
-1. tasks with an active execution (badge `active`),
-2. tasks that are waiting or blocked (`waiting`, `blocked`),
-3. tasks finished, failed or stopped within the last 48 hours (`finished 3h` with the age),
-4. recent counterparties from threads and open asks, then recipients messaged this session,
-5. `t`, type an address.
+```text
+Replying to Release owner about: What should the release be called?
+address workflow:v1:3333...
+[listening] Claude Code, hc t7 (dev / ops)
+this note does not answer the ask; the ask stays open until you answer it
+```
 
-Discovery reads task manifests (at most 600), plus the executions of at most 60 open tasks, and shows at most 15 tasks; unreadable records are skipped, and the picker never fails the view.
-Task and execution records carry no inbox address, so a task entry uses the `task:<task-id>` address convention, and the picker footer says so; an agent may listen on a different address, and the last entry, `t` (type an address), always works.
+With no ask selected, or with `M`, a recipient picker opens first. Every row is tagged `[listening]` or `[no listener]` and shows the readable name, the CLI, the age of the receiver's heartbeat, and where it runs when known; the selected row's full address, session, and wake note are shown below the list.
+Listening agents sort first. The `task:<id>` convention entries, finished tasks, and recent counterparties nobody is registered for are `[no listener]` and sort last (see [Listeners](#listeners) for how listening is decided and what could not be discovered). The last entry, `t` (type an address), always works.
+
+Discovery reads the adapter's receiver files each refresh, and task manifests (at most 600, plus the executions of at most 60 open tasks, at most 15 tasks shown) when the picker opens; unreadable records are skipped, and the picker never fails the view.
 Selecting a recipient starts a thread: it continues the latest existing thread with that counterparty, otherwise a new thread keyed by the address, and the first message goes out in the `akagent.msg/v1` envelope with that thread id.
 Typing an address validates the format and shows the allowed characters before it accepts it.
 
 After the recipient, a one-line prompt appears: type the text, `Enter` sends, `Esc` cancels (from the address prompt it goes back to the picker).
 `Ctrl-J`, or a trailing backslash before `Enter`, inserts a newline; the prompt shows it as an arrow. The limit is 16384 bytes.
-The footer shows `sent to <addr>` after a successful send.
+Sending to a `[no listener]` recipient needs an explicit confirm after `Enter`: `nobody is listening; it will not be read. Send it anyway?`. `Enter` sends, any other key returns to the draft, which is kept. A listening agent needs no confirm.
+After a send the title area shows the delivery state from the store (`queued`, `consumed`, `handled`; see [Delivery state](#delivery-state)) and updates it on refresh, instead of a bare "sent".
 If the send fails (store offline, for example) the draft stays in the prompt with the reason, so it can be retried with `Enter`.
 If the kill switch is flipped while composing, the send is refused before the store is touched and the draft is dropped with the disabled screen.
 In a dispatched-agent environment `m`, `M` and `x` are refused like every other mutation.
 The list footer and `?` help show `m message`, and the empty screen says "m to message an agent".
 Delivery semantics and the trust model are those of [Send](#send).
 
-Keystrokes: dismissing the selected non-blocking ask is 1 (`x`), a blocking one is 2 (`x`, `Enter`); sending a one-line message to the selected ask's sender is `m`, the text, and `Enter`, so 2 plus the length of the text.
+Keystrokes: dismissing the selected non-blocking ask is 1 (`x`), a blocking one is 2 (`x`, `Enter`). Replying to the selected asker is `m`, the text, `Enter`: 2 plus the text (3 if nobody is listening on the asker's address, for the confirm). Sending a new message to the best listening agent through the picker is `M`, `1`, the text, `Enter`: 3 plus the text.
+
+### Restarting after an update
+
+When the view starts it records the build revision and the identity (modification time, inode, and size) of the installed `akagent` binary. When `akagent update` replaces that file while the view runs, the next poll shows `UPDATED: R restarts` in the title bar and `updated: press R to restart into the new akagent (running build <rev>)` under it. `?` shows the build revision the view started with.
+`R` restores the terminal (leaves the alternate screen, cooked mode) and then re-execs the installed binary with the same arguments, so the operator lands in the new build in the same shell, window, or tab. A pending draft is not carried over.
+If the new binary is missing or not executable, `R` stays in the view and says `cannot restart (...); quit and rerun akagent operator`. Without an update `R` says `no update found`. `--keys` scripted runs have no update detection, so their output stays deterministic and `R` is a no-op there.
 
 ### Kill switch and offline behavior in the view
 
@@ -323,9 +395,9 @@ An empty script prints the first screen.
 For example `akagent operator --keys 'j2' --size 80x24` moves down and answers the second ask's second option.
 
 Rendering is a pure function of the model and the size, so golden screens at 80x24 and 120x40 live in `internal/operator/tui/testdata` (regenerate with `go test ./internal/operator/tui -run Golden -update`).
-Wrapping, scrolling, thread grouping, the index bounds, names, and picker ranking have unit tests; threads, conversation, wrapped detail, scrolled, reply compose, picker with badges, and empty threads have goldens.
-Pseudo-terminal tests start the built binary on a real pty (keystrokes, resize, Ctrl-C and SIGTERM restore), tmux tests drive it on a private socket (`tmux -L`, skipped when tmux is absent), and both use a throwaway `XDG_STATE_HOME`.
+Wrapping, scrolling, thread grouping, the index bounds, names, picker ranking and tags, withdrawals, receiver discovery, delivery states, and restart detection have unit tests; threads, conversation, wrapped detail, scrolled, reply compose, the listening and no-listener picker, the no-listener confirm, the replying-to line, delivery states, the withdrawn count and history, and the update notice have goldens.
+Pseudo-terminal tests start the built binary on a real pty (keystrokes, resize, Ctrl-C and SIGTERM restore), tmux tests drive it on a private socket (`tmux -L`, skipped when tmux is absent), and both use a throwaway `XDG_STATE_HOME`. The restart test builds two binaries in a throwaway directory, replaces one by rename while the view runs, and presses `R`. A tmux test runs two views over one store: a withdraw or an answer makes the item disappear from the other view without errors, and concurrent writers to the thread index lose and duplicate no line.
 
 ## Reuse by a terminal UI
 
-The logic lives in `internal/operator` (`Service.Ask`, `List`, `Answer`, `AckFYI`, `Dismiss`, `Send`, `Threads`, `Thread`, `Ingest`, `Suggest`, `Rank`, `Neutralize`, `CheckSwitch`, `AgentEnvironment`) and takes a store and a clock; the interactive view in `internal/operator/tui` calls the same functions as the CLI.
+The logic lives in `internal/operator` (`Service.Ask`, `Withdraw`, `List`, `Answer`, `AckFYI`, `Dismiss`, `Send`, `Threads`, `Thread`, `Ingest`, `Suggest`, `Recipients`, `Delivery`, `ListenerFinder`, `Rank`, `Neutralize`, `CheckSwitch`, `AgentEnvironment`) and takes a store and a clock; the interactive view in `internal/operator/tui` calls the same functions as the CLI.

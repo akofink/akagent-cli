@@ -12,7 +12,7 @@ func (m *Model) SetSize(w, h int) { m.viewW, m.viewH = max(w, 20), max(h, 6) }
 
 // SetThreads installs the conversation list.
 func (m *Model) SetThreads(tl operator.ThreadList) {
-	m.Threads, m.ThreadUnread, m.ThreadWarn = tl.Threads, tl.Unread, ""
+	m.Threads, m.ThreadUnread, m.ThreadWarn, m.ThreadWithdrawn = tl.Threads, tl.Unread, "", tl.Withdrawn
 	if len(tl.Warnings) > 0 {
 		m.ThreadWarn = tl.Warnings[0]
 	}
@@ -30,9 +30,10 @@ func (m *Model) SetThread(v operator.ThreadView) {
 	prev := m.thr
 	m.thr = &v
 	if prev == nil || prev.Summary.ID != v.Summary.ID {
-		m.thrNew = v.Summary.Unread
+		m.thrNew, m.thrNewW = v.Summary.Unread, v.Summary.Withdrawn
 	} else {
 		m.thrNew += v.Summary.Unread
+		m.thrNewW += v.Summary.Withdrawn
 	}
 }
 
@@ -52,6 +53,19 @@ func (m *Model) unreadThreads() int {
 // nameOf returns the readable name of an address, falling back to a short
 // stable form derived from the address text.
 func (m *Model) nameOf(addr string) string {
+	live, isLive := m.live[addr]
+	if isLive && live.Name != "" && live.NameSource == "task" {
+		return live.Name
+	}
+	name := m.recordedName(addr)
+	if isLive && live.Name != "" && name == operator.FallbackName(addr) && strings.HasPrefix(name, "agent ") {
+		// Only an opaque address text is known: the CLI and session are better.
+		return live.Name
+	}
+	return name
+}
+
+func (m *Model) recordedName(addr string) string {
 	for _, it := range m.Items {
 		if it.From == addr && it.FromName != "" {
 			return it.FromName
@@ -192,13 +206,28 @@ func (m *Model) conversationLines(w int) []string {
 	// The newest thrNew incoming messages are flagged as new.
 	newFrom := len(v.Messages)
 	for i, seen := len(v.Messages)-1, 0; i >= 0 && seen < m.thrNew; i-- {
-		if v.Messages[i].Dir == "in" {
+		if v.Messages[i].Dir == "in" && v.Messages[i].Sys == "" {
 			newFrom = i
+			seen++
+		}
+	}
+	newSysFrom := len(v.Messages)
+	for i, seen := len(v.Messages)-1, 0; i >= 0 && seen < m.thrNewW; i-- {
+		if v.Messages[i].Sys != "" {
+			newSysFrom = i
 			seen++
 		}
 	}
 	for i, msg := range v.Messages {
 		lines = append(lines, "")
+		if msg.Sys != "" {
+			note := fmt.Sprintf("-- %s  %s ago", operator.Neutralize(msg.Text, 400), age(m.Now.Sub(msg.At)))
+			if i >= newSysFrom {
+				note += "  [new]"
+			}
+			lines = append(lines, wrapFull(note, w-1)...)
+			continue
+		}
 		who := "you"
 		if msg.Dir == "in" {
 			who = sum.Name.Display
@@ -242,8 +271,11 @@ func (m *Model) threadLine(t operator.ThreadSummary, selected bool, w int) strin
 		mark = "> "
 	}
 	badge := ""
-	if t.Unread > 0 {
+	switch {
+	case t.Unread > 0:
 		badge = fmt.Sprintf("%d new", t.Unread)
+	case t.Withdrawn > 0:
+		badge = fmt.Sprintf("%d wd", t.Withdrawn)
 	}
 	nameW := 18
 	if w >= 110 {
@@ -288,6 +320,8 @@ func (m *Model) keyThreads(k Key) {
 		m.message(row{}, false, true)
 	case k.Rune == 'q':
 		m.quit()
+	case k.Rune == 'R':
+		m.restart()
 	case k.Rune == 'r':
 		m.emit(Effect{Kind: EffRefresh})
 		m.Message = "refreshing"

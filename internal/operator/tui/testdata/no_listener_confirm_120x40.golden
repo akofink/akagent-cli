@@ -1,0 +1,40 @@
+ akagent operator @akwin | open 1 | blocking 1 | fyi 0 | 15:00:00
+Message to Build pipeline worker
+address task:build-ci
+[no listener] nobody is listening; it will not be read (you will confirm)
+new thread task:build-ci; sent in an akagent.msg/v1 envelope carrying the thread id
+16 of 16384 bytes
+draft:
+  is anyone there?_
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+nobody is listening; it will not be read. Send it anyway?
+Enter send anyway  any other key returns to your draft

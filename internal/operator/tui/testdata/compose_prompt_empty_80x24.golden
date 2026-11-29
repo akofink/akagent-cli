@@ -1,11 +1,11 @@
  akagent operator @akwin | open 10 | blocking 3 | fyi 2 | 15:00:00
-Message to agent:gamma (agent:gamma)
-note on ask ask-agent-gamma-logs (sent with reply-to; the ask stays open)
+Replying to agent:gamma about: Enable verbose logs for the soak test?
+address agent:gamma
+[no listener] nobody is listening; it will not be read (you will confirm)
+this note does not answer the ask; the ask stays open until you answer it
 0 of 16384 bytes; sent as plain text
 draft:
   _
-
-
 
 
 

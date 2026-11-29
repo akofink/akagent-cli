@@ -98,8 +98,12 @@ func (s *Service) Ask(in AskInput) (AskResult, error) {
 		return AskResult{}, err
 	}
 	var open []string
+	withdrawn := pendingWithdrawals(pending)
 	for _, m := range pending {
-		if m.From != in.From {
+		if m.From != in.From || isWithdrawText(m.Text) {
+			continue
+		}
+		if _, gone := withdrawn[m.ID]; gone {
 			continue
 		}
 		if e, ok := DecodeEnvelope(m.Text); ok && expired(e, s.now()) {
@@ -250,7 +254,18 @@ func (s *Service) List() (ListResult, error) {
 		}
 		reaped := 0
 		var live []store.Message
+		withdrawn := pendingWithdrawals(pending)
 		for _, m := range pending {
+			if wd, gone := withdrawn[m.ID]; gone && wd.From == m.From {
+				// Withdrawn by its sender and not yet closed by a refresh that
+				// may write (a read-only view never does): hide it.
+				total--
+				continue
+			}
+			if isWithdrawText(m.Text) {
+				total--
+				continue
+			}
 			if !isAskText(m.Text) {
 				// A thread message the index could not take (read-only view
 				// or an unwritable index): not an ask, never malformed.
@@ -362,7 +377,12 @@ func (s *Service) Answer(in AnswerInput) (AnswerResult, error) {
 		return AnswerResult{}, err
 	}
 	if m.AckedAt != nil {
-		return AnswerResult{}, &Error{Category: "already_closed", Message: "That ask is already answered or expired", Recovery: "Run `akagent operator list` for open asks"}
+		return AnswerResult{}, s.alreadyClosed(m)
+	}
+	if gone, werr := s.closeIfWithdrawn(m); werr != nil {
+		return AnswerResult{}, werr
+	} else if gone {
+		return AnswerResult{}, s.closedWithdrawn()
 	}
 	it := toItem(m)
 	if !it.Malformed && expired(it.Envelope, s.now()) {
@@ -522,7 +542,12 @@ func (s *Service) Dismiss(id, note string) (DismissResult, error) {
 		return DismissResult{}, err
 	}
 	if m.AckedAt != nil {
-		return DismissResult{}, &Error{Category: "already_closed", Message: "That ask is already answered or expired", Recovery: "Run `akagent operator list` for open asks"}
+		return DismissResult{}, s.alreadyClosed(m)
+	}
+	if gone, werr := s.closeIfWithdrawn(m); werr != nil {
+		return DismissResult{}, werr
+	} else if gone {
+		return DismissResult{}, s.closedWithdrawn()
 	}
 	it := toItem(m)
 	if !it.Malformed && expired(it.Envelope, s.now()) {

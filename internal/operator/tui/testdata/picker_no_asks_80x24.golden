@@ -1,5 +1,5 @@
  akagent operator @akwin | open 0 | blocking 0 | fyi 0 | 15:00:00
-Message which recipient? (starts or continues a thread)
+Message which recipient? (listening agents first; starts or continues a thread)
 
 > t type an address...
 

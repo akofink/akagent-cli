@@ -1,8 +1,9 @@
  akagent operator @akwin | open 10 | blocking 3 | fyi 2 | 15:00:00
-Message to agent:alpha (agent:alpha)
-note on ask ask-agent-alpha-merge (sent with reply-to; the ask stays open)
+Replying to agent:alpha about: Merge PR 123?
+address agent:alpha
+[no listener] nobody is listening; it will not be read (you will confirm)
+this note does not answer the ask; the ask stays open until you answer it
 13 of 16384 bytes; sent as plain text
-! not sent: boom
 draft:
   not delivered_
 
@@ -19,6 +20,5 @@ draft:
 
 
 
-
-message> not delivered_
-Enter send  Ctrl-J or trailing \ newline  Esc cancel
+nobody is listening; it will not be read. Send it anyway?
+Enter send anyway  any other key returns to your draft

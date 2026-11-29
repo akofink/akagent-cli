@@ -286,12 +286,13 @@ func TestDismissFromDetailConfirmsBlocking(t *testing.T) {
 func TestMessageToSelectedAskSender(t *testing.T) {
 	f := newFixture(t)
 	id := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Title: "Soft?", Dedupe: "s"})
+	f.live = []Recipient{{Addr: "agent:a", Name: "Agent A", NameSource: "task", CLI: "Claude Code"}}
 	s := f.session()
 	s.keys("m")
 	if s.M.Mode != ModeInput {
 		t.Fatalf("mode = %v", s.M.Mode)
 	}
-	mustContain(t, render(s, 80, 24), "Message to agent:a", "note on ask "+id, "message> _", "Esc cancel")
+	mustContain(t, render(s, 80, 24), "Replying to Agent A about: Soft?", "address agent:a", "[listening] Claude Code", "does not answer the ask", "message> _", "Esc cancel")
 	s.keys("please wait<Enter>")
 	msgs, err := f.st.PendingMessages("agent:a", 10)
 	if err != nil || len(msgs) != 1 {
@@ -304,7 +305,7 @@ func TestMessageToSelectedAskSender(t *testing.T) {
 	if f.acked(id) {
 		t.Fatal("a note must not close the ask")
 	}
-	mustContain(t, render(s, 80, 24), "sent to agent:a")
+	mustContain(t, render(s, 80, 24), "sent to Agent A: queued")
 }
 
 func TestComposePickerAndAddress(t *testing.T) {
@@ -312,6 +313,7 @@ func TestComposePickerAndAddress(t *testing.T) {
 	f.ask(2*time.Hour, "agent:old", operator.Envelope{Type: "confirm", Title: "Old?", Dedupe: "o"})
 	f.ask(time.Hour, "agent:new", operator.Envelope{Type: "confirm", Title: "New?", Dedupe: "n"})
 	f.recips = []Recipient{{Addr: "task:build", Label: "active task build"}, {Addr: "agent:new", Label: "dup"}}
+	f.live = []Recipient{{Addr: "agent:new", Name: "New agent", CLI: "Codex"}}
 	s := f.session()
 	s.keys("M")
 	if s.M.Mode != ModePick {
@@ -322,11 +324,15 @@ func TestComposePickerAndAddress(t *testing.T) {
 	for _, c := range cands {
 		addrs = append(addrs, c.Addr)
 	}
-	if strings.Join(addrs, ",") != "task:build,agent:new,agent:old," {
+	if strings.Join(addrs, ",") != "agent:new,task:build,agent:old," {
 		t.Fatalf("candidates = %v", addrs)
 	}
-	s.keys("1")
+	s.keys("2")
 	s.keys("hello<Enter>")
+	if s.M.Mode != ModeConfirm {
+		t.Fatal("a no-listener recipient needs an explicit confirm")
+	}
+	s.keys("<Enter>")
 	msgs, _ := f.st.PendingMessages("task:build", 10)
 	if env, ok := operator.DecodeMsg(msgs[0].Text); len(msgs) != 1 || msgs[0].ReplyTo != "" || !ok || env.Text != "hello" || env.Thread != "task:build" {
 		t.Fatalf("picked send = %+v", msgs)
@@ -340,7 +346,7 @@ func TestComposePickerAndAddress(t *testing.T) {
 	}
 	mustContain(t, render(s, 80, 24), "not a valid address (see the format above)")
 	s.M.input = ""
-	s.keys("agent:typed<Enter>x<Enter>")
+	s.keys("agent:typed<Enter>x<Enter><Enter>")
 	if msgs, _ := f.st.PendingMessages("agent:typed", 10); len(msgs) != 1 {
 		t.Fatal("typed address send failed")
 	}
@@ -367,6 +373,7 @@ func TestComposePickerAndAddress(t *testing.T) {
 func TestComposeNewlinesLimitAndCancel(t *testing.T) {
 	f := newFixture(t)
 	f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Title: "Soft?", Dedupe: "s"})
+	f.listen("agent:a")
 	s := f.session()
 	s.keys("mline one\\<Enter>line two<C-j>line three<Enter>")
 	msgs, _ := f.st.PendingMessages("agent:a", 10)
@@ -396,6 +403,7 @@ func TestComposeNewlinesLimitAndCancel(t *testing.T) {
 func TestComposeFailureKeepsDraft(t *testing.T) {
 	f := newFixture(t)
 	f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Title: "Soft?", Dedupe: "s"})
+	f.listen("agent:a")
 	s := f.session()
 	f.sendErr = errBoom
 	s.keys("mkeep me<Enter>")
@@ -412,6 +420,7 @@ func TestComposeFailureKeepsDraft(t *testing.T) {
 func TestComposeKillSwitchMidCompose(t *testing.T) {
 	f := newFixture(t)
 	f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Title: "Soft?", Dedupe: "s"})
+	f.listen("agent:a")
 	s := f.session()
 	s.keys("mhello")
 	f.sw = operator.SwitchState{Reason: "marker file /x/operator.disabled exists"}

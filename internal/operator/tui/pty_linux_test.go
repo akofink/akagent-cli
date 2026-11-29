@@ -250,6 +250,7 @@ func TestPtyPanicRestoresTerminal(t *testing.T) {
 func TestPtyComposeMessageAndDismiss(t *testing.T) {
 	sb := newSandbox(t)
 	ids := sb.seed()
+	sb.listen("agent:two")
 	pty := openPty(t, 80, 24)
 	cmd := pty.start(t, sb, "operator", "--refresh", "1s")
 	pty.waitFrame(t, "m message")
@@ -257,7 +258,7 @@ func TestPtyComposeMessageAndDismiss(t *testing.T) {
 	// Down to agent:two, then m, text, Enter.
 	pty.send("\x1b[B")
 	pty.send("m")
-	pty.waitFrame(t, "Message to agent:two")
+	pty.waitFrame(t, "Replying to agent:two")
 	pty.send("hello from pty")
 	pty.waitFrame(t, "message> hello from pty_")
 	pty.send("\r")
@@ -269,7 +270,7 @@ func TestPtyComposeMessageAndDismiss(t *testing.T) {
 
 	// Ctrl-J (a raw newline byte) adds a line instead of sending.
 	pty.send("m")
-	pty.waitFrame(t, "Message to agent:two")
+	pty.waitFrame(t, "Replying to agent:two")
 	pty.send("a\nb")
 	pty.waitFrame(t, "message> a\u21b5b_")
 	pty.send("\x1b")
@@ -292,11 +293,12 @@ func TestPtyComposeMessageAndDismiss(t *testing.T) {
 func TestPtyKillSwitchFlippedMidCompose(t *testing.T) {
 	sb := newSandbox(t)
 	sb.seed()
+	sb.listen("agent:one")
 	pty := openPty(t, 80, 24)
 	cmd := pty.start(t, sb, "operator", "--refresh", "1s")
 	pty.waitFrame(t, "m message")
 	pty.send("m")
-	pty.waitFrame(t, "Message to agent:one")
+	pty.waitFrame(t, "Replying to agent:one")
 	pty.send("secret plans")
 	marker := filepath.Join(sb.stateRoot(), "operator.disabled")
 	if err := os.WriteFile(marker, nil, 0o600); err != nil {
@@ -318,11 +320,12 @@ func TestPtyKillSwitchFlippedMidCompose(t *testing.T) {
 func TestPtyOfflineStoreKeepsDraft(t *testing.T) {
 	sb := newSandbox(t)
 	sb.seed()
+	sb.listen("agent:one")
 	pty := openPty(t, 80, 24)
 	cmd := pty.start(t, sb, "operator", "--refresh", "1s")
 	pty.waitFrame(t, "m message")
 	pty.send("m")
-	pty.waitFrame(t, "Message to agent:one")
+	pty.waitFrame(t, "Replying to agent:one")
 	pty.send("draft text")
 	// Make the message directory unwritable-by-type: replace it with a file.
 	msgs := filepath.Join(sb.stateRoot(), "messages")
