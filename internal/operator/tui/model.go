@@ -1134,15 +1134,6 @@ func (m *Model) Candidates() []Recipient {
 	return append(out, Recipient{Label: "type an address"})
 }
 
-func (m *Model) isDiscovered(addr string) bool {
-	for _, d := range m.discovered {
-		if d.Addr == addr {
-			return true
-		}
-	}
-	return false
-}
-
 func (m *Model) keyPick(k Key) {
 	cands := m.Candidates()
 	m.pickCur = min(max(m.pickCur, 0), len(cands)-1)
