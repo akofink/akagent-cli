@@ -562,12 +562,18 @@ type Recipient struct {
 	Mode           string
 	PID            int
 	AlsoRegistered []string
+	// Asked is when a task:<id> address last wrote to the operator, within AskedWindow.
+	Asked time.Time
 }
 
 // Tags for a recipient.
 const (
 	TagListening  = "listening"
 	TagNoListener = "no listener"
+	// TagAsked marks a task:<id> address that wrote to the operator within
+	// AskedWindow and has no registered receiver. Its agent is expected to read
+	// the answer from that inbox, so a message to it is not unreachable.
+	TagAsked = "asked"
 )
 
 // Recipients lists who a message can go to, listening agents first. Every entry
@@ -615,11 +621,29 @@ func (s *Service) Recipients(f *ListenerFinder) ([]Recipient, DiscoveryReport) {
 		}
 	}
 	var conv []Recipient
+	askers := s.RecentAskers()
 	for _, sg := range s.Suggest() {
 		if liveTasks[sg.Task] {
 			continue
 		}
-		conv = append(conv, Recipient{Addr: sg.Addr, Name: sg.Title, Tag: TagNoListener, Why: "task address convention; no registered receiver", Source: "task-convention", Task: sg.Task, Status: sg.Status, Tier: sg.Tier, At: sg.At})
+		r := Recipient{Addr: sg.Addr, Name: sg.Title, Tag: TagNoListener, Why: "task address convention; no registered receiver", Source: "task-convention", Task: sg.Task, Status: sg.Status, Tier: sg.Tier, At: sg.At}
+		if at, ok := askers[sg.Addr]; ok {
+			r.Tag, r.Asked, r.Why = TagAsked, at, "wrote to the operator recently; it reads its answer from this inbox"
+			delete(askers, sg.Addr)
+		}
+		conv = append(conv, r)
+	}
+	// An asker outside the ranked suggestions still counts as reachable.
+	extra := make([]string, 0, len(askers))
+	for addr := range askers {
+		extra = append(extra, addr)
+	}
+	sort.Strings(extra)
+	for _, addr := range extra {
+		if live := addresses[addr]; live {
+			continue
+		}
+		conv = append(conv, Recipient{Addr: addr, Name: NewNamer(s.Store).Resolve(addr, "", "").Display, Tag: TagAsked, Why: "wrote to the operator recently; it reads its answer from this inbox", Source: "task-convention", Task: strings.TrimPrefix(addr, "task:"), Asked: askers[addr], At: askers[addr]})
 	}
 	return append(out, conv...), rep
 }

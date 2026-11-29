@@ -381,6 +381,9 @@ func (m *Model) composeBody(w, avail int) []string {
 // agent may not see a message at once.
 func (m *Model) listenerLines(addr string, w int) []string {
 	l, ok := m.live[addr]
+	if at, asked := m.askedAt(addr); !ok && asked {
+		return wrapFull("["+TagAsked+"] no registered receiver, but it asked "+age(m.Now.Sub(at))+" ago and should read its inbox", w-1)
+	}
 	if !ok {
 		return wrapFull("["+TagNoListener+"] nobody is listening; it will not be read (you will confirm)", w-1)
 	}
@@ -417,6 +420,9 @@ func (m *Model) pickDetail(c Recipient, w, avail int) []string {
 		return nil
 	}
 	detail := append([]string{""}, wrap("address "+c.Addr, w, 7)...)
+	if c.Tag == TagAsked {
+		return append(detail, preview("asked "+age(m.Now.Sub(c.Asked))+" ago: no registered receiver, but it reads its answer from this inbox", w-1))
+	}
 	if c.Tag != TagListening {
 		why := c.Why
 		if why == "" {
@@ -500,6 +506,8 @@ func (m *Model) pickBody(w, avail int) []string {
 		switch {
 		case c.Tag == TagListening && !c.At.IsZero():
 			rest = append(rest, "seen "+age(m.Now.Sub(c.At)))
+		case c.Tag == TagAsked && !c.Asked.IsZero():
+			rest = append(rest, "asked "+age(m.Now.Sub(c.Asked))+" ago")
 		case c.Finished && !c.At.IsZero():
 			if c.Badge == "finished" {
 				rest = nil

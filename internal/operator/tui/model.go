@@ -100,12 +100,17 @@ type Recipient struct {
 	Session        string
 	Finished       bool
 	AlsoRegistered []string
+	// Asked is when a task:<id> address last wrote to the operator.
+	Asked time.Time
 }
 
 // Recipient tags.
 const (
 	TagListening  = "listening"
 	TagNoListener = "no listener"
+	// TagAsked is a task:<id> address with no registered receiver that wrote
+	// to the operator within operator.AskedWindow.
+	TagAsked = "asked"
 )
 
 // AddressHint explains the address format in the typed-address prompt.
@@ -180,7 +185,9 @@ type Model struct {
 	batchOf []operator.Item
 
 	// Compose and picker state.
-	discovered  []Recipient
+	discovered []Recipient
+	// asked is when each task:<id> address last wrote to the operator, from discovery.
+	asked       map[string]time.Time
 	sent        []string // recipients messaged this session, newest first
 	pickCur     int
 	pickAll     bool
@@ -264,7 +271,7 @@ func (m *Model) SetDisabled(reason string, now time.Time) {
 	m.Items, m.Banner, m.Notice, m.Warning = nil, "", "", ""
 	m.Mode = ModeList
 	m.input, m.draft, m.inputErr, m.msgTo, m.msgReply, m.confirmID = "", "", "", "", "", ""
-	m.discovered, m.live, m.sentLog, m.confirmKind = nil, nil, nil, ""
+	m.discovered, m.live, m.asked, m.sentLog, m.confirmKind = nil, nil, nil, nil, ""
 	m.ThreadWithdrawn = 0
 	m.Threads, m.ThreadUnread, m.ThreadWarn, m.thr, m.thrID, m.msgThread, m.msgTask = nil, 0, "", nil, "", "", ""
 }
@@ -1035,6 +1042,38 @@ func (m *Model) isListening(addr string) bool {
 	return ok
 }
 
+// askedAt returns when the task:<id> address addr last wrote to the operator
+// within operator.AskedWindow, from discovery or an open ask. Other addresses
+// are never asked: only a task address carries the inbox convention.
+func (m *Model) askedAt(addr string) (time.Time, bool) {
+	if !strings.HasPrefix(addr, "task:") {
+		return time.Time{}, false
+	}
+	var best time.Time
+	if at, ok := m.asked[addr]; ok {
+		best = at
+	}
+	for _, it := range m.Items {
+		if it.From == addr && it.CreatedAt.After(best) {
+			best = it.CreatedAt
+		}
+	}
+	if best.IsZero() || m.Now.Sub(best) > operator.AskedWindow {
+		return time.Time{}, false
+	}
+	return best, true
+}
+
+// reachable is true when a message to addr is expected to be read: a live
+// receiver is registered, or a task address wrote to the operator recently.
+func (m *Model) reachable(addr string) bool {
+	if m.isListening(addr) {
+		return true
+	}
+	_, ok := m.askedAt(addr)
+	return ok
+}
+
 // SetListening installs the live receivers seen on this poll.
 func (m *Model) SetListening(list []Recipient) {
 	m.live = map[string]Recipient{}
@@ -1062,7 +1101,11 @@ func (m *Model) AddRecipients(list []Recipient) {
 	if m.live == nil {
 		m.live = map[string]Recipient{}
 	}
+	m.asked = map[string]time.Time{}
 	for _, r := range list {
+		if !r.Asked.IsZero() && r.Addr != "" {
+			m.asked[r.Addr] = r.Asked
+		}
 		if r.Tag == TagListening && r.Addr != "" {
 			m.live[r.Addr] = r
 		}
@@ -1082,6 +1125,10 @@ func (m *Model) tagged(r Recipient) Recipient {
 			r.Name = l.Name
 		}
 		r.Tag = TagListening
+		return r
+	}
+	if at, ok := m.askedAt(r.Addr); ok {
+		r.Tag, r.Asked = TagAsked, at
 		return r
 	}
 	r.Tag = TagNoListener
@@ -1138,9 +1185,20 @@ func (m *Model) Candidates() []Recipient {
 	// Listening agents first, then everything nobody is listening on. The sort
 	// is stable, so each group keeps its discovery order.
 	sort.SliceStable(out, func(i, j int) bool {
-		return (out[i].Tag == TagListening) && (out[j].Tag != TagListening)
+		return tagRank(out[i].Tag) < tagRank(out[j].Tag)
 	})
 	return append(out, Recipient{Label: "type an address"})
+}
+
+// tagRank orders the picker: listening, then recently asked, then the rest.
+func tagRank(tag string) int {
+	switch tag {
+	case TagListening:
+		return 0
+	case TagAsked:
+		return 1
+	}
+	return 2
 }
 
 // pickerRows applies the display settings to the ranked candidates.
@@ -1152,7 +1210,7 @@ func (m *Model) pickerRows() (rows []Recipient, hiddenFinished, hiddenOther int)
 			rows = append(rows, r)
 			continue
 		}
-		if !m.pickAll && r.Tag != TagListening {
+		if !m.pickAll && r.Tag != TagListening && r.Tag != TagAsked {
 			switch {
 			case !r.Finished:
 				hiddenOther++
@@ -1309,7 +1367,7 @@ func (m *Model) finishCompose() {
 		return
 	}
 	in := operator.SendInput{To: m.msgTo, Text: text, ReplyTo: m.msgReply, Thread: m.msgThread, Task: m.msgTask}
-	if !m.isListening(m.msgTo) {
+	if !m.reachable(m.msgTo) {
 		// Nobody is registered to read this address: the operator must say so.
 		// The draft stays in the prompt if they back out.
 		m.confirmKind, m.pendingSend, m.inputErr = "send", in, ""
@@ -1389,7 +1447,7 @@ func (m *Model) restart() {
 func (m *Model) SentIn(to, thread string) {
 	m.draft, m.inputErr = "", ""
 	m.Message = "sent to " + m.nameOf(to)
-	if !m.isListening(to) {
+	if !m.reachable(to) {
 		m.Message += " (nobody is listening; it will not be read)"
 	}
 	if thread != "" && m.Mode != ModeThread {
