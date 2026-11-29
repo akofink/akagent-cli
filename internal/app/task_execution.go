@@ -429,3 +429,28 @@ func parseExecutionCreate(args []string) (lifecycle.ExecutionRequest, bool) {
 	}
 	return request, request.Target != ""
 }
+
+// bindHC (used only by `task begin`) records the owning hc terminal when the
+// caller runs in one without a tmux pane. It reads `hc get --json` for the
+// caller's own terminal; any failure or a non-live terminal leaves the
+// execution unbound, which keeps `pane_unbound`.
+func bindHC(host, pane string) *store.HCBinding {
+	terminal := os.Getenv("HC_TERMINAL_ID")
+	if pane != "" || terminal == "" {
+		return nil
+	}
+	if local, err := os.Hostname(); err != nil || local != host {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	output, err := checkRunner.Run(ctx, "hc", "get", "--json", terminal)
+	if err != nil {
+		return nil
+	}
+	state, ok := derived.ParseHCTerminal(output, terminal)
+	if !ok || state.State != "live" || state.Foreground == "" {
+		return nil
+	}
+	return &store.HCBinding{Terminal: terminal, CreatedMS: state.CreatedMS, Foreground: state.Foreground}
+}

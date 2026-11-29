@@ -57,6 +57,7 @@ type Execution struct {
 	Host                 string                `json:"host,omitempty"`
 	TmuxPane             string                `json:"tmux_pane,omitempty"`
 	TmuxServer           string                `json:"tmux_server,omitempty"`
+	HC                   *HCBinding            `json:"hc,omitempty"`
 	ProcessPID           int                   `json:"process_pid,omitempty"`
 	ProcessStartTime     uint64                `json:"process_start_time,omitempty"`
 	ObservedPID          int                   `json:"observed_pid,omitempty"`
@@ -137,8 +138,37 @@ func validateExecutionReferences(execution Execution, validatePaths bool) error 
 	return nil
 }
 
+// HCBinding names the hc terminal an execution began in: the stable terminal
+// address, its creation time (so a reused address is distinguishable) and the
+// foreground program name seen at begin.
+type HCBinding struct {
+	Terminal   string `json:"terminal"`
+	CreatedMS  int64  `json:"created_ms"`
+	Foreground string `json:"foreground"`
+}
+
+func validateHCBinding(binding *HCBinding) error {
+	if binding == nil {
+		return nil
+	}
+	ok := binding.Terminal != "" && len(binding.Terminal) <= 16 && binding.CreatedMS > 0 && binding.Foreground != "" && len(binding.Foreground) <= 64
+	for _, c := range binding.Terminal {
+		ok = ok && (c >= '0' && c <= '9' || c >= 'a' && c <= 'z')
+	}
+	for _, c := range binding.Foreground {
+		ok = ok && c >= ' ' && c != 0x7f
+	}
+	if !ok {
+		return newError(KindUsage, "Invalid hc terminal binding", "Provide an hc terminal address, creation time and foreground name")
+	}
+	return nil
+}
+
 func validateExecution(execution Execution) error {
 	if err := validateExecutionID(execution.ID); err != nil {
+		return err
+	}
+	if err := validateHCBinding(execution.HC); err != nil {
 		return err
 	}
 	if err := validateExecutionBinding(execution.Host, execution.TmuxPane); err != nil {
@@ -517,7 +547,7 @@ func (s *Store) ensureExecutionDir(taskID, executionID string) error {
 }
 
 func sameExecutionInputs(a, b Execution) bool {
-	return a.ID == b.ID && a.TaskID == b.TaskID && a.Label == b.Label && a.Target == b.Target && a.Command == b.Command && strings.Join(a.Arguments, "\x00") == strings.Join(b.Arguments, "\x00") && a.Requirements == b.Requirements && a.ResourceID == b.ResourceID && a.WorkingDirectory == b.WorkingDirectory && a.Host == b.Host && a.TmuxPane == b.TmuxPane && (a.TmuxServer == "" || b.TmuxServer == "" || a.TmuxServer == b.TmuxServer) && slices.Equal(a.SessionReferences, b.SessionReferences)
+	return a.ID == b.ID && a.TaskID == b.TaskID && a.Label == b.Label && a.Target == b.Target && a.Command == b.Command && strings.Join(a.Arguments, "\x00") == strings.Join(b.Arguments, "\x00") && a.Requirements == b.Requirements && a.ResourceID == b.ResourceID && a.WorkingDirectory == b.WorkingDirectory && a.Host == b.Host && a.TmuxPane == b.TmuxPane && (a.HC == nil || b.HC == nil || *a.HC == *b.HC) && (a.TmuxServer == "" || b.TmuxServer == "" || a.TmuxServer == b.TmuxServer) && slices.Equal(a.SessionReferences, b.SessionReferences)
 }
 
 func executionManifestEnvelope(taskID, executionID string, execution Execution) (Envelope, error) {
