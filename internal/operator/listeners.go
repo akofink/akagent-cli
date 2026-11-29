@@ -73,7 +73,7 @@ type Listener struct {
 	TaskID      string
 	ExecutionID string
 	Name        string
-	NameSource  string // task, session, cli
+	NameSource  string // task, hc, tab, cli
 	Where       string
 	Listening   bool
 	// Why says why a receiver is not listening.
@@ -141,7 +141,7 @@ type ListenerFinder struct {
 	mu        sync.Mutex
 	nameCache map[string]cachedName
 	hcAt      time.Time
-	hcMap     map[int]string
+	hcMap     map[int]hcTerminal
 	hcDone    bool
 }
 
@@ -459,7 +459,15 @@ func (f *ListenerFinder) locate(ls []Listener) {
 	m := f.hcTerminals()
 	for i := range ls {
 		if w, ok := m[ls[i].CLIPID]; ok && ls[i].Listening {
-			ls[i].Where = w
+			ls[i].Where = w.where
+			if ls[i].NameSource != "task" {
+				switch {
+				case w.title != "":
+					ls[i].Name, ls[i].NameSource = w.title, "hc"
+				case w.tab != "":
+					ls[i].Name, ls[i].NameSource = w.tab, "tab"
+				}
+			}
 		}
 	}
 }
@@ -470,9 +478,11 @@ func runHC(args ...string) ([]byte, error) {
 	return exec.CommandContext(ctx, "hc", args...).Output()
 }
 
-// hcTerminals maps a foreground process id to "hc <terminal> (<where>)". It is
+type hcTerminal struct{ where, title, tab string }
+
+// hcTerminals maps a foreground process id to terminal metadata. It is
 // cached for half a minute so a 5 second refresh does not spawn hc each time.
-func (f *ListenerFinder) hcTerminals() map[int]string {
+func (f *ListenerFinder) hcTerminals() map[int]hcTerminal {
 	if f == nil {
 		return nil
 	}
@@ -481,7 +491,7 @@ func (f *ListenerFinder) hcTerminals() map[int]string {
 	if f.hcDone && f.now().Sub(f.hcAt) < 30*time.Second {
 		return f.hcMap
 	}
-	f.hcDone, f.hcAt, f.hcMap = true, f.now(), map[int]string{}
+	f.hcDone, f.hcAt, f.hcMap = true, f.now(), map[int]hcTerminal{}
 	run := f.HC
 	if run == nil {
 		run = runHC
@@ -514,6 +524,7 @@ func (f *ListenerFinder) hcTerminals() map[int]string {
 			Foreground struct {
 				PID int `json:"pid"`
 			} `json:"foreground"`
+			Title  string            `json:"title"`
 			Labels map[string]string `json:"labels"`
 		}
 		if json.Unmarshal(raw, &g) != nil || g.Foreground.PID <= 0 {
@@ -524,7 +535,7 @@ func (f *ListenerFinder) hcTerminals() map[int]string {
 		if where != "" {
 			label += " (" + where + ")"
 		}
-		f.hcMap[g.Foreground.PID] = label
+		f.hcMap[g.Foreground.PID] = hcTerminal{label, Neutralize(g.Title, 160), Neutralize(g.Labels["herdr.tab"], 160)}
 	}
 	return f.hcMap
 }
@@ -532,24 +543,25 @@ func (f *ListenerFinder) hcTerminals() map[int]string {
 // Recipient is one entry of the message picker: an address, who it is, and
 // whether anything is listening on it.
 type Recipient struct {
-	Addr       string
-	Name       string
-	NameSource string // task, session, cli
-	CLI        string
-	Tag        string // "listening" or "no listener"
-	Listening  bool
-	Why        string
-	Where      string
-	Wake       string
-	WakeHeld   bool
-	Source     string // listener or task-convention
-	Task       string
-	Status     string // task status for a convention entry
-	Tier       int
-	At         time.Time
-	Session    string
-	Mode       string
-	PID        int
+	Addr           string
+	Name           string
+	NameSource     string // task, hc, tab, cli
+	CLI            string
+	Tag            string // "listening" or "no listener"
+	Listening      bool
+	Why            string
+	Where          string
+	Wake           string
+	WakeHeld       bool
+	Source         string // listener or task-convention
+	Task           string
+	Status         string // task status for a convention entry
+	Tier           int
+	At             time.Time
+	Session        string
+	Mode           string
+	PID            int
+	AlsoRegistered []string
 }
 
 // Tags for a recipient.
@@ -557,9 +569,6 @@ const (
 	TagListening  = "listening"
 	TagNoListener = "no listener"
 )
-
-// MaxRecipients caps the picker's discovered recipients.
-const MaxRecipients = 20
 
 // Recipients lists who a message can go to, listening agents first. Every entry
 // is tagged: an agent whose registered receiver is live is listening; the
@@ -576,18 +585,34 @@ func (s *Service) Recipients(f *ListenerFinder) ([]Recipient, DiscoveryReport) {
 	ls, rep := f.Find(s.Store)
 	var out []Recipient
 	liveTasks := map[string]bool{}
+	type process struct {
+		host string
+		pid  int
+	}
+	processRow := map[process]int{}
+	addresses := map[string]bool{}
+	// Find puts live receivers first and sorts each group newest first.
 	for _, l := range ls {
-		if !l.Listening {
+		if addresses[l.Addr] {
 			continue
 		}
-		if l.TaskID != "" {
+		addresses[l.Addr] = true
+		key := process{shortHost(firstNonEmpty(l.Host, f.Host)), l.CLIPID}
+		if l.Listening && l.TaskID != "" {
 			liveTasks[l.TaskID] = true
 		}
-		out = append(out, Recipient{Addr: l.Addr, Name: l.Name, NameSource: l.NameSource, CLI: l.CLI, Tag: TagListening, Listening: true, Where: l.Where, Wake: l.Wake, WakeHeld: l.WakeHeld(), Source: "listener", Task: l.TaskID, At: l.UpdatedAt, Session: l.Session, Mode: l.Mode, PID: l.PID})
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].At.After(out[j].At) })
-	if len(out) > MaxRecipients {
-		out = out[:MaxRecipients]
+		if key.pid > 0 && key.host != "" {
+			if idx, ok := processRow[key]; ok {
+				out[idx].AlsoRegistered = append(out[idx].AlsoRegistered, l.Addr)
+				continue
+			}
+			if l.Listening {
+				processRow[key] = len(out)
+			}
+		}
+		if l.Listening {
+			out = append(out, Recipient{Addr: l.Addr, Name: l.Name, NameSource: l.NameSource, CLI: l.CLI, Tag: TagListening, Listening: true, Where: l.Where, Wake: l.Wake, WakeHeld: l.WakeHeld(), Source: "listener", Task: l.TaskID, At: l.UpdatedAt, Session: l.Session, Mode: l.Mode, PID: l.PID})
+		}
 	}
 	var conv []Recipient
 	for _, sg := range s.Suggest() {

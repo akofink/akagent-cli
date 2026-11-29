@@ -87,19 +87,19 @@ type Recipient struct {
 	// Tag is "listening" when a live receiver is registered on Addr, else
 	// "no listener". Empty means unknown and is resolved from what the model
 	// has seen listening.
-	Tag string
-	CLI string // Claude Code, Codex, Pi
-	// NameSource is "task" or "session" when Name came from an akagent record,
-	// "cli" when it is only the CLI and a session id.
-	NameSource string
+	Tag        string
+	CLI        string // Claude Code, Codex, Pi
+	NameSource string // task, hc, tab, or cli
 	Where      string // terminal or tab, when known
 	At         time.Time
 	// Wake is the receiver's wake state; WakeHeld is true when a message may
 	// wait until the agent's next turn.
-	Wake     string
-	WakeHeld bool
-	Why      string
-	Session  string
+	Wake           string
+	WakeHeld       bool
+	Why            string
+	Session        string
+	Finished       bool
+	AlsoRegistered []string
 }
 
 // Recipient tags.
@@ -180,15 +180,18 @@ type Model struct {
 	batchOf []operator.Item
 
 	// Compose and picker state.
-	discovered []Recipient
-	sent       []string // recipients messaged this session, newest first
-	pickCur    int
-	pickBack   Mode
-	msgTo      string
-	msgReply   string
-	draft      string
-	inputErr   string
-	confirmID  string
+	discovered  []Recipient
+	sent        []string // recipients messaged this session, newest first
+	pickCur     int
+	pickAll     bool
+	pickFilter  string
+	pickEditing bool
+	pickBack    Mode
+	msgTo       string
+	msgReply    string
+	draft       string
+	inputErr    string
+	confirmID   string
 
 	// Threads and the open conversation.
 	Threads      []operator.ThreadSummary
@@ -1013,6 +1016,7 @@ func (m *Model) message(r row, have, forcePicker bool) {
 		return
 	}
 	m.pickBack, m.Mode, m.pickCur = m.Mode, ModePick, 0
+	m.pickAll, m.pickEditing, m.pickFilter = false, false, ""
 	m.emit(Effect{Kind: EffDiscover})
 }
 
@@ -1071,7 +1075,7 @@ func (m *Model) tagged(r Recipient) Recipient {
 		if r.CLI == "" {
 			r.CLI, r.Where, r.Wake, r.WakeHeld, r.Session = l.CLI, l.Where, l.Wake, l.WakeHeld, l.Session
 		}
-		if r.At.IsZero() {
+		if !l.At.IsZero() {
 			r.At = l.At
 		}
 		if l.Name != "" && (r.Name == "" || l.NameSource == "task" || (r.Name == operator.FallbackName(r.Addr) && strings.HasPrefix(r.Name, "agent "))) {
@@ -1092,13 +1096,18 @@ func (m *Model) Candidates() []Recipient {
 	var out []Recipient
 	seen := map[string]bool{}
 	add := func(r Recipient) {
-		if r.Addr == "" || seen[r.Addr] || len(out) >= 40 || !operator.ValidAddress(r.Addr) {
+		if r.Addr == "" || seen[r.Addr] || !operator.ValidAddress(r.Addr) {
 			return
 		}
 		seen[r.Addr] = true
 		out = append(out, m.tagged(r))
 	}
 	for _, d := range m.discovered {
+		if m.isListening(d.Addr) {
+			for _, addr := range d.AlsoRegistered {
+				seen[addr] = true
+			}
+		}
 		add(d)
 	}
 	// A live receiver gets a row even when discovery has not listed it.
@@ -1134,35 +1143,108 @@ func (m *Model) Candidates() []Recipient {
 	return append(out, Recipient{Label: "type an address"})
 }
 
-func (m *Model) keyPick(k Key) {
-	cands := m.Candidates()
-	m.pickCur = min(max(m.pickCur, 0), len(cands)-1)
-	choose := func(i int) {
-		if i < 0 || i >= len(cands) {
-			return
+// pickerRows applies the display settings to the ranked candidates.
+func (m *Model) pickerRows() (rows []Recipient, hiddenFinished, hiddenOther int) {
+	query := strings.ToLower(m.pickFilter)
+	recent := 0
+	for _, r := range m.Candidates() {
+		if r.Addr == "" {
+			rows = append(rows, r)
+			continue
 		}
-		if cands[i].Addr == "" {
+		if !m.pickAll && r.Tag != TagListening {
+			switch {
+			case !r.Finished:
+				hiddenOther++
+				continue
+			case recent >= 3 || r.At.IsZero() || m.Now.Sub(r.At) > 30*time.Minute:
+				hiddenFinished++
+				continue
+			default:
+				recent++
+			}
+		}
+		if query == "" || pickerMatches(r, query) {
+			rows = append(rows, r)
+		}
+	}
+	return rows, hiddenFinished, hiddenOther
+}
+
+func pickerMatches(r Recipient, query string) bool {
+	name := r.Name
+	if name == "" {
+		name = operator.FallbackName(r.Addr)
+	}
+	for _, field := range []string{name, r.Where, r.CLI, r.Addr} {
+		if strings.Contains(strings.ToLower(field), query) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) keyPick(k Key) {
+	cands, _, _ := m.pickerRows()
+	last := len(cands) - 1
+	m.pickCur = min(max(m.pickCur, 0), last)
+	choose := func(i int) {
+		if i == last {
 			m.prevMode, m.Mode = m.pickBack, ModeInput
 			m.inputKind, m.input, m.inputErr = "address", "", ""
 			return
 		}
 		m.startThreadTo(cands[i].Addr)
 	}
+	if m.pickEditing {
+		switch {
+		case k.Special == KeyEsc:
+			m.pickEditing, m.pickFilter, m.pickCur = false, "", 0
+			return
+		case k.Special == KeyTab:
+			m.pickEditing = false
+			return
+		case k.Special == KeyBackspace:
+			if r := []rune(m.pickFilter); len(r) > 0 {
+				m.pickFilter, m.pickCur = string(r[:len(r)-1]), 0
+			}
+			return
+		case k.Special == "" && k.Rune >= 0x20 && k.Rune != 0x7f:
+			if len(m.pickFilter)+len(string(k.Rune)) <= 256 {
+				m.pickFilter += string(k.Rune)
+				m.pickCur = 0
+			}
+			return
+		case k.Special == KeyEnter && last == 0:
+			return
+		}
+	}
+	_, avail := m.viewport()
+	top, room := m.pickWindow(cands, m.pickCur, m.viewW, avail)
 	switch {
 	case k.Special == KeyEsc || k.Rune == 'q':
 		m.Mode = m.pickBack
 		m.Message = "cancelled"
 	case k.Special == KeyDown || k.Rune == 'j':
-		m.pickCur = min(m.pickCur+1, len(cands)-1)
+		m.pickCur = min(m.pickCur+1, last)
 	case k.Special == KeyUp || k.Rune == 'k':
 		m.pickCur = max(m.pickCur-1, 0)
+	case k.Special == KeyPgDn:
+		m.pickCur = min(m.pickCur+room, last)
+	case k.Special == KeyPgUp:
+		m.pickCur = max(m.pickCur-room, 0)
 	case k.Special == KeyEnter:
 		choose(m.pickCur)
-	case k.Rune == 't' || k.Rune == '/':
-		choose(len(cands) - 1)
+	case k.Rune == 't':
+		choose(last)
+	case k.Rune == '/':
+		m.pickEditing = true
+	case k.Rune == 'A':
+		m.pickAll, m.pickCur = !m.pickAll, 0
 	case k.Special == "" && k.Rune >= '1' && k.Rune <= '9':
-		if n := int(k.Rune - '0'); n <= len(cands)-1 {
-			choose(n - 1)
+		n := int(k.Rune - '1')
+		if n < room && top+n < last {
+			choose(top + n)
 		}
 	}
 }

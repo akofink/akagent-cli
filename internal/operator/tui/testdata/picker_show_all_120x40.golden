@@ -1,0 +1,40 @@
+ akagent operator @akwin | open 1 | blocking 1 | fyi 0 | 15:00:00
+Message which recipient?
+
+> 1 [listening]   Release notes writer               seen 20s hc t31 (dev / inbox) Claude Code
+  2 [listening]   Codex 01a1bcda                     seen 3m Codex
+  3 [no listener] Build pipeline worker              active
+  4 [no listener] Release checklist                  finished 5m
+  5 [no listener] A finished job with a rather long… finished 3h
+  6 [no listener] agent:alpha                        asked 40m ago
+  t type an address...
+
+address workflow:v1:1111111111111111111111111111111111111111111111111111111111111111
+listening: Claude Code, session 8c33ee08, hc t31 (dev / inbox)
+also registered
+workflow:v1:3333333333333333333333333333333333333333333333333333333333333333
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Showing all recipients  (A show recent)
+j/k PgUp/PgDn move  Enter/1-9 select  / filter  t address  Esc

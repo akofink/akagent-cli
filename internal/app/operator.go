@@ -740,21 +740,22 @@ func operatorWithdraw(args []string, stdout io.Writer) int {
 }
 
 type operatorListenerRow struct {
-	Rank     int    `json:"rank"`
-	Name     string `json:"name"`
-	Tag      string `json:"tag"`
-	CLI      string `json:"cli"`
-	Age      string `json:"age"`
-	Where    string `json:"where"`
-	Address  string `json:"address"`
-	Source   string `json:"source"`
-	Task     string `json:"task"`
-	Status   string `json:"status"`
-	Wake     string `json:"wake"`
-	WakeHeld bool   `json:"wake_held"`
-	Session  string `json:"session"`
-	Mode     string `json:"mode"`
-	Why      string `json:"why"`
+	Rank           int      `json:"rank"`
+	Name           string   `json:"name"`
+	Tag            string   `json:"tag"`
+	CLI            string   `json:"cli"`
+	Age            string   `json:"age"`
+	Where          string   `json:"where"`
+	Address        string   `json:"address"`
+	Source         string   `json:"source"`
+	Task           string   `json:"task"`
+	Status         string   `json:"status"`
+	Wake           string   `json:"wake"`
+	WakeHeld       bool     `json:"wake_held"`
+	Session        string   `json:"session"`
+	Mode           string   `json:"mode"`
+	Why            string   `json:"why"`
+	AlsoRegistered []string `json:"also_registered,omitempty"`
 }
 
 type operatorListenersView struct {
@@ -783,7 +784,7 @@ func operatorListeners(args []string, stdout io.Writer) int {
 	view := operatorListenersView{AdapterRoot: rep.Root, AdapterAbsent: rep.Absent, Malformed: rep.Malformed, Rows: []operatorListenerRow{}}
 	for i, r := range list {
 		row := operatorListenerRow{Rank: i + 1, Name: operator.Neutralize(r.Name, 64), Tag: r.Tag, CLI: operator.Neutralize(r.CLI, 24), Where: operator.Neutralize(r.Where, 64), Address: operator.Neutralize(r.Addr, 128),
-			Source: r.Source, Task: operator.Neutralize(r.Task, 64), Status: operator.Neutralize(r.Status, 16), Wake: operator.Neutralize(r.Wake, 24), WakeHeld: r.WakeHeld, Session: operator.Neutralize(r.Session, 64), Mode: operator.Neutralize(r.Mode, 16), Why: operator.Neutralize(r.Why, 120)}
+			Source: r.Source, Task: operator.Neutralize(r.Task, 64), Status: operator.Neutralize(r.Status, 16), Wake: operator.Neutralize(r.Wake, 24), WakeHeld: r.WakeHeld, Session: operator.Neutralize(r.Session, 64), Mode: operator.Neutralize(r.Mode, 16), Why: operator.Neutralize(r.Why, 120), AlsoRegistered: r.AlsoRegistered}
 		if !r.At.IsZero() {
 			row.Age = formatAge(now.Sub(r.At))
 		}

@@ -1,40 +1,40 @@
  akagent operator @akwin | open 10 | blocking 3 | fyi 2 | 15:00:00
-Message which recipient? (listening agents first; starts or continues a thread)
+Message which recipient?
 
-  1 task:operator-inbox-compose        [no listener] active task Operator inbox compose
-  2 task:pane-identity                 [no listener] active task Pane identity
-  3 agent:zeta                         [no listener] asked 5m ago
-  4 agent:epsilon                      [no listener] asked 10m ago
-  5 agent:delta                        [no listener] asked 15m ago
-  6 agent:gamma                        [no listener] asked 25m ago
-  7 agent:beta                         [no listener] asked 45m ago
-  8 agent:alpha                        [no listener] asked 1h ago
-> t type an address...
+  1 [no listener] Extra task 11                      task:extra-11
+  2 [no listener] Extra task 12                      task:extra-12
+  3 [no listener] Extra task 13                      task:extra-13
+  4 [no listener] Extra task 14                      task:extra-14
+  5 [no listener] Extra task 15                      task:extra-15
+  6 [no listener] Extra task 16                      task:extra-16
+  7 [no listener] Extra task 17                      task:extra-17
+  8 [no listener] Extra task 18                      task:extra-18
+  9 [no listener] Extra task 19                      task:extra-19
+    [no listener] Extra task 20                      task:extra-20
+    [no listener] Extra task 21                      task:extra-21
+    [no listener] Extra task 22                      task:extra-22
+    [no listener] Extra task 23                      task:extra-23
+    [no listener] Extra task 24                      task:extra-24
+    [no listener] Extra task 25                      task:extra-25
+    [no listener] Extra task 26                      task:extra-26
+    [no listener] Extra task 27                      task:extra-27
+    [no listener] Extra task 28                      task:extra-28
+    [no listener] Extra task 29                      task:extra-29
+    [no listener] Extra task 30                      task:extra-30
+    [no listener] Extra task 31                      task:extra-31
+    [no listener] Extra task 32                      task:extra-32
+    [no listener] Extra task 33                      task:extra-33
+    [no listener] Extra task 34                      task:extra-34
+    [no listener] Extra task 35                      task:extra-35
+    [no listener] agent:zeta                         asked 5m ago
+    [no listener] agent:epsilon                      asked 10m ago
+    [no listener] agent:delta                        asked 15m ago
+    [no listener] agent:gamma                        asked 25m ago
+>   [no listener] agent:beta                         asked 45m ago
+↑ (13 more)  ↓ (2 more)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-j/k move  Enter or 1-9 select  t type an address  Esc cancel  (listening agents first)
+address agent:beta
+no listener: no registered receiver for this address
+a message will sit unread
+Showing all recipients  (A show recent)
+j/k PgUp/PgDn move  Enter/1-9 select  / filter  t address  Esc

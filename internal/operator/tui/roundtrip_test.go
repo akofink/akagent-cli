@@ -2,8 +2,11 @@ package tui
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Store round trips through the built binary: withdraw, the operator side's
@@ -55,14 +58,23 @@ func TestStoreRoundTripWithdrawAndListenersThroughTheBinary(t *testing.T) {
 		AdapterAbsent bool `json:"adapter_absent"`
 		Rows          []struct {
 			Name, Tag, Address, CLI, Wake string
-			WakeHeld                      bool `json:"wake_held"`
+			WakeHeld                      bool     `json:"wake_held"`
+			AlsoRegistered                []string `json:"also_registered"`
 		}
 	}
 	if err := json.Unmarshal([]byte(sb.mustRun("operator", "listeners", "--format", "json")), &v); err != nil || !v.AdapterAbsent || v.Listening != 0 {
 		t.Fatalf("absent root = %+v %v", v, err)
 	}
 	live := "workflow:v1:" + strings.Repeat("5a", 32)
-	sb.listen(live, "unarmed", "abcdef0123456789")
+	old := "workflow:v1:" + strings.Repeat("4b", 32)
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "hc"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	now := time.Now()
+	sb.register(live, "unarmed", "abcdef0123456789", 2134567890, now)
+	sb.register(old, "ready", "12345678", 2134567890, now.Add(-2*time.Hour))
 	v.Rows = nil
 	if err := json.Unmarshal([]byte(sb.mustRun("operator", "listeners", "--format", "json")), &v); err != nil || v.AdapterAbsent || v.Listening != 1 || len(v.Rows) == 0 {
 		t.Fatalf("listeners = %+v %v", v, err)
@@ -70,6 +82,14 @@ func TestStoreRoundTripWithdrawAndListenersThroughTheBinary(t *testing.T) {
 	r := v.Rows[0]
 	if r.Address != live || r.Tag != "listening" || r.CLI != "Claude Code" || r.Name != "Claude Code abcdef01" || !r.WakeHeld || r.Wake != "unarmed" {
 		t.Fatalf("row = %+v", r)
+	}
+	if len(r.AlsoRegistered) != 1 || r.AlsoRegistered[0] != old {
+		t.Fatalf("also registered = %v", r.AlsoRegistered)
+	}
+	// Explicit address entry sends to the old inbox independently of the row.
+	sb.mustRun("operator", "--keys", "Mt"+old+"<Enter>still here<Enter><Enter>", "--size", "80x24")
+	if msgs := sb.inbox(old); len(msgs) != 1 {
+		t.Fatalf("old inbox = %+v", msgs)
 	}
 	// A send to the listening address lands in its inbox and is queued.
 	sb.mustRun("operator", "send", "--to", live, "--text", "hello", "--id", "op-rt-live")

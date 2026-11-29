@@ -327,7 +327,7 @@ func TestComposePickerAndAddress(t *testing.T) {
 	if strings.Join(addrs, ",") != "agent:new,task:build,agent:old," {
 		t.Fatalf("candidates = %v", addrs)
 	}
-	s.keys("2")
+	s.keys("A2")
 	s.keys("hello<Enter>")
 	if s.M.Mode != ModeConfirm {
 		t.Fatal("a no-listener recipient needs an explicit confirm")

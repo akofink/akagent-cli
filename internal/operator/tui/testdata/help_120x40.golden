@@ -12,7 +12,7 @@ Operator inbox keys
                blocking ask asks for Enter to confirm first)
  m             reply to the selected ask's sender ("Replying to <name>",
                Enter sends; the ask stays open); on a thread, reply in it
- M             picker: [listening] agents first, then [no listener] (a
+ M             picker: [listening] agents first, then recent finished tasks (a
                send to those asks you to confirm). Ctrl-J or a trailing \
                adds a newline
  T             threads view; title "withdrawn N" = asks agents took back

@@ -353,8 +353,11 @@ address workflow:v1:3333...
 this note does not answer the ask; the ask stays open until you answer it
 ```
 
-With no ask selected, or with `M`, a recipient picker opens first. Every row is tagged `[listening]` or `[no listener]` and shows the readable name, the CLI, the age of the receiver's heartbeat, and where it runs when known; the selected row's full address, session, and wake note are shown below the list.
-Listening agents sort first. The `task:<id>` convention entries, finished tasks, and recent counterparties nobody is registered for are `[no listener]` and sort last (see [Listeners](#listeners) for how listening is decided and what could not be discovered). The last entry, `t` (type an address), always works.
+With no ask selected, or with `M`, the picker shows listening agents first. Each row starts with its listening status and shows `seen` for receiver activity or `finished` for task completion. Names prefer a matched task title, then the hc terminal title, then an available Herdr tab label, then a short CLI identifier. The selected row shows its address, session, location and wake state.
+
+Receivers on the same host with the same running CLI process share one row. The newest live registration is selected, and older addresses appear in the row details and in `operator listeners --format json` as `also_registered`. Use `t` to type any address, including an older one.
+
+The default picker also shows up to three finished tasks from the last 30 minutes. Press `A` to show all discovered candidates, including other no-listener addresses. Press `/` to filter by name, location, CLI or address as you type. Use the arrow keys to move while typing, `Tab` to stop typing and keep the filter, or `Esc` to clear it while typing. Use `j`/`k` or Page Up/Page Down to move, Enter to select the highlighted row, or `1`–`9` to select the first nine visible recipients.
 
 Discovery reads the adapter's receiver files each refresh, and task manifests (at most 600, plus the executions of at most 60 open tasks, at most 15 tasks shown) when the picker opens; unreadable records are skipped, and the picker never fails the view.
 Selecting a recipient starts a thread: it continues the latest existing thread with that counterparty, otherwise a new thread keyed by the address, and the first message goes out in the `akagent.msg/v1` envelope with that thread id.

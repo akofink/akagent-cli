@@ -189,7 +189,11 @@ func (s *sandbox) listen(addr string, extra ...string) {
 	if len(extra) > 1 {
 		session = extra[1]
 	}
-	now := time.Now()
+	s.register(addr, wake, session, 0, time.Now())
+}
+
+func (s *sandbox) register(addr, wake, session string, cliPID int, now time.Time) {
+	s.t.Helper()
 	sum := sha256.Sum256([]byte(addr))
 	root := filepath.Join(s.root, "state", "agent-workflow", "v1", "inst", "dom-"+hex.EncodeToString(sum[:4]))
 	dir := filepath.Join(root, "receivers", hex.EncodeToString(sum[:]))
@@ -199,7 +203,7 @@ func (s *sandbox) listen(addr string, extra ...string) {
 	if err := os.WriteFile(filepath.Join(root, "workflow-root.json"), []byte(`{"schema":1,"host":"x","domain":"dom"}`), 0o600); err != nil {
 		s.t.Fatal(err)
 	}
-	rec := map[string]any{"schema": 1, "adapter": "agent-inbox-mcp/1", "cli": "claude", "client": map[string]any{"name": "claude-code", "title": "Claude Code"}, "recipient": addr, "host": "", "pid": os.Getpid(), "cli_pid": 0, "session": session, "mode": "unattended", "state": "ready",
+	rec := map[string]any{"schema": 1, "adapter": "agent-inbox-mcp/1", "cli": "claude", "client": map[string]any{"name": "claude-code", "title": "Claude Code"}, "recipient": addr, "host": "", "pid": os.Getpid(), "cli_pid": cliPID, "session": session, "mode": "unattended", "state": "ready",
 		"updated_at": now.UnixMilli(), "expires_at": now.Add(time.Hour).UnixMilli(), "wake": map[string]any{"state": wake}}
 	data, _ := json.Marshal(rec)
 	if err := os.WriteFile(filepath.Join(dir, "gen-1.json"), data, 0o600); err != nil {

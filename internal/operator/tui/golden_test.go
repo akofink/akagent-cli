@@ -2,6 +2,7 @@ package tui
 
 import (
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -202,7 +203,10 @@ func TestGoldenScreens(t *testing.T) {
 		s := f.session()
 		s.keys("M")
 		checkGolden(t, "picker", s)
-		s.keys("jjjjjjjj")
+		for i := range 36 {
+			s.M.AddRecipients(append(s.M.discovered, Recipient{Addr: fmt.Sprintf("task:extra-%02d", i), Name: fmt.Sprintf("Extra task %02d", i)}))
+		}
+		s.keys("A<PgDn><PgDn><PgDn>")
 		checkGolden(t, "picker_scrolled", s)
 	})
 	t.Run("picker_empty_inbox", func(t *testing.T) {

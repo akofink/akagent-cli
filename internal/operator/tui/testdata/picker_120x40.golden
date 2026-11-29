@@ -1,19 +1,7 @@
  akagent operator @akwin | open 10 | blocking 3 | fyi 2 | 15:00:00
-Message which recipient? (listening agents first; starts or continues a thread)
+Message which recipient?
 
-> 1 task:operator-inbox-compose        [no listener] active task Operator inbox compose
-  2 task:pane-identity                 [no listener] active task Pane identity
-  3 agent:zeta                         [no listener] asked 5m ago
-  4 agent:epsilon                      [no listener] asked 10m ago
-  5 agent:delta                        [no listener] asked 15m ago
-  6 agent:gamma                        [no listener] asked 25m ago
-  7 agent:beta                         [no listener] asked 45m ago
-  8 agent:alpha                        [no listener] asked 1h ago
-  t type an address...
-
-address task:operator-inbox-compose
-no listener: no registered receiver for this address
-a message will sit unread
+> t type an address...
 
 
 
@@ -37,4 +25,16 @@ a message will sit unread
 
 
 
-j/k move  Enter or 1-9 select  t type an address  Esc cancel  (listening agents first)
+
+
+
+
+
+
+
+
+
+
+
++8 no-listener recipients hidden  (A show all)
+j/k PgUp/PgDn move  Enter/1-9 select  / filter  t address  Esc
