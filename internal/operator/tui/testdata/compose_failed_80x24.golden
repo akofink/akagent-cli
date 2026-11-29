@@ -1,0 +1,24 @@
+ akagent operator @akwin | open 10 | blocking 3 | fyi 2 | 15:00:00
+Message to agent:alpha
+note on ask ask-agent-alpha-merge (sent with reply-to; the ask stays open)
+
+13 of 16384 bytes
+It lands in that inbox as plain text from this operator address. The agent
+sees it only when its listener is armed or it polls.
+
+! not sent: boom
+
+
+
+
+
+
+
+
+
+
+
+
+
+message> not delivered_
+Enter send  Ctrl-J or trailing \ newline  Esc cancel

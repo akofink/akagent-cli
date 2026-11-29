@@ -3,6 +3,7 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -17,6 +18,9 @@ type Backend interface {
 	Answer(operator.AnswerInput) error
 	AckFYI(sender string) (int, error)
 	Dismiss(id string) error
+	Send(operator.SendInput) (operator.SendResult, error)
+	// Recipients returns best-effort discovered addresses; it never fails the UI.
+	Recipients() []Recipient
 	Now() time.Time
 }
 
@@ -62,7 +66,63 @@ func (b ServiceBackend) Dismiss(id string) error {
 	if err != nil {
 		return err
 	}
-	return svc.Dismiss(id)
+	_, err = svc.Dismiss(id, "")
+	return err
+}
+
+func (b ServiceBackend) Send(in operator.SendInput) (operator.SendResult, error) {
+	svc, err := b.Open()
+	if err != nil {
+		return operator.SendResult{}, err
+	}
+	return svc.Send(in)
+}
+
+// maxDiscovered bounds how many active task addresses the picker offers.
+const maxDiscovered = 15
+
+// Recipients lists active akagent tasks as task:<id> addresses. Agent inbox
+// addresses are caller-chosen, so this is a convention, not a guarantee; the
+// picker always offers typing an address.
+func (b ServiceBackend) Recipients() []Recipient {
+	svc, err := b.Open()
+	if err != nil {
+		return nil
+	}
+	ids, err := svc.Store.TaskIDs()
+	if err != nil {
+		return nil
+	}
+	type found struct {
+		id    string
+		title string
+		beat  time.Time
+	}
+	var all []found
+	for _, id := range ids {
+		env, err := svc.Store.ReadManifest(id)
+		if err != nil {
+			continue
+		}
+		man, err := env.DecodeManifest()
+		if err != nil || man.Lifecycle == "finished" || man.ArchiveState == "complete" || man.ExternalCompletion != nil {
+			continue
+		}
+		all = append(all, found{id: id, title: man.Title, beat: man.HeartbeatAt})
+	}
+	sort.SliceStable(all, func(i, j int) bool { return all[i].beat.After(all[j].beat) })
+	var out []Recipient
+	for _, f := range all {
+		if len(out) >= maxDiscovered {
+			break
+		}
+		addr := "task:" + f.id
+		if !operator.ValidAddress(addr) {
+			continue
+		}
+		out = append(out, Recipient{Addr: addr, Label: "active task " + f.title})
+	}
+	return out
 }
 
 // Session joins a model to a backend.
@@ -118,6 +178,10 @@ func (s *Session) RunEffects() {
 			s.M.Quit = true
 		case EffRefresh:
 			s.Refresh()
+		case EffDiscover:
+			if sw := s.B.Switch(); sw.Enabled {
+				s.mutate(e)
+			}
 		default:
 			if sw := s.B.Switch(); !sw.Enabled {
 				s.M.SetDisabled(sw.Reason, s.B.Now())
@@ -166,7 +230,16 @@ func (s *Session) mutate(e Effect) {
 			s.M.Done("error: " + errText(err))
 			return
 		}
-		s.M.Done("dismissed (closed without a reply)", e.ID)
+		s.M.Done("dismissed (the asker was told)", e.ID)
+	case EffDiscover:
+		s.M.AddRecipients(s.B.Recipients())
+	case EffSend:
+		res, err := s.B.Send(e.Send)
+		if err != nil {
+			s.M.SendFailed(errText(err))
+			return
+		}
+		s.M.Sent(res.To)
 	}
 }
 

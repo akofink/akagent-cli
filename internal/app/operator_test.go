@@ -284,6 +284,9 @@ func TestOperatorUsageErrorsAndHelp(t *testing.T) {
 		{"operator", "ask", "--from", "a:b", "--type", "poll", "--title", "t", "--option", "novalue"},
 		{"operator", "ask", "--from", "a:b", "--type", "confirm", "--title", "t", "--bogus", "x"},
 		{"operator", "answer"},
+		{"operator", "dismiss"},
+		{"operator", "send", "--to", "agent:one"},
+		{"operator", "send", "--text", "x"},
 		{"operator", "nonsense"},
 		{"operator", "list", "extra"},
 	} {
@@ -329,6 +332,8 @@ func TestOperatorKillSwitch(t *testing.T) {
 		{"operator", "ask", "--from", "agent:one", "--type", "confirm", "--title", "t"},
 		{"operator", "answer", "ask-agent-one-x", "--choice", "y"},
 		{"operator", "ack-fyi"},
+		{"operator", "dismiss", "ask-agent-one-x"},
+		{"operator", "send", "--to", "agent:one", "--text", "hi"},
 		{"operator", "list", "--format", "json"},
 	}
 	modes := map[string]func(t *testing.T, stateRoot string){
@@ -385,6 +390,8 @@ func TestOperatorKillSwitch(t *testing.T) {
 			for _, args := range [][]string{
 				{"operator", "answer", "ask-agent-one-p", "--choice", "y"},
 				{"operator", "ack-fyi"},
+				{"operator", "dismiss", "ask-agent-one-p"},
+				{"operator", "send", "--to", "agent:one", "--text", "hi"},
 				{"operator", "list"},
 				{"operator", "ask", "--from", "agent:one", "--type", "confirm", "--title", "more", "--dedupe", "q"},
 			} {
@@ -467,5 +474,61 @@ func TestOperatorSwitchDoesNotAffectOtherCommands(t *testing.T) {
 	}
 	if !strings.Contains(on[2], "hi") || !strings.Contains(on[7], "plain message") || !strings.Contains(on[8], "switch-task") || strings.Contains(on[8], "error") {
 		t.Fatalf("script did not exercise the store: %v", on)
+	}
+}
+
+func TestOperatorDismissAndSendCommands(t *testing.T) {
+	setupOperatorTest(t)
+	ask := opAskArgs(t, "agent:one", "confirm", "Merge?", "--dedupe", "m")
+	blocking := opAskArgs(t, "agent:one", "confirm", "Wait?", "--blocking", "--dedupe", "b")
+	d := runCommand(t, []string{"operator", "dismiss", ask, "--format", "json"})
+	if d.code != 0 || jsonOf(t, d)["reply_id"] != "dis-"+ask || jsonOf(t, d)["replied"] != true {
+		t.Fatalf("dismiss = (%d, %q)", d.code, d.stdout)
+	}
+	read := runCommand(t, []string{"message", "read", "dis-" + ask, "--inbox", "agent:one", "--format", "json"})
+	if !strings.Contains(read.stdout, `"reply_to":"`+ask+`"`) || !strings.Contains(read.stdout, `\"dismissed\":true`) || !strings.Contains(read.stdout, `"from":"`+operator.Address()+`"`) {
+		t.Fatalf("dismiss reply = %q", read.stdout)
+	}
+	if again := runCommand(t, []string{"operator", "dismiss", ask}); again.code != 1 || !strings.Contains(again.stdout, "already_closed") {
+		t.Fatalf("second dismiss = (%d, %q)", again.code, again.stdout)
+	}
+	if b := runCommand(t, []string{"operator", "dismiss", blocking, "--note", "obsolete"}); b.code != 0 {
+		t.Fatalf("blocking dismiss = (%d, %q)", b.code, b.stdout)
+	}
+	if left := opList(t); len(askIDs(left)) != 0 {
+		t.Fatalf("still open: %v", askIDs(left))
+	}
+
+	sent := runCommand(t, []string{"operator", "send", "--to", "task:worker", "--text", "pause please", "--reply-to", "prior-1", "--format", "json"})
+	out := jsonOf(t, sent)
+	id, _ := out["id"].(string)
+	if sent.code != 0 || !strings.HasPrefix(id, "op-") || out["to"] != "task:worker" || out["from"] != operator.Address() {
+		t.Fatalf("send = (%d, %q)", sent.code, sent.stdout)
+	}
+	got := runCommand(t, []string{"message", "read", id, "--inbox", "task:worker", "--format", "json"})
+	if !strings.Contains(got.stdout, `"text":"pause please"`) || !strings.Contains(got.stdout, `"reply_to":"prior-1"`) {
+		t.Fatalf("stored = %q", got.stdout)
+	}
+	for _, args := range [][]string{
+		{"operator", "send", "--to", "bad address", "--text", "x"},
+		{"operator", "send", "--to", "task:worker", "--text", strings.Repeat("x", 16385)},
+	} {
+		if r := runCommand(t, args); r.code != 2 || !strings.Contains(r.stdout, "category: usage") {
+			t.Fatalf("%v = (%d, %q)", args[:3], r.code, r.stdout)
+		}
+	}
+}
+
+func TestOperatorSendAndDismissRefusedFromAgentEnvironment(t *testing.T) {
+	setupOperatorTest(t)
+	ask := opAskArgs(t, "agent:one", "confirm", "Merge?", "--dedupe", "m")
+	t.Setenv("AKAGENT_TASK_ID", "task-9")
+	for _, args := range [][]string{{"operator", "send", "--to", "agent:two", "--text", "x"}, {"operator", "dismiss", ask}} {
+		if r := runCommand(t, args); r.code != 1 || !strings.Contains(r.stdout, "category: refused") {
+			t.Fatalf("%v = (%d, %q)", args, r.code, r.stdout)
+		}
+	}
+	if r := runCommand(t, []string{"message", "read", "dis-" + ask, "--inbox", "agent:one"}); r.code == 0 {
+		t.Fatal("refused dismiss sent a reply")
 	}
 }

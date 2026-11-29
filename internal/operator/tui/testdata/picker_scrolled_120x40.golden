@@ -1,0 +1,40 @@
+ akagent operator @akwin | open 10 | blocking 3 | fyi 2 | 15:00:00
+Message which recipient?
+
+  1 agent:zeta                         asked 5m ago
+  2 agent:epsilon                      asked 10m ago
+  3 agent:delta                        asked 15m ago
+  4 agent:gamma                        asked 25m ago
+  5 agent:beta                         asked 45m ago
+  6 agent:alpha                        asked 1h ago
+  7 task:operator-inbox-compose        active task Operator inbox compose
+  8 task:pane-identity                 active task Pane identity
+> t type an address...
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+j/k move  Enter or 1-9 select  t type address  Esc cancel

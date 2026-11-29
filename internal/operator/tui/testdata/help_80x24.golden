@@ -10,15 +10,15 @@ Operator inbox keys
                asks or approvals), after a review list
  A             acknowledge fyi notices from the selected sender
  d             snooze a non-blocking ask 1h (local, no answer sent)
- x             dismiss a non-blocking ask (closed, no answer sent)
+ x             dismiss an ask: the asker gets a dismissed reply. A
+               blocking ask asks for Enter to confirm first
+ m             message the selected ask's sender (a note, ask stays
+               open); with no ask selected it opens the recipient picker
+ M             message anyone: pick a recent sender or active task, or
+               type an address. Enter sends, Esc cancels, Ctrl-J or a
+               trailing \ adds a newline
  g             group: flat, by sender, by task
  r             refresh now         q  quit         ?  this help
-
-
-
-
-
-
 
 
 any key returns

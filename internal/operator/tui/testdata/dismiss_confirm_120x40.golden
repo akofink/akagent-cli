@@ -1,0 +1,40 @@
+ akagent operator @akwin | open 10 | blocking 3 | fyi 2 | 15:00:00
+> ! high confirm   2h agent:alpha  Merge PR 123?
+  ! norm poll      1h agent:alpha  Which database migration path?
+  ! norm provide  45m agent:beta   Need the path to the signing key file
+    norm confirm  30m agent:gamma  Enable verbose logs for the soak test?
+    norm poll     25m agent:gamma  Which region for the canary?
+    norm multi    20m agent:delta  Which test suites should run?
+    norm text     15m agent:delta  What should the release be called?
+    norm confirm  10m agent:epsil~ [exp 7m] Rotate the staging logs now?
+    fyi  notices   8m agent:zeta   (2) build 41 finished; tests are green
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+dismiss BLOCKING ask? an agent is waiting; it gets a dismissed reply
+Enter confirm dismiss  any other key cancels

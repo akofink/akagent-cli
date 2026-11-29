@@ -186,26 +186,45 @@ func Render(m *Model, w, h int) []string {
 	case m.Mode == ModeBatch:
 		body = m.batchBody(w)
 		footer = []string{m.Message, "Enter send all  Esc cancel"}
+	case m.Mode == ModePick:
+		footer = []string{m.Message, "j/k move  Enter or 1-9 select  t type address  Esc cancel"}
+	case m.Mode == ModeConfirm:
+		body = m.detailOrList(w, h)
+		footer = []string{"dismiss BLOCKING ask? an agent is waiting; it gets a dismissed reply", "Enter confirm dismiss  any other key cancels"}
 	case m.Mode == ModeInput:
 		body = m.detailOrList(w, h)
 		footer = []string{m.inputLine(w), "Enter send  Esc cancel"}
-		if m.inputKind == "note" {
+		switch m.inputKind {
+		case "note":
 			footer[1] = "Enter save note  Esc cancel"
+		case "message":
+			body = m.composeBody(w)
+			footer[1] = "Enter send  Ctrl-J or trailing \\ newline  Esc cancel"
+		case "address":
+			body = m.composeBody(w)
+			footer[1] = "Enter next  Esc back to the picker"
 		}
 	case m.Mode == ModeDetail:
 		body = m.detailBody(w)
-		footer = []string{m.contextLine(), "Esc back  j/k next  n note  d snooze  x dismiss  ? help  q quit"}
+		footer = []string{m.contextLine(), "Esc back  j/k next  n note  d snooze  x dismiss  m message  ? help  q quit"}
 	default:
 		body = nil
-		footer = []string{m.contextLine(), "j/k move  Enter open  a batch  A ack fyi  d snooze  x dismiss  g group  ? help"}
+		footer = []string{m.contextLine(), "j/k move  Enter open  a batch  A ack  d snooze  x dismiss  m message  ? help"}
+		if w >= 90 {
+			footer[1] = "j/k move  Enter open  a batch  A ack fyi  d snooze  x dismiss  m message  g group  r refresh  ? help"
+		}
 	}
 	lines := []string{m.titleBar()}
 	if s := m.statusLine(); s != "" {
 		lines = append(lines, wrap(s, w, 2)...)
 	}
 	avail := h - len(lines) - len(footer)
-	if m.Status != StatusDisabled && m.Mode == ModeList {
+	switch {
+	case m.Status == StatusDisabled:
+	case m.Mode == ModeList, m.Mode == ModeConfirm && m.prevMode == ModeList:
 		body = m.listBody(w, avail)
+	case m.Mode == ModePick:
+		body = m.pickBody(w, avail)
 	}
 	if len(body) > avail {
 		body = body[:avail]
@@ -231,15 +250,68 @@ func (m *Model) detailOrList(w, h int) []string {
 
 func (m *Model) inputLine(w int) string {
 	label := "answer> "
-	if m.inputKind == "note" {
+	switch m.inputKind {
+	case "note":
 		label = "note> "
+	case "message":
+		label = "message> "
+	case "address":
+		label = "address> "
 	}
-	text := clean(m.input, 4096)
+	text := clean(strings.ReplaceAll(m.input, "\n", "\u21b5"), MaxMessageBytes)
 	room := w - len(label) - 1
 	if r := []rune(text); len(r) > room && room > 0 {
 		text = string(r[len(r)-room:])
 	}
 	return label + text + "_"
+}
+
+// composeBody explains who the message goes to and what happens to it.
+func (m *Model) composeBody(w int) []string {
+	var lines []string
+	if m.inputKind == "address" {
+		lines = append(lines, "Send a message to which address?", "")
+		lines = append(lines, wrap("Format: "+AddressHint+".", w-2, 3)...)
+	} else {
+		lines = append(lines, "Message to "+clean(m.msgTo, 128))
+		if m.msgReply != "" {
+			lines = append(lines, wrap("note on ask "+clean(m.msgReply, 128)+" (sent with reply-to; the ask stays open)", w-2, 2)...)
+		}
+		lines = append(lines, "", fmt.Sprintf("%d of %d bytes", len(m.input), MaxMessageBytes))
+		lines = append(lines, wrap("It lands in that inbox as plain text from this operator address. The agent sees it only when its listener is armed or it polls.", w-2, 3)...)
+	}
+	if m.inputErr != "" {
+		lines = append(lines, "", "! "+clean(m.inputErr, 300))
+	}
+	return lines
+}
+
+// pickBody draws the recipient picker, scrolled to keep the cursor visible.
+func (m *Model) pickBody(w, avail int) []string {
+	cands := m.Candidates()
+	cur := min(max(m.pickCur, 0), len(cands)-1)
+	lines := []string{"Message which recipient?", ""}
+	room := max(avail-len(lines), 1)
+	top := 0
+	if cur >= room {
+		top = cur - room + 1
+	}
+	for i := top; i < len(cands) && len(lines) < avail; i++ {
+		mark := "  "
+		if i == cur {
+			mark = "> "
+		}
+		num := "  "
+		if i < 9 {
+			num = fmt.Sprintf("%d ", i+1)
+		}
+		if cands[i].Addr == "" {
+			lines = append(lines, mark+"t "+"type an address...")
+			continue
+		}
+		lines = append(lines, fit(mark+num+fit(clean(cands[i].Addr, 60), 34)+" "+clean(cands[i].Label, 60), w-1))
+	}
+	return lines
 }
 
 func (m *Model) titleBar() string {
@@ -287,7 +359,7 @@ func (m *Model) disabledBody(w int) []string {
 func (m *Model) listBody(w, avail int) []string {
 	rows, cur := m.resolve()
 	if len(rows) == 0 {
-		lines := []string{"", "  No open asks."}
+		lines := []string{"", "  No open asks.", "  m to message an agent."}
 		lines = append(lines, fmt.Sprintf("  Polling every %s. Last refresh %s.", m.Refresh, clock(m.LastRefresh)))
 		return lines
 	}
@@ -519,7 +591,13 @@ func helpBody() []string {
                asks or approvals), after a review list
  A             acknowledge fyi notices from the selected sender
  d             snooze a non-blocking ask 1h (local, no answer sent)
- x             dismiss a non-blocking ask (closed, no answer sent)
+ x             dismiss an ask: the asker gets a dismissed reply. A
+               blocking ask asks for Enter to confirm first
+ m             message the selected ask's sender (a note, ask stays
+               open); with no ask selected it opens the recipient picker
+ M             message anyone: pick a recent sender or active task, or
+               type an address. Enter sends, Esc cancels, Ctrl-J or a
+               trailing \ adds a newline
  g             group: flat, by sender, by task
  r             refresh now         q  quit         ?  this help`), "\n")
 }

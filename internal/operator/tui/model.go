@@ -33,6 +33,8 @@ const (
 	ModeInput
 	ModeBatch
 	ModeHelp
+	ModePick
+	ModeConfirm
 )
 
 // Group is how the list is arranged.
@@ -64,7 +66,22 @@ const (
 	EffDismiss
 	EffRefresh
 	EffQuit
+	EffSend
+	EffDiscover
 )
+
+// MaxMessageBytes is the compose limit, the message store text limit.
+const MaxMessageBytes = operator.MaxSendTextBytes
+
+// Recipient is one entry of the message recipient picker. An empty Addr is the
+// "type an address" entry.
+type Recipient struct {
+	Addr  string
+	Label string
+}
+
+// AddressHint explains the address format in the typed-address prompt.
+const AddressHint = "letters, digits and . _ : @ + - only, up to 128 characters, for example task:my-task"
 
 // Effect is one requested side effect.
 type Effect struct {
@@ -74,6 +91,7 @@ type Effect struct {
 	Sender  string
 	ID      string
 	Summary string
+	Send    operator.SendInput
 }
 
 type row struct {
@@ -120,6 +138,17 @@ type Model struct {
 	batch   []operator.AnswerInput
 	batchOf []operator.Item
 
+	// Compose and picker state.
+	discovered []Recipient
+	sent       []string // recipients messaged this session, newest first
+	pickCur    int
+	pickBack   Mode
+	msgTo      string
+	msgReply   string
+	draft      string
+	inputErr   string
+	confirmID  string
+
 	Effects []Effect
 	Quit    bool
 }
@@ -153,7 +182,8 @@ func (m *Model) SetDisabled(reason string, now time.Time) {
 	m.Status, m.Reason, m.Now = StatusDisabled, reason, now
 	m.Items, m.Banner, m.Notice, m.Warning = nil, "", "", ""
 	m.Mode = ModeList
-	m.input = ""
+	m.input, m.draft, m.inputErr, m.msgTo, m.msgReply, m.confirmID = "", "", "", "", "", ""
+	m.discovered = nil
 }
 
 func (m *Model) pruneLocal() {
@@ -405,6 +435,9 @@ func (m *Model) HandleKey(k Key) {
 		return
 	}
 	m.Message = ""
+	if k.Special == KeyCtrlJ && !(m.Mode == ModeInput && m.inputKind == "message") {
+		k = Named(KeyEnter)
+	}
 	if m.Status == StatusDisabled {
 		if k.Rune == 'q' {
 			m.Quit = true
@@ -419,6 +452,10 @@ func (m *Model) HandleKey(k Key) {
 		m.keyInput(k)
 	case ModeBatch:
 		m.keyBatch(k)
+	case ModePick:
+		m.keyPick(k)
+	case ModeConfirm:
+		m.keyConfirm(k)
 	case ModeHelp:
 		m.Mode = m.prevMode
 	case ModeDetail:
@@ -466,6 +503,10 @@ func (m *Model) keyList(k Key) {
 		m.snooze(row, have)
 	case k.Rune == 'x':
 		m.dismiss(row, have)
+	case k.Rune == 'm':
+		m.message(row, have, false)
+	case k.Rune == 'M':
+		m.message(row, have, true)
 	case k.Rune == 'i':
 		if have && !row.Header && len(row.Fyi) == 0 && isTextType(row.Item) {
 			m.startInput("text", row.Item.ID)
@@ -565,6 +606,10 @@ func (m *Model) keyDetail(k Key) {
 		m.snooze(r, true)
 	case k.Rune == 'x':
 		m.dismiss(r, true)
+	case k.Rune == 'm':
+		m.message(r, true, false)
+	case k.Rune == 'M':
+		m.message(r, true, true)
 	}
 }
 
@@ -695,6 +740,10 @@ func (m *Model) startInput(kind, id string) {
 }
 
 func (m *Model) keyInput(k Key) {
+	if m.inputKind == "message" || m.inputKind == "address" {
+		m.keyCompose(k)
+		return
+	}
 	switch {
 	case k.Special == KeyEsc:
 		m.Mode = m.prevMode
@@ -790,14 +839,196 @@ func (m *Model) dismiss(r row, have bool) {
 		m.ackSender(r, true)
 		return
 	}
-	if r.Item.Blocking {
-		m.Message = "refused: blocking asks cannot be dismissed"
-		return
-	}
 	if m.refuse() {
 		return
 	}
+	if r.Item.Blocking {
+		// An agent is waiting on this ask: one extra Enter confirms.
+		m.prevMode, m.Mode, m.confirmID = m.Mode, ModeConfirm, r.Item.ID
+		return
+	}
 	m.emit(Effect{Kind: EffDismiss, ID: r.Item.ID})
+}
+
+func (m *Model) keyConfirm(k Key) {
+	id := m.confirmID
+	m.confirmID = ""
+	m.Mode = m.prevMode
+	if k.Special == KeyEnter {
+		m.emit(Effect{Kind: EffDismiss, ID: id})
+		return
+	}
+	m.Message = "dismiss cancelled"
+}
+
+// message starts composing. With an ask selected (and not forced) the
+// recipient is the ask's sender and the message is sent with reply-to set to
+// the ask; otherwise the recipient picker opens.
+func (m *Model) message(r row, have, forcePicker bool) {
+	if m.refuse() {
+		return
+	}
+	if have && !r.Header && !forcePicker {
+		m.beginMessage(r.Item.From, r.Item.ID)
+		return
+	}
+	m.pickBack, m.Mode, m.pickCur = m.Mode, ModePick, 0
+	m.emit(Effect{Kind: EffDiscover})
+}
+
+func (m *Model) beginMessage(to, replyTo string) {
+	if m.Mode != ModePick && !(m.Mode == ModeInput && m.inputKind == "address") {
+		m.pickBack = m.Mode
+	}
+	m.prevMode, m.Mode = m.pickBack, ModeInput
+	m.inputKind, m.input, m.inputErr = "message", "", ""
+	m.msgTo, m.msgReply = to, replyTo
+}
+
+// AddRecipients installs best-effort discovered addresses for the picker.
+func (m *Model) AddRecipients(list []Recipient) { m.discovered = list }
+
+// Candidates lists the picker entries: recent senders of asks (newest first),
+// recipients messaged this session, then discovered active tasks, then the
+// type-an-address entry. Entries are de-duplicated.
+func (m *Model) Candidates() []Recipient {
+	var out []Recipient
+	seen := map[string]bool{}
+	add := func(r Recipient) {
+		if r.Addr == "" || seen[r.Addr] || len(out) >= 30 || !operator.ValidAddress(r.Addr) {
+			return
+		}
+		seen[r.Addr] = true
+		out = append(out, r)
+	}
+	items := append([]operator.Item(nil), m.Items...)
+	sort.SliceStable(items, func(i, j int) bool { return items[i].CreatedAt.After(items[j].CreatedAt) })
+	for _, it := range items {
+		add(Recipient{Addr: it.From, Label: "asked " + age(m.Now.Sub(it.CreatedAt)) + " ago"})
+	}
+	for _, a := range m.sent {
+		add(Recipient{Addr: a, Label: "messaged this session"})
+	}
+	for _, d := range m.discovered {
+		add(d)
+	}
+	return append(out, Recipient{Label: "type an address"})
+}
+
+func (m *Model) keyPick(k Key) {
+	cands := m.Candidates()
+	m.pickCur = min(max(m.pickCur, 0), len(cands)-1)
+	choose := func(i int) {
+		if i < 0 || i >= len(cands) {
+			return
+		}
+		if cands[i].Addr == "" {
+			m.prevMode, m.Mode = m.pickBack, ModeInput
+			m.inputKind, m.input, m.inputErr = "address", "", ""
+			return
+		}
+		m.beginMessage(cands[i].Addr, "")
+	}
+	switch {
+	case k.Special == KeyEsc || k.Rune == 'q':
+		m.Mode = m.pickBack
+		m.Message = "cancelled"
+	case k.Special == KeyDown || k.Rune == 'j':
+		m.pickCur = min(m.pickCur+1, len(cands)-1)
+	case k.Special == KeyUp || k.Rune == 'k':
+		m.pickCur = max(m.pickCur-1, 0)
+	case k.Special == KeyEnter:
+		choose(m.pickCur)
+	case k.Rune == 't' || k.Rune == '/':
+		choose(len(cands) - 1)
+	case k.Special == "" && k.Rune >= '1' && k.Rune <= '9':
+		if n := int(k.Rune - '0'); n <= len(cands)-1 {
+			choose(n - 1)
+		}
+	}
+}
+
+func (m *Model) keyCompose(k Key) {
+	switch {
+	case k.Special == KeyEsc:
+		if m.inputKind == "address" {
+			m.Mode, m.input, m.inputErr = ModePick, "", ""
+			return
+		}
+		m.Mode = m.prevMode
+		m.input, m.inputErr = "", ""
+		m.Message = "cancelled"
+	case k.Special == KeyCtrlJ:
+		if m.inputKind == "message" {
+			m.appendInput('\n', MaxMessageBytes)
+		}
+	case k.Special == KeyEnter:
+		if m.inputKind == "message" && strings.HasSuffix(m.input, "\\") {
+			m.input = strings.TrimSuffix(m.input, "\\")
+			m.appendInput('\n', MaxMessageBytes)
+			return
+		}
+		m.finishCompose()
+	case k.Special == KeyBackspace:
+		if r := []rune(m.input); len(r) > 0 {
+			m.input = string(r[:len(r)-1])
+		}
+		m.inputErr = ""
+	case k.Special == "" && k.Rune >= 0x20 && k.Rune != 0x7f:
+		limit := MaxMessageBytes
+		if m.inputKind == "address" {
+			limit = 128
+		}
+		m.appendInput(k.Rune, limit)
+	}
+}
+
+func (m *Model) appendInput(r rune, limit int) {
+	if len(m.input)+len(string(r)) > limit {
+		m.inputErr = fmt.Sprintf("limit of %d bytes reached", limit)
+		return
+	}
+	m.input += string(r)
+	m.inputErr = ""
+}
+
+func (m *Model) finishCompose() {
+	if m.inputKind == "address" {
+		addr := strings.TrimSpace(m.input)
+		if !operator.ValidAddress(addr) {
+			m.inputErr = "not a valid address (see the format above)"
+			return
+		}
+		m.beginMessage(addr, "")
+		return
+	}
+	text := strings.TrimSpace(m.input)
+	if text == "" {
+		m.inputErr = "type a message first, or Esc to cancel"
+		return
+	}
+	m.Mode = m.prevMode
+	m.draft, m.input, m.inputErr = text, "", ""
+	m.emit(Effect{Kind: EffSend, Send: operator.SendInput{To: m.msgTo, Text: text, ReplyTo: m.msgReply}})
+}
+
+// SendFailed returns to the compose prompt with the draft kept.
+func (m *Model) SendFailed(reason string) {
+	m.Mode, m.inputKind, m.input = ModeInput, "message", m.draft
+	m.inputErr = "not sent: " + reason
+}
+
+// Sent records a delivered message and shows the confirmation line.
+func (m *Model) Sent(to string) {
+	m.draft, m.inputErr = "", ""
+	m.Message = "sent to " + to
+	kept := []string{to}
+	for _, a := range m.sent {
+		if a != to && len(kept) < 10 {
+			kept = append(kept, a)
+		}
+	}
+	m.sent = kept
 }
 
 // BatchCandidate returns the answer a batch accept would send for an item.

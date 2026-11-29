@@ -1,0 +1,24 @@
+ akagent operator @akwin | open 10 | blocking 3 | fyi 2 | 15:00:00
+Merge PR 123?
+kind approval  type confirm  urgency high  BLOCKING
+from agent:alpha age 2h task task-pr-123
+
+Squash merge of the feature branch into main.
+
+    1  y  yes
+    2  n  no  <- recommended
+approval: pick an option, then Enter confirms
+
+
+
+
+
+
+
+
+
+
+
+
+dismiss BLOCKING ask? an agent is waiting; it gets a dismissed reply
+Enter confirm dismiss  any other key cancels
