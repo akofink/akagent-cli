@@ -447,7 +447,8 @@ func TestNameDerivationAndFallbacks(t *testing.T) {
 		}
 	}
 	// The same opaque address always gets the same short form.
-	if FallbackName(hash) != FallbackName(hash) || FallbackName(hash) == FallbackName("workflow:v1:"+strings.Repeat("f", 64)) {
+	first, second := FallbackName(hash), FallbackName(hash)
+	if first != second || first == FallbackName("workflow:v1:"+strings.Repeat("f", 64)) {
 		t.Fatal("fallback must be stable and distinguish addresses")
 	}
 	// A hostile task title is neutralized.
