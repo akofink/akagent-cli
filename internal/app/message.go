@@ -98,6 +98,14 @@ func messageSend(args []string, stdout io.Writer) int {
 	return writeMessageFormat(stdout, messageSendResult{Message: presentMessage(result), Created: created}, format)
 }
 
+const (
+	messageListenPoll   = 250 * time.Millisecond
+	messageListenRescan = 5 * time.Second
+)
+
+// messageListenScanHook is a test seam called before each full store scan.
+var messageListenScanHook func()
+
 func messageListen(args []string, stdout io.Writer) int {
 	if len(args) == 1 && args[0] == "--help" {
 		return write(stdout, helpView{Usage: messageListenUsage, Commands: []string{"akagent message listen --inbox task:reviewer", "akagent message listen --inbox inbox:ops --limit 50 --wait 30s --format json"}})
@@ -130,15 +138,26 @@ func messageListen(args []string, stdout io.Writer) int {
 	deadline := time.Now().Add(wait)
 	var messages []store.Message
 	totalPending := 0
+	var lastStamp store.MessagesStamp
+	var lastScan time.Time
 	for {
-		messages, totalPending, err = state.PendingMessageBatch(values["--inbox"], limit)
-		if err != nil {
-			return messageError(stdout, err)
+		// Stat before scanning so a change during the scan is seen next tick.
+		stamp := state.MessagesStamp()
+		if lastScan.IsZero() || stamp != lastStamp || time.Since(lastScan) >= messageListenRescan {
+			lastStamp = stamp
+			lastScan = time.Now()
+			if messageListenScanHook != nil {
+				messageListenScanHook()
+			}
+			messages, totalPending, err = state.PendingMessageBatch(values["--inbox"], limit)
+			if err != nil {
+				return messageError(stdout, err)
+			}
 		}
 		if len(messages) != 0 || !hasWait || !time.Now().Before(deadline) {
 			break
 		}
-		time.Sleep(min(100*time.Millisecond, time.Until(deadline)))
+		time.Sleep(min(messageListenPoll, time.Until(deadline)))
 	}
 	views := make([]messageView, 0, len(messages))
 	for _, message := range messages {
