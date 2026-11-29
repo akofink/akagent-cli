@@ -34,7 +34,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, st: st, at: fixtureNow, sw: operator.SwitchState{Enabled: true, Reason: "enabled"}}
-	f.svc = &operator.Service{Store: st, Now: func() time.Time { return f.at }, Address: "operator:akwin"}
+	f.svc = &operator.Service{Store: st, Now: func() time.Time { return f.at }, Address: "operator:akwin", Switch: func() operator.SwitchState { return f.sw }}
 	return f
 }
 
@@ -73,6 +73,12 @@ func (f *fixture) Send(in operator.SendInput) (operator.SendResult, error) {
 	return f.svc.Send(in)
 }
 func (f *fixture) Recipients() []Recipient { return f.recips }
+func (f *fixture) Threads() (operator.ThreadList, error) {
+	return f.svc.Threads()
+}
+func (f *fixture) Thread(id string, markRead bool) (operator.ThreadView, error) {
+	return f.svc.Thread(id, 0, markRead)
+}
 func (f *fixture) AckFYI(sender string) (int, error) {
 	r, err := f.svc.AckFYI(sender)
 	return r.Acked, err

@@ -267,7 +267,7 @@ func TestOperatorListRankingAndNeutralization(t *testing.T) {
 	if strings.ContainsAny(evil, "\x1b\x07\r\n") {
 		t.Fatalf("controls survived: %q", evil)
 	}
-	raw := runCommand(t, []string{"message", "send", "--to", operator.Address(), "--from", "agent:raw", "--id", "ask-raw-1", "--text", "not an envelope"})
+	raw := runCommand(t, []string{"message", "send", "--to", operator.Address(), "--from", "agent:raw", "--id", "ask-raw-1", "--text", "akagent.ask/v1 {not json"})
 	if raw.code != 0 {
 		t.Fatal(raw.stdout)
 	}

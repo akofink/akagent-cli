@@ -18,6 +18,10 @@ const (
 	KeyBackspace = "backspace"
 	KeyCtrlC     = "ctrl-c"
 	KeyCtrlJ     = "ctrl-j"
+	KeyPgUp      = "pgup"
+	KeyPgDn      = "pgdn"
+	KeyHome      = "home"
+	KeyEnd       = "end"
 )
 
 // Key is one decoded key press.
@@ -36,11 +40,12 @@ var scriptNames = map[string]string{
 	"enter": KeyEnter, "return": KeyEnter, "esc": KeyEsc, "up": KeyUp, "down": KeyDown,
 	"left": KeyLeft, "right": KeyRight, "tab": KeyTab, "bs": KeyBackspace, "backspace": KeyBackspace,
 	"c-c": KeyCtrlC, "ctrl-c": KeyCtrlC, "c-j": KeyCtrlJ, "ctrl-j": KeyCtrlJ,
+	"pgup": KeyPgUp, "pageup": KeyPgUp, "pgdn": KeyPgDn, "pagedown": KeyPgDn, "home": KeyHome, "end": KeyEnd,
 }
 
 // ParseScript decodes the --keys script syntax: literal characters plus
 // <Name> tokens such as <Enter>, <Esc>, <Up>, <Down>, <Tab>, <BS>, <C-c>, <C-j>,
-// <Space>, and <lt> for a literal "<".
+// <PgUp>, <PgDn>, <Home>, <End>, <Space>, and <lt> for a literal "<".
 func ParseScript(script string) ([]Key, error) {
 	var keys []Key
 	for i := 0; i < len(script); {
@@ -88,7 +93,23 @@ func DecodeInput(b []byte) []Key {
 					j++
 				}
 				if j < len(b) {
+					param := string(b[i+2 : j])
 					switch b[j] {
+					case '~':
+						switch param {
+						case "5":
+							keys = append(keys, Named(KeyPgUp))
+						case "6":
+							keys = append(keys, Named(KeyPgDn))
+						case "1", "7":
+							keys = append(keys, Named(KeyHome))
+						case "4", "8":
+							keys = append(keys, Named(KeyEnd))
+						}
+					case 'H':
+						keys = append(keys, Named(KeyHome))
+					case 'F':
+						keys = append(keys, Named(KeyEnd))
 					case 'A':
 						keys = append(keys, Named(KeyUp))
 					case 'B':

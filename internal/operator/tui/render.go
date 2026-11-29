@@ -174,6 +174,11 @@ func Render(m *Model, w, h int) []string {
 	if h < 6 {
 		h = 6
 	}
+	head := []string{m.titleBar()}
+	if s := m.statusLine(); s != "" {
+		head = append(head, wrap(s, w, 2)...)
+	}
+	avail := h - len(head) - 2
 	var body []string
 	var footer []string
 	switch {
@@ -187,45 +192,48 @@ func Render(m *Model, w, h int) []string {
 		body = m.batchBody(w)
 		footer = []string{m.Message, "Enter send all  Esc cancel"}
 	case m.Mode == ModePick:
-		footer = []string{m.Message, "j/k move  Enter or 1-9 select  t type address  Esc cancel"}
+		body = m.pickBody(w, avail)
+		footer = []string{m.pickNote(), "j/k move  Enter or 1-9 select  t type address  Esc cancel"}
+		if m.Message != "" {
+			footer[0] = clean(m.Message, 300)
+		}
 	case m.Mode == ModeConfirm:
-		body = m.detailOrList(w, h)
+		body = m.underlay(w, avail)
 		footer = []string{"dismiss BLOCKING ask? an agent is waiting; it gets a dismissed reply", "Enter confirm dismiss  any other key cancels"}
 	case m.Mode == ModeInput:
-		body = m.detailOrList(w, h)
+		body = m.underlay(w, avail)
 		footer = []string{m.inputLine(w), "Enter send  Esc cancel"}
 		switch m.inputKind {
 		case "note":
 			footer[1] = "Enter save note  Esc cancel"
 		case "message":
-			body = m.composeBody(w)
+			body = m.composeBody(w, avail)
 			footer[1] = "Enter send  Ctrl-J or trailing \\ newline  Esc cancel"
 		case "address":
-			body = m.composeBody(w)
+			body = m.composeBody(w, avail)
 			footer[1] = "Enter next  Esc back to the picker"
 		}
 	case m.Mode == ModeDetail:
-		body = m.detailBody(w)
-		footer = []string{m.contextLine(), "Esc back  j/k next  n note  d snooze  x dismiss  m message  ? help  q quit"}
+		all := m.detailBody(w)
+		body, footer = m.scrolled(all, avail), []string{m.scrollContext(all, avail, m.contextLine()), m.detailHint(len(all), avail)}
+	case m.Mode == ModeThread:
+		all := m.conversationLines(w)
+		body = m.scrolled(all, avail)
+		footer = []string{m.scrollContext(all, avail, m.threadContext()), "Esc back  j/k PgUp/PgDn scroll  g/G top/bottom  m reply  ? help  q quit"}
+	case m.Mode == ModeThreads:
+		body = m.threadsBody(w, avail)
+		footer = []string{m.threadsContext(), "j/k move  Enter open  m reply  M new  Esc back  r refresh  ? help"}
 	default:
-		body = nil
-		footer = []string{m.contextLine(), "j/k move  Enter open  a batch  A ack  d snooze  x dismiss  m message  ? help"}
-		if w >= 90 {
-			footer[1] = "j/k move  Enter open  a batch  A ack fyi  d snooze  x dismiss  m message  g group  r refresh  ? help"
+		body = m.listBody(w, avail)
+		footer = []string{m.contextLine(), "j/k move  Enter open  a batch  d snooze  x dismiss  m message  T threads  ? help"}
+		if w >= 112 {
+			footer[1] = "j/k move  Enter open  a batch  A ack fyi  d snooze  x dismiss  m message  T threads  g group  r refresh  ? help"
+		}
+		if m.ThreadUnread > 0 && m.Message == "" && footer[0] == "" {
+			footer[0] = fmt.Sprintf("%d threads with new messages: T opens the threads view", m.unreadThreads())
 		}
 	}
-	lines := []string{m.titleBar()}
-	if s := m.statusLine(); s != "" {
-		lines = append(lines, wrap(s, w, 2)...)
-	}
-	avail := h - len(lines) - len(footer)
-	switch {
-	case m.Status == StatusDisabled:
-	case m.Mode == ModeList, m.Mode == ModeConfirm && m.prevMode == ModeList:
-		body = m.listBody(w, avail)
-	case m.Mode == ModePick:
-		body = m.pickBody(w, avail)
-	}
+	lines := append([]string(nil), head...)
 	if len(body) > avail {
 		body = body[:avail]
 	}
@@ -241,11 +249,49 @@ func Render(m *Model, w, h int) []string {
 	return out
 }
 
-func (m *Model) detailOrList(w, h int) []string {
-	if m.prevMode == ModeDetail {
-		return m.detailBody(w)
+// underlay is what stays visible behind a one-line prompt.
+func (m *Model) underlay(w, avail int) []string {
+	switch m.prevMode {
+	case ModeDetail:
+		return m.scrolled(m.detailBody(w), avail)
+	case ModeThread:
+		return m.scrolled(m.conversationLines(w), avail)
+	case ModeList:
+		return m.listBody(w, avail)
+	case ModeThreads:
+		return m.threadsBody(w, avail)
 	}
 	return nil
+}
+
+// scrolled returns the window of lines the view currently shows.
+func (m *Model) scrolled(all []string, avail int) []string {
+	if avail < 1 {
+		return nil
+	}
+	top := m.topFor(len(all), avail)
+	end := min(top+avail, len(all))
+	return all[top:end]
+}
+
+// scrollContext appends the visible line range when the content overflows.
+func (m *Model) scrollContext(all []string, avail int, ctx string) string {
+	if len(all) <= avail {
+		return ctx
+	}
+	top := m.topFor(len(all), avail)
+	rng := fmt.Sprintf("[lines %d-%d of %d]", top+1, min(top+avail, len(all)), len(all))
+	if ctx == "" {
+		return rng
+	}
+	return ctx + "  " + rng
+}
+
+func (m *Model) detailHint(total, avail int) string {
+	if total > avail {
+		return "Esc back  j/k PgUp/PgDn scroll  g/G ends  n note  d snooze  x dismiss  m message"
+	}
+	return "Esc back  j/k next  n note  d snooze  x dismiss  m message  ? help  q quit"
 }
 
 func (m *Model) inputLine(w int) string {
@@ -266,35 +312,85 @@ func (m *Model) inputLine(w int) string {
 	return label + text + "_"
 }
 
-// composeBody explains who the message goes to and what happens to it.
-func (m *Model) composeBody(w int) []string {
+// composeBody shows who the message goes to and the draft, wrapped at the pane
+// width. In a thread it also shows the end of the conversation above the draft.
+func (m *Model) composeBody(w, avail int) []string {
 	var lines []string
 	if m.inputKind == "address" {
 		lines = append(lines, "Send a message to which address?", "")
-		lines = append(lines, wrap("Format: "+AddressHint+".", w-2, 3)...)
-	} else {
-		lines = append(lines, "Message to "+clean(m.msgTo, 128))
-		if m.msgReply != "" {
-			lines = append(lines, wrap("note on ask "+clean(m.msgReply, 128)+" (sent with reply-to; the ask stays open)", w-2, 2)...)
+		lines = append(lines, wrapFull("Format: "+AddressHint+".", w-2)...)
+		if m.inputErr != "" {
+			lines = append(lines, "", "! "+clean(m.inputErr, 300))
 		}
-		lines = append(lines, "", fmt.Sprintf("%d of %d bytes", len(m.input), MaxMessageBytes))
-		lines = append(lines, wrap("It lands in that inbox as plain text from this operator address. The agent sees it only when its listener is armed or it polls.", w-2, 3)...)
+		return lines
+	}
+	draft := indentLines(wrapFull(strings.ReplaceAll(m.input, "\r", "")+"_", w-2), "  ")
+	var info []string
+	info = append(info, wrapFull("Message to "+m.nameOf(m.msgTo)+" ("+m.msgTo+")", w-1)...)
+	if m.msgThread != "" {
+		_, existing := m.threadByID(m.msgThread)
+		label := "new thread " + m.msgThread
+		if existing {
+			label = "reply in thread " + m.msgThread
+		}
+		info = append(info, wrapFull(label+"; sent in an akagent.msg/v1 envelope carrying the thread id", w-1)...)
+		info = append(info, fmt.Sprintf("%d of %d bytes", len(m.input), MaxMessageBytes))
+	} else {
+		if m.msgReply != "" {
+			info = append(info, wrapFull("note on ask "+m.msgReply+" (sent with reply-to; the ask stays open)", w-1)...)
+		}
+		info = append(info, fmt.Sprintf("%d of %d bytes; sent as plain text", len(m.input), MaxMessageBytes))
 	}
 	if m.inputErr != "" {
-		lines = append(lines, "", "! "+clean(m.inputErr, 300))
+		info = append(info, "! "+clean(m.inputErr, 300))
 	}
-	return lines
+	room := avail - len(info) - 1 // one separator line above the draft
+	if m.msgThread != "" && m.thr != nil && room > len(draft) {
+		convo := m.conversationLines(w)
+		keep := room - len(draft)
+		if len(convo) > keep {
+			convo = convo[len(convo)-keep:]
+		}
+		lines = append(lines, convo...)
+	}
+	lines = append(lines, info...)
+	lines = append(lines, "draft:")
+	if over := len(lines) + len(draft) - avail; over > 0 && over < len(draft) {
+		draft = draft[over:] // keep the cursor end visible
+	}
+	return append(lines, draft...)
+}
+
+// pickNote is the picker footer note about how task addresses are chosen.
+func (m *Model) pickNote() string {
+	for _, d := range m.discovered {
+		if strings.HasPrefix(d.Addr, "task:") {
+			return "task rows use the task:<id> inbox address by convention; task records carry none"
+		}
+	}
+	return ""
 }
 
 // pickBody draws the recipient picker, scrolled to keep the cursor visible.
 func (m *Model) pickBody(w, avail int) []string {
 	cands := m.Candidates()
 	cur := min(max(m.pickCur, 0), len(cands)-1)
-	lines := []string{"Message which recipient?", ""}
+	lines := []string{"Message which recipient? (starts or continues a thread)", ""}
 	room := max(avail-len(lines), 1)
 	top := 0
 	if cur >= room {
 		top = cur - room + 1
+	}
+	nameW, badgeW := 30, 0
+	if w >= 110 {
+		nameW = 40
+	}
+	for _, c := range cands {
+		if c.Badge != "" {
+			badgeW = 14
+			nameW -= 6
+			break
+		}
 	}
 	for i := top; i < len(cands) && len(lines) < avail; i++ {
 		mark := "  "
@@ -305,11 +401,28 @@ func (m *Model) pickBody(w, avail int) []string {
 		if i < 9 {
 			num = fmt.Sprintf("%d ", i+1)
 		}
-		if cands[i].Addr == "" {
+		c := cands[i]
+		if c.Addr == "" {
 			lines = append(lines, mark+"t "+"type an address...")
 			continue
 		}
-		lines = append(lines, fit(mark+num+fit(clean(cands[i].Addr, 60), 34)+" "+clean(cands[i].Label, 60), w-1))
+		name := c.Name
+		if name == "" {
+			name = c.Addr
+		}
+		badge := ""
+		if c.Badge != "" {
+			badge = "[" + c.Badge + "]"
+		}
+		rest := c.Addr
+		if c.Label != "" && c.Label != c.Addr {
+			rest = c.Label
+		}
+		col := ""
+		if badgeW > 0 {
+			col = fit(clean(badge, badgeW), badgeW) + " "
+		}
+		lines = append(lines, fit(mark+num+fit(preview(name, nameW), nameW)+" "+col+clean(rest, 80), w-1))
 	}
 	return lines
 }
@@ -319,6 +432,9 @@ func (m *Model) titleBar() string {
 	title := fmt.Sprintf(" akagent operator @%s | open %d | blocking %d | fyi %d", clean(m.Machine, 30), open, blocking, fyi)
 	if snoozed > 0 {
 		title += fmt.Sprintf(" | snoozed %d", snoozed)
+	}
+	if m.ThreadUnread > 0 {
+		title += fmt.Sprintf(" | unread %d", m.ThreadUnread)
 	}
 	switch m.Status {
 	case StatusDisabled:
@@ -341,6 +457,8 @@ func (m *Model) statusLine() string {
 		return "read-only: dispatched-agent environment (" + clean(m.ReadOnly, 60) + ")"
 	case m.Warning != "":
 		return "warning: " + clean(m.Warning, 200)
+	case m.ThreadWarn != "":
+		return "threads: " + clean(m.ThreadWarn, 200)
 	}
 	return ""
 }
@@ -359,7 +477,7 @@ func (m *Model) disabledBody(w int) []string {
 func (m *Model) listBody(w, avail int) []string {
 	rows, cur := m.resolve()
 	if len(rows) == 0 {
-		lines := []string{"", "  No open asks.", "  m to message an agent."}
+		lines := []string{"", "  No open asks.", "  m to message an agent, T for threads."}
 		lines = append(lines, fmt.Sprintf("  Polling every %s. Last refresh %s.", m.Refresh, clock(m.LastRefresh)))
 		return lines
 	}
@@ -382,6 +500,14 @@ func (m *Model) rowLine(r row, selected bool, w int) string {
 	if selected {
 		mark = "> "
 	}
+	if r.Thread != nil {
+		t := r.Thread
+		left := fmt.Sprintf("%s  %-4s %-7s %4s ", mark, "thr", fmt.Sprintf("%d new", t.Unread), age(m.Now.Sub(t.LastAt)))
+		if w < 60 {
+			return fit(left, 22) + preview(t.Name.Display+": "+t.LastText, max(w-23, 1))
+		}
+		return fit(left, 22) + fit(preview(t.Name.Display, 12), 12) + " " + preview(t.LastText, max(w-36, 1))
+	}
 	it := r.Item
 	if len(r.Fyi) > 0 {
 		var titles []string
@@ -393,7 +519,7 @@ func (m *Model) rowLine(r row, selected bool, w int) string {
 		if w < 60 {
 			return fit(left, 22) + text
 		}
-		return fit(left, 22) + fit(clean(it.From, 12), 12) + " " + fmt.Sprintf("(%d) %s", len(r.Fyi), text)
+		return fit(left, 22) + fit(clean(m.nameOf(it.From), 12), 12) + " " + fmt.Sprintf("(%d) %s", len(r.Fyi), text)
 	}
 	flag := " "
 	if it.Blocking {
@@ -410,7 +536,7 @@ func (m *Model) rowLine(r row, selected bool, w int) string {
 	if w < 60 {
 		return fit(left, 22) + title
 	}
-	return fit(left, 22) + fit(clean(it.From, 12), 12) + " " + title
+	return fit(left, 22) + fit(clean(m.nameOf(it.From), 12), 12) + " " + title
 }
 
 // choiceHint describes how to answer the item.
@@ -448,8 +574,11 @@ func (m *Model) contextLine() string {
 		return clean(m.Message, 300)
 	}
 	if r, ok := m.selected(); ok && !r.Header {
+		if r.Thread != nil {
+			return "Enter opens the conversation; m replies"
+		}
 		if len(r.Fyi) > 0 {
-			return "A acknowledges all notices from " + clean(r.Item.From, 40)
+			return "A acknowledges all notices from " + clean(m.nameOf(r.Item.From), 40)
 		}
 		return m.choiceHint(r.Item)
 	}
@@ -462,9 +591,14 @@ func (m *Model) detailBody(w int) []string {
 		return []string{"", "  That ask is no longer open."}
 	}
 	if len(r.Fyi) > 0 {
-		lines := []string{clean(r.Item.From, 80) + " notices", ""}
+		head := m.nameOf(r.Item.From) + " notices"
+		if m.nameOf(r.Item.From) != r.Item.From {
+			head += " (" + r.Item.From + ")"
+		}
+		lines := wrapFull(head, w-1)
+		lines = append(lines, "")
 		for _, f := range r.Fyi {
-			for i, l := range wrap(clean(f.Title, operator.MaxTitleRunes), w-4, 2) {
+			for i, l := range wrapFull(f.Title, w-4) {
 				prefix := "  - "
 				if i > 0 {
 					prefix = "    "
@@ -476,7 +610,7 @@ func (m *Model) detailBody(w int) []string {
 	}
 	it := r.Item
 	var lines []string
-	lines = append(lines, wrap(clean(it.Title, operator.MaxTitleRunes), w-1, 3)...)
+	lines = append(lines, wrapFull(it.Title, w-1)...)
 	if it.Malformed {
 		lines = append(lines, "malformed envelope: answer with text (i)")
 	}
@@ -485,34 +619,37 @@ func (m *Model) detailBody(w int) []string {
 		flags += "  BLOCKING"
 	}
 	lines = append(lines, flags)
-	meta := fmt.Sprintf("from %s  age %s", clean(it.From, 60), age(m.Now.Sub(it.CreatedAt)))
+	meta := fmt.Sprintf("from %s  age %s", m.nameOf(it.From), age(m.Now.Sub(it.CreatedAt)))
 	if it.Task != "" {
-		meta += "  task " + clean(it.Task, 60)
+		meta += "  task " + it.Task
 	}
-	lines = append(lines, wrap(meta, w-1, 2)...)
+	lines = append(lines, wrapFull(meta, w-1)...)
+	if m.nameOf(it.From) != it.From {
+		lines = append(lines, wrapFull("address "+it.From, w-1)...)
+	}
 	if it.Expires != "" {
 		line := "expires " + clean(it.Expires, 40)
 		if b := m.expiryBadge(it); b != "" {
 			line += " (" + b + ")"
 		}
 		if it.Default != "" {
-			line += "  sender default " + clean(it.Default, 32)
+			line += "  sender default " + it.Default
 		}
-		lines = append(lines, wrap(line, w-1, 2)...)
+		lines = append(lines, wrapFull(line, w-1)...)
 	} else if it.Default != "" {
-		lines = append(lines, "sender default "+clean(it.Default, 32))
+		lines = append(lines, wrapFull("sender default "+it.Default, w-1)...)
 	}
 	if it.Artifact != "" {
-		lines = append(lines, wrap("artifact "+clean(it.Artifact, 200), w-1, 2)...)
+		lines = append(lines, wrapFull("artifact "+it.Artifact, w-1)...)
 	}
 	if it.Detail != "" {
 		lines = append(lines, "")
-		lines = append(lines, wrap(clean(it.Detail, operator.MaxDetailBytes), w-1, 4)...)
+		lines = append(lines, wrapFull(it.Detail, w-1)...)
 	}
 	lines = append(lines, "")
 	switch {
 	case it.Secret:
-		lines = append(lines, wrap("REFUSED: this ask is flagged secret. "+operator.SecretGuidance, w-1, 8)...)
+		lines = append(lines, wrapFull("REFUSED: this ask is flagged secret. "+operator.SecretGuidance, w-1)...)
 	case isChoiceType(it):
 		lines = append(lines, m.optionLines(it, w)...)
 	case it.Type == "ack":
@@ -521,7 +658,8 @@ func (m *Model) detailBody(w int) []string {
 		lines = append(lines, "Open response. Press i (or Enter) to type an answer.")
 	}
 	if n := m.notes[it.ID]; n != "" {
-		lines = append(lines, "", "note: "+clean(n, 200))
+		lines = append(lines, "")
+		lines = append(lines, wrapFull("note: "+n, w-1)...)
 	}
 	return lines
 }
@@ -547,8 +685,8 @@ func (m *Model) optionLines(it operator.Item, w int) []string {
 		if rec[o.Key] {
 			star = "  <- recommended"
 		}
-		line := fmt.Sprintf(" %s %d  %s  %s%s", box, i+1, clean(o.Key, 12), clean(o.Label, 80), star)
-		lines = append(lines, fit(line, w-1))
+		line := fmt.Sprintf(" %s %d  %s  %s%s", box, i+1, o.Key, o.Label, star)
+		lines = append(lines, wrapFull(line, w-1)...)
 	}
 	switch {
 	case it.Type == "multi":
@@ -583,21 +721,21 @@ func helpBody() []string {
  Operator inbox keys
  j/k, Up/Down  move          Enter  open detail   Esc  back
  1-9 or key    answer confirm/poll with one key (blocking approvals:
-               pick, then Enter confirms)
- multi         digits toggle, Enter submits
- i             type an answer (text, provide); Esc cancels
- n             add a note to the next answer
- a             batch accept recommended defaults (never blocking
-               asks or approvals), after a review list
+               pick, then Enter confirms); multi: digits toggle, Enter
+ i / n         type an answer (text, provide) / add a note to the answer
+ a             batch accept recommended defaults (never blocking asks
+               or approvals), after a review list
  A             acknowledge fyi notices from the selected sender
  d             snooze a non-blocking ask 1h (local, no answer sent)
- x             dismiss an ask: the asker gets a dismissed reply. A
-               blocking ask asks for Enter to confirm first
- m             message the selected ask's sender (a note, ask stays
-               open); with no ask selected it opens the recipient picker
- M             message anyone: pick a recent sender or active task, or
-               type an address. Enter sends, Esc cancels, Ctrl-J or a
-               trailing \ adds a newline
- g             group: flat, by sender, by task
- r             refresh now         q  quit         ?  this help`), "\n")
+ x             dismiss an ask: the asker gets a dismissed reply (a
+               blocking ask asks for Enter to confirm first)
+ m             message the selected ask's sender (a plain note); on a
+               thread, reply in it; with nothing selected, the picker
+ M             picker: tasks ranked by status, recent counterparties, or
+               type an address; starts a thread. Ctrl-J or a trailing \
+               adds a newline
+ T             threads view: Enter opens a conversation, m replies
+ PgUp/PgDn g/G scroll a long detail or conversation (j/k when long)
+ g (list)      group: flat, by sender, by task
+ r refresh     q quit        ?  this help`), "\n")
 }

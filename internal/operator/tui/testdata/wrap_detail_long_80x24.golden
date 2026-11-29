@@ -1,0 +1,24 @@
+ akagent operator @akwin | open 1 | blocking 0 | fyi 0 | 15:00:00
+Should we really migrate the whole billing pipeline to the new queue before the
+freeze, and if so which window?
+kind decision  type text  urgency normal
+from agent:with-a-rather-long-sender-name  age 1h  task task-long
+
+The rollout touches the billing pipeline and the nightly reconciliation job, so
+every consumer must be drained first. The rollout touches the billing pipeline
+and the nightly reconciliation job, so every consumer must be drained first.
+The rollout touches the billing pipeline and the nightly reconciliation job, so
+every consumer must be drained first. The rollout touches the billing pipeline
+and the nightly reconciliation job, so every consumer must be drained first.
+The rollout touches the billing pipeline and the nightly reconciliation job, so
+every consumer must be drained first. The rollout touches the billing pipeline
+and the nightly reconciliation job, so every consumer must be drained first.
+The rollout touches the billing pipeline and the nightly reconciliation job, so
+every consumer must be drained first. The rollout touches the billing pipeline
+and the nightly reconciliation jo
+
+Open response. Press i (or Enter) to type an answer.
+
+
+i types an answer
+Esc back  j/k next  n note  d snooze  x dismiss  m message  ? help  q quit

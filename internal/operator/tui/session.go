@@ -3,7 +3,6 @@ package tui
 import (
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -19,6 +18,10 @@ type Backend interface {
 	AckFYI(sender string) (int, error)
 	Dismiss(id string) error
 	Send(operator.SendInput) (operator.SendResult, error)
+	// Threads lists conversations (ingesting new incoming messages first).
+	Threads() (operator.ThreadList, error)
+	// Thread loads one conversation; markRead clears its unread marker.
+	Thread(id string, markRead bool) (operator.ThreadView, error)
 	// Recipients returns best-effort discovered addresses; it never fails the UI.
 	Recipients() []Recipient
 	Now() time.Time
@@ -78,49 +81,38 @@ func (b ServiceBackend) Send(in operator.SendInput) (operator.SendResult, error)
 	return svc.Send(in)
 }
 
-// maxDiscovered bounds how many active task addresses the picker offers.
-const maxDiscovered = 15
+func (b ServiceBackend) Threads() (operator.ThreadList, error) {
+	svc, err := b.Open()
+	if err != nil {
+		return operator.ThreadList{}, err
+	}
+	return svc.Threads()
+}
 
-// Recipients lists active akagent tasks as task:<id> addresses. Agent inbox
-// addresses are caller-chosen, so this is a convention, not a guarantee; the
-// picker always offers typing an address.
+func (b ServiceBackend) Thread(id string, markRead bool) (operator.ThreadView, error) {
+	svc, err := b.Open()
+	if err != nil {
+		return operator.ThreadView{}, err
+	}
+	return svc.Thread(id, 0, markRead)
+}
+
+// Recipients lists akagent tasks ranked by status as task:<id> addresses.
+// Task and execution records carry no inbox address, so task:<id> is a
+// convention, not a guarantee; the picker always offers typing an address.
 func (b ServiceBackend) Recipients() []Recipient {
 	svc, err := b.Open()
 	if err != nil {
 		return nil
 	}
-	ids, err := svc.Store.TaskIDs()
-	if err != nil {
-		return nil
-	}
-	type found struct {
-		id    string
-		title string
-		beat  time.Time
-	}
-	var all []found
-	for _, id := range ids {
-		env, err := svc.Store.ReadManifest(id)
-		if err != nil {
-			continue
-		}
-		man, err := env.DecodeManifest()
-		if err != nil || man.Lifecycle == "finished" || man.ArchiveState == "complete" || man.ExternalCompletion != nil {
-			continue
-		}
-		all = append(all, found{id: id, title: man.Title, beat: man.HeartbeatAt})
-	}
-	sort.SliceStable(all, func(i, j int) bool { return all[i].beat.After(all[j].beat) })
+	now := svc.Now()
 	var out []Recipient
-	for _, f := range all {
-		if len(out) >= maxDiscovered {
-			break
+	for _, sg := range svc.Suggest() {
+		badge := sg.Status
+		if sg.Tier == operator.TierFinished {
+			badge += " " + age(now.Sub(sg.At))
 		}
-		addr := "task:" + f.id
-		if !operator.ValidAddress(addr) {
-			continue
-		}
-		out = append(out, Recipient{Addr: addr, Label: "active task " + f.title})
+		out = append(out, Recipient{Addr: sg.Addr, Name: sg.Title, Badge: badge, Label: sg.Addr})
 	}
 	return out
 }
@@ -162,6 +154,18 @@ func (s *Session) Refresh() {
 		return
 	}
 	s.M.SetData(res, now)
+	if tl, terr := s.B.Threads(); terr != nil {
+		s.M.SetThreadError(errText(terr))
+	} else {
+		s.M.SetThreads(tl)
+	}
+	if id := s.M.OpenThreadID(); id != "" {
+		if v, terr := s.B.Thread(id, true); terr != nil {
+			s.M.SetThreadError(errText(terr))
+		} else {
+			s.M.SetThread(v)
+		}
+	}
 }
 
 // Key applies a key and performs the effects it queued.
@@ -239,12 +243,21 @@ func (s *Session) mutate(e Effect) {
 			s.M.SendFailed(errText(err))
 			return
 		}
-		s.M.Sent(res.To)
+		s.M.SentIn(res.To, e.Send.Thread)
+	case EffThreadOpen:
+		v, err := s.B.Thread(e.ID, true)
+		if err != nil {
+			s.M.SetThreadError(errText(err))
+			s.M.Done("error: " + errText(err))
+			return
+		}
+		s.M.SetThread(v)
 	}
 }
 
 // RunScript applies a key script and returns the final screen.
 func (s *Session) RunScript(keys []Key, w, h int) string {
+	s.M.SetSize(w, h)
 	s.Refresh()
 	for _, k := range keys {
 		if s.M.Quit {

@@ -1,7 +1,7 @@
  akagent operator @akwin | open 10 | blocking 3 | fyi 2 | 15:00:00
 Which test suites should run?
 kind decision  type multi  urgency normal
-from agent:delta age 20m
+from agent:delta  age 20m
 
  [x] 1  u  unit  <- recommended
  [ ] 2  i  integration  <- recommended

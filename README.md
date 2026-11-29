@@ -29,7 +29,7 @@ akagent task resource <create|list|inspect|update|archive>
 akagent task execution <create|observe|finish|list|inspect|session|evidence|publish|archive|reconcile>
 akagent message <send|listen|read|ack>
 akagent operator [--once] [--refresh <1s..5m>]
-akagent operator <ask|list|answer|dismiss|send|ack-fyi|status>
+akagent operator <ask|list|answer|dismiss|send|ack-fyi|threads|thread|status>
 akagent update [--source <path>]
 akagent worker inspect
 ```

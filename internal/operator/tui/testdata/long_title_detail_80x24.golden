@@ -3,18 +3,18 @@ Should we really migrate the whole billing pipeline to the new queue before the
 freeze? Should we really migrate the whole billing pipeline to the new queue
 before the freeze?
 kind decision  type confirm  urgency normal  BLOCKING
-from agent:with-a-rather-long-sender-name age 1h task task-long-title
+from agent:with-a-rather-long-sender-name  age 1h  task task-long-title
 
 Background paragraph with many words. Background paragraph with many words.
 Background paragraph with many words. Background paragraph with many words.
 Background paragraph with many words. Background paragraph with many words.
-Background paragraph with many words. Background paragraph with many words.~
+Background paragraph with many words. Background paragraph with many words.
+Background paragraph with many words. Background paragraph with many words.
+Background paragraph with many words. Background paragraph with many words.
 
     1  y  yes
     2  n  no
 press the option key or its digit to answer
-
-
 
 
 

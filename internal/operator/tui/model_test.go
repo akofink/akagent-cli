@@ -322,13 +322,13 @@ func TestComposePickerAndAddress(t *testing.T) {
 	for _, c := range cands {
 		addrs = append(addrs, c.Addr)
 	}
-	if strings.Join(addrs, ",") != "agent:new,agent:old,task:build," {
+	if strings.Join(addrs, ",") != "task:build,agent:new,agent:old," {
 		t.Fatalf("candidates = %v", addrs)
 	}
-	s.keys("3")
+	s.keys("1")
 	s.keys("hello<Enter>")
 	msgs, _ := f.st.PendingMessages("task:build", 10)
-	if len(msgs) != 1 || msgs[0].ReplyTo != "" || msgs[0].Text != "hello" {
+	if env, ok := operator.DecodeMsg(msgs[0].Text); len(msgs) != 1 || msgs[0].ReplyTo != "" || !ok || env.Text != "hello" || env.Thread != "task:build" {
 		t.Fatalf("picked send = %+v", msgs)
 	}
 	// Typed address: invalid first, then valid.
@@ -345,9 +345,13 @@ func TestComposePickerAndAddress(t *testing.T) {
 		t.Fatal("typed address send failed")
 	}
 	// Recipients messaged this session appear in the picker.
-	s.keys("M")
-	if c := s.M.Candidates(); c[2].Label != "messaged this session" && c[0].Label != "messaged this session" {
-		t.Fatalf("session history missing: %+v", c)
+	s.keys("<Esc>M")
+	found := false
+	for _, c := range s.M.Candidates() {
+		found = found || c.Addr == "agent:typed"
+	}
+	if !found {
+		t.Fatalf("session history missing: %+v", s.M.Candidates())
 	}
 	// Esc cancels from picker and from address entry (back to picker first).
 	s.keys("<Esc>")

@@ -35,6 +35,8 @@ const (
 	ModeHelp
 	ModePick
 	ModeConfirm
+	ModeThreads // the list of conversations
+	ModeThread  // one conversation, newest message at the bottom
 )
 
 // Group is how the list is arranged.
@@ -68,6 +70,7 @@ const (
 	EffQuit
 	EffSend
 	EffDiscover
+	EffThreadOpen // load a conversation and clear its unread marker
 )
 
 // MaxMessageBytes is the compose limit, the message store text limit.
@@ -78,6 +81,8 @@ const MaxMessageBytes = operator.MaxSendTextBytes
 type Recipient struct {
 	Addr  string
 	Label string
+	Name  string // readable name; empty shows the address
+	Badge string // status badge such as active, waiting, finished 3h
 }
 
 // AddressHint explains the address format in the typed-address prompt.
@@ -100,6 +105,7 @@ type row struct {
 	Key    string
 	Item   operator.Item
 	Fyi    []operator.Item
+	Thread *operator.ThreadSummary
 }
 
 func (r row) selectable() bool { return !r.Header }
@@ -149,13 +155,33 @@ type Model struct {
 	inputErr   string
 	confirmID  string
 
+	// Threads and the open conversation.
+	Threads      []operator.ThreadSummary
+	ThreadUnread int
+	ThreadWarn   string
+	thr          *operator.ThreadView
+	thrID        string
+	thrBack      Mode
+	thrCur       int
+	thrNew       int
+	msgThread    string // non-empty: the compose is a message in this thread
+	msgTask      string
+	composeBack  Mode
+	picked       bool // the open compose started from the picker
+
+	// Scrolling of the detail and conversation views.
+	scroll int
+	stick  bool // conversation follows its newest message
+	viewW  int
+	viewH  int
+
 	Effects []Effect
 	Quit    bool
 }
 
 // New returns a model with a fixed refresh interval.
 func New(machine string, refresh time.Duration) *Model {
-	return &Model{Machine: machine, Refresh: refresh, snoozed: map[string]time.Time{}, picks: map[string]string{}, toggles: map[string]map[string]bool{}, notes: map[string]string{}}
+	return &Model{Machine: machine, Refresh: refresh, viewW: 80, viewH: 24, snoozed: map[string]time.Time{}, picks: map[string]string{}, toggles: map[string]map[string]bool{}, notes: map[string]string{}}
 }
 
 // SetData installs a good listing.
@@ -184,6 +210,7 @@ func (m *Model) SetDisabled(reason string, now time.Time) {
 	m.Mode = ModeList
 	m.input, m.draft, m.inputErr, m.msgTo, m.msgReply, m.confirmID = "", "", "", "", "", ""
 	m.discovered = nil
+	m.Threads, m.ThreadUnread, m.ThreadWarn, m.thr, m.thrID, m.msgThread, m.msgTask = nil, 0, "", nil, "", "", ""
 }
 
 func (m *Model) pruneLocal() {
@@ -307,6 +334,11 @@ func (m *Model) rows() []row {
 	sort.SliceStable(order, func(i, j int) bool { return bySender[order[i]][0].CreatedAt.Before(bySender[order[j]][0].CreatedAt) })
 	for _, s := range order {
 		rows = append(rows, row{Key: "fyi:" + s, Item: bySender[s][0], Fyi: bySender[s]})
+	}
+	for i := range m.Threads {
+		if t := m.Threads[i]; t.Unread > 0 {
+			rows = append(rows, row{Key: "th:" + t.ID, Thread: &m.Threads[i]})
+		}
 	}
 	return rows
 }
@@ -460,6 +492,10 @@ func (m *Model) HandleKey(k Key) {
 		m.Mode = m.prevMode
 	case ModeDetail:
 		m.keyDetail(k)
+	case ModeThreads:
+		m.keyThreads(k)
+	case ModeThread:
+		m.keyThread(k)
 	default:
 		m.keyList(k)
 	}
@@ -472,6 +508,11 @@ func (m *Model) quit() {
 
 func (m *Model) keyList(k Key) {
 	row, have := m.selected()
+	if have && row.Thread != nil {
+		if m.keyThreadRow(row, k) {
+			return
+		}
+	}
 	if k.Special == "" && k.Rune >= '1' && k.Rune <= '9' && have && !row.Header {
 		m.digitOnList(row, k)
 		return
@@ -487,6 +528,8 @@ func (m *Model) keyList(k Key) {
 		}
 	case k.Rune == 'q':
 		m.quit()
+	case k.Rune == 'T':
+		m.toggleThreads()
 	case k.Rune == 'r':
 		m.emit(Effect{Kind: EffRefresh})
 		m.Message = "refreshing"
@@ -520,11 +563,30 @@ func (m *Model) keyList(k Key) {
 	}
 }
 
+// keyThreadRow handles keys on a thread row of the main list. It reports
+// whether the key was consumed; navigation and global keys fall through.
+func (m *Model) keyThreadRow(r row, k Key) bool {
+	switch {
+	case k.Special == KeyEnter || k.Special == KeyRight || k.Rune == 'l':
+		m.openThread(r.Thread.ID)
+	case k.Rune == 'm':
+		if !m.refuse() {
+			m.replyInThread(*r.Thread)
+		}
+	case k.Rune == 'a' || k.Rune == 'A' || k.Rune == 'd' || k.Rune == 'x' || k.Rune == 'i' || k.Rune == 'n' || k.Rune == 'N' || (k.Special == "" && k.Rune >= '1' && k.Rune <= '9'):
+		m.Message = "that is a conversation: Enter opens it, m replies"
+	default:
+		return false
+	}
+	return true
+}
+
 func (m *Model) openDetail(r row) {
 	if r.Header {
 		return
 	}
 	m.detailKey, m.Mode = r.Key, ModeDetail
+	m.resetScroll()
 }
 
 func (m *Model) digitOnList(r row, k Key) {
@@ -536,6 +598,7 @@ func (m *Model) digitOnList(r row, k Key) {
 	switch {
 	case isChoiceType(it) && (it.Type == "multi" || requiresEnter(it)):
 		m.detailKey, m.Mode = r.Key, ModeDetail
+		m.resetScroll()
 		m.choose(it, k)
 	case isChoiceType(it):
 		m.choose(it, k)
@@ -575,6 +638,9 @@ func (m *Model) keyDetail(k Key) {
 			return
 		}
 	}
+	if m.scrollKey(k) {
+		return
+	}
 	switch {
 	case k.Special == KeyEsc || k.Special == KeyBackspace || k.Special == KeyLeft || k.Rune == 'h':
 		m.Mode = ModeList
@@ -583,9 +649,11 @@ func (m *Model) keyDetail(k Key) {
 	case k.Special == KeyDown || k.Rune == 'j':
 		m.move(1)
 		m.followCursor()
+		m.resetScroll()
 	case k.Special == KeyUp || k.Rune == 'k':
 		m.move(-1)
 		m.followCursor()
+		m.resetScroll()
 	case k.Rune == 'q':
 		m.quit()
 	case k.Rune == 'r':
@@ -868,6 +936,10 @@ func (m *Model) message(r row, have, forcePicker bool) {
 	if m.refuse() {
 		return
 	}
+	if have && !r.Header && !forcePicker && r.Thread != nil {
+		m.replyInThread(*r.Thread)
+		return
+	}
 	if have && !r.Header && !forcePicker {
 		m.beginMessage(r.Item.From, r.Item.ID)
 		return
@@ -883,34 +955,39 @@ func (m *Model) beginMessage(to, replyTo string) {
 	m.prevMode, m.Mode = m.pickBack, ModeInput
 	m.inputKind, m.input, m.inputErr = "message", "", ""
 	m.msgTo, m.msgReply = to, replyTo
+	m.msgThread, m.msgTask, m.picked = "", "", false
 }
 
 // AddRecipients installs best-effort discovered addresses for the picker.
 func (m *Model) AddRecipients(list []Recipient) { m.discovered = list }
 
-// Candidates lists the picker entries: recent senders of asks (newest first),
-// recipients messaged this session, then discovered active tasks, then the
-// type-an-address entry. Entries are de-duplicated.
+// Candidates lists the picker entries: discovered akagent tasks ranked by
+// status (active, then waiting or blocked, then recently finished), then recent
+// counterparties from threads and open asks, then recipients messaged this
+// session, then the type-an-address entry. Entries are de-duplicated.
 func (m *Model) Candidates() []Recipient {
 	var out []Recipient
 	seen := map[string]bool{}
 	add := func(r Recipient) {
-		if r.Addr == "" || seen[r.Addr] || len(out) >= 30 || !operator.ValidAddress(r.Addr) {
+		if r.Addr == "" || seen[r.Addr] || len(out) >= 40 || !operator.ValidAddress(r.Addr) {
 			return
 		}
 		seen[r.Addr] = true
 		out = append(out, r)
 	}
+	for _, d := range m.discovered {
+		add(d)
+	}
+	for _, t := range m.Threads {
+		add(Recipient{Addr: t.Peer, Name: t.Name.Display, Badge: "thread", Label: "thread, last " + age(m.Now.Sub(t.LastAt)) + " ago"})
+	}
 	items := append([]operator.Item(nil), m.Items...)
 	sort.SliceStable(items, func(i, j int) bool { return items[i].CreatedAt.After(items[j].CreatedAt) })
 	for _, it := range items {
-		add(Recipient{Addr: it.From, Label: "asked " + age(m.Now.Sub(it.CreatedAt)) + " ago"})
+		add(Recipient{Addr: it.From, Name: it.FromName, Label: "asked " + age(m.Now.Sub(it.CreatedAt)) + " ago"})
 	}
 	for _, a := range m.sent {
 		add(Recipient{Addr: a, Label: "messaged this session"})
-	}
-	for _, d := range m.discovered {
-		add(d)
 	}
 	return append(out, Recipient{Label: "type an address"})
 }
@@ -927,7 +1004,7 @@ func (m *Model) keyPick(k Key) {
 			m.inputKind, m.input, m.inputErr = "address", "", ""
 			return
 		}
-		m.beginMessage(cands[i].Addr, "")
+		m.startThreadTo(cands[i].Addr)
 	}
 	switch {
 	case k.Special == KeyEsc || k.Rune == 'q':
@@ -999,7 +1076,7 @@ func (m *Model) finishCompose() {
 			m.inputErr = "not a valid address (see the format above)"
 			return
 		}
-		m.beginMessage(addr, "")
+		m.startThreadTo(addr)
 		return
 	}
 	text := strings.TrimSpace(m.input)
@@ -1007,9 +1084,10 @@ func (m *Model) finishCompose() {
 		m.inputErr = "type a message first, or Esc to cancel"
 		return
 	}
+	m.composeBack = m.prevMode
 	m.Mode = m.prevMode
 	m.draft, m.input, m.inputErr = text, "", ""
-	m.emit(Effect{Kind: EffSend, Send: operator.SendInput{To: m.msgTo, Text: text, ReplyTo: m.msgReply}})
+	m.emit(Effect{Kind: EffSend, Send: operator.SendInput{To: m.msgTo, Text: text, ReplyTo: m.msgReply, Thread: m.msgThread, Task: m.msgTask}})
 }
 
 // SendFailed returns to the compose prompt with the draft kept.
@@ -1019,9 +1097,26 @@ func (m *Model) SendFailed(reason string) {
 }
 
 // Sent records a delivered message and shows the confirmation line.
-func (m *Model) Sent(to string) {
+func (m *Model) Sent(to string) { m.SentIn(to, "") }
+
+// SentIn is Sent for a message that went into a thread: the conversation opens
+// so the operator sees the message in place.
+func (m *Model) SentIn(to, thread string) {
 	m.draft, m.inputErr = "", ""
-	m.Message = "sent to " + to
+	m.Message = "sent to " + m.nameOf(to)
+	if thread != "" && m.Mode != ModeThread {
+		back := m.composeBack
+		if back != ModeThreads {
+			back = ModeList
+		}
+		m.thrBack, m.Mode, m.thrID = back, ModeThread, thread
+		if m.thr != nil && m.thr.Summary.ID != thread {
+			m.thr = nil
+		}
+		m.stick = true
+	} else if thread != "" {
+		m.stick = true
+	}
 	kept := []string{to}
 	for _, a := range m.sent {
 		if a != to && len(kept) < 10 {

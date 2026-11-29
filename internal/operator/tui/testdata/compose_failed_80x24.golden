@@ -1,12 +1,12 @@
  akagent operator @akwin | open 10 | blocking 3 | fyi 2 | 15:00:00
-Message to agent:alpha
+Message to agent:alpha (agent:alpha)
 note on ask ask-agent-alpha-merge (sent with reply-to; the ask stays open)
-
-13 of 16384 bytes
-It lands in that inbox as plain text from this operator address. The agent
-sees it only when its listener is armed or it polls.
-
+13 of 16384 bytes; sent as plain text
 ! not sent: boom
+draft:
+  not delivered_
+
+
 
 
 
