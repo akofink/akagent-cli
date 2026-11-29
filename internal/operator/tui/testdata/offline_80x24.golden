@@ -21,4 +21,4 @@ offline: boom
 
 
 1 y=yes  2 n=no*  (Enter confirms)
-j/k move  Enter open  a batch  A ack fyi  d snooze  x dismiss  g group  ? help
+j/k move  Enter open  a batch  A ack  d snooze  x dismiss  m message  ? help

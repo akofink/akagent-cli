@@ -2,6 +2,7 @@
 offline: boom
 
   No open asks.
+  m to message an agent.
   Polling every 5s. Last refresh never.
 
 
@@ -20,5 +21,4 @@ offline: boom
 
 
 
-
-j/k move  Enter open  a batch  A ack fyi  d snooze  x dismiss  g group  ? help
+j/k move  Enter open  a batch  A ack  d snooze  x dismiss  m message  ? help

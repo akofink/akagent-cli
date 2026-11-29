@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -244,4 +245,102 @@ func TestPtyPanicRestoresTerminal(t *testing.T) {
 		return bytes.Contains(pty.raw(), []byte("\x1b[?25h\x1b[?1049l"))
 	})
 	pty.assertCooked(t)
+}
+
+func TestPtyComposeMessageAndDismiss(t *testing.T) {
+	sb := newSandbox(t)
+	ids := sb.seed()
+	pty := openPty(t, 80, 24)
+	cmd := pty.start(t, sb, "operator", "--refresh", "1s")
+	pty.waitFrame(t, "m message")
+
+	// Down to agent:two, then m, text, Enter.
+	pty.send("\x1b[B")
+	pty.send("m")
+	pty.waitFrame(t, "Message to agent:two")
+	pty.send("hello from pty")
+	pty.waitFrame(t, "message> hello from pty_")
+	pty.send("\r")
+	pty.waitFrame(t, "sent to agent:two")
+	waitUntil(t, "pty message delivered", 5*time.Second, func() bool { return len(sb.inbox("agent:two")) == 1 })
+	if got := sb.inbox("agent:two")[0]; got.Text != "hello from pty" || got.ReplyTo != ids["region"] || !strings.HasPrefix(got.ID, "op-") {
+		t.Fatalf("message = %+v", got)
+	}
+
+	// Ctrl-J (a raw newline byte) adds a line instead of sending.
+	pty.send("m")
+	pty.waitFrame(t, "Message to agent:two")
+	pty.send("a\nb")
+	pty.waitFrame(t, "message> a\u21b5b_")
+	pty.send("\x1b")
+	pty.waitFrame(t, "cancelled")
+	if len(sb.inbox("agent:two")) != 1 {
+		t.Fatal("Esc must not send")
+	}
+
+	// x dismisses the selected non-blocking ask and tells the asker.
+	pty.send("x")
+	waitUntil(t, "dismissal", 5*time.Second, func() bool { return sb.askAcked(ids["region"]) })
+	if sb.answerFor("agent:two", ids["region"]) != "" {
+		t.Fatal("dismiss is not an answer")
+	}
+	pty.send("q")
+	waitExit(t, cmd)
+	pty.assertCooked(t)
+}
+
+func TestPtyKillSwitchFlippedMidCompose(t *testing.T) {
+	sb := newSandbox(t)
+	sb.seed()
+	pty := openPty(t, 80, 24)
+	cmd := pty.start(t, sb, "operator", "--refresh", "1s")
+	pty.waitFrame(t, "m message")
+	pty.send("m")
+	pty.waitFrame(t, "Message to agent:one")
+	pty.send("secret plans")
+	marker := filepath.Join(sb.stateRoot(), "operator.disabled")
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pty.send("\r")
+	pty.waitFrame(t, "disabled: marker file")
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if len(sb.inbox("agent:one")) != 0 {
+		t.Fatal("a message was sent while disabled")
+	}
+	pty.waitFrame(t, "m message")
+	pty.send("q")
+	waitExit(t, cmd)
+}
+
+func TestPtyOfflineStoreKeepsDraft(t *testing.T) {
+	sb := newSandbox(t)
+	sb.seed()
+	pty := openPty(t, 80, 24)
+	cmd := pty.start(t, sb, "operator", "--refresh", "1s")
+	pty.waitFrame(t, "m message")
+	pty.send("m")
+	pty.waitFrame(t, "Message to agent:one")
+	pty.send("draft text")
+	// Make the message directory unwritable-by-type: replace it with a file.
+	msgs := filepath.Join(sb.stateRoot(), "messages")
+	backup := msgs + ".bak"
+	if err := os.Rename(msgs, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(msgs, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pty.send("\r")
+	pty.waitFrame(t, "not sent:")
+	pty.waitFrame(t, "message> draft text_")
+	_ = os.Remove(msgs)
+	_ = os.Rename(backup, msgs)
+	pty.send("\r")
+	pty.waitFrame(t, "sent to agent:one")
+	waitUntil(t, "delivered after recovery", 5*time.Second, func() bool { return len(sb.inbox("agent:one")) == 1 })
+	pty.send("q")
+	waitExit(t, cmd)
 }

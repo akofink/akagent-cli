@@ -21,4 +21,4 @@
     norm confirm   1h agent:sn     Question
     norm confirm   1h agent:sn     Question
 1 y=yes  2 n=no
-j/k move  Enter open  a batch  A ack fyi  d snooze  x dismiss  g group  ? help
+j/k move  Enter open  a batch  A ack  d snooze  x dismiss  m message  ? help

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/akofink/akagent-cli/internal/operator"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -335,4 +336,156 @@ func TestTmuxEnvKillSwitchAtStart(t *testing.T) {
 		_ = err
 	}
 	tm.keys("q")
+}
+
+type inboxMessage struct {
+	ID      string `json:"id"`
+	To      string `json:"to"`
+	From    string `json:"from"`
+	Text    string `json:"text"`
+	ReplyTo string `json:"reply_to"`
+}
+
+// inbox lists the pending messages of an inbox through the real binary.
+func (s *sandbox) inbox(addr string) []inboxMessage {
+	out, err := s.run("message", "listen", "--inbox", addr, "--format", "json")
+	if err != nil {
+		return nil
+	}
+	var v struct {
+		Messages []inboxMessage `json:"messages"`
+	}
+	if json.Unmarshal([]byte(out), &v) != nil {
+		return nil
+	}
+	return v.Messages
+}
+
+func (s *sandbox) askAcked(ask string) bool {
+	out, err := s.run("message", "read", ask, "--inbox", operator.Address(), "--format", "json")
+	return err == nil && strings.Contains(out, "acked_at")
+}
+
+func TestTmuxMessageAndDismissRoundTrip(t *testing.T) {
+	tmuxPath(t)
+	sb := newSandbox(t)
+	ids := sb.seed()
+	opAddr := operator.Address()
+	waitMsg, waitDone := sb.startListener("agent:two")
+	tm := newTmux(t, sb, 80, 24, sb.bin+" operator --refresh 1s")
+	screen := tm.waitFor("open 5")
+	mustContain(t, screen, "m message")
+
+	// m on the second ask (agent:two): note to its sender, sent with reply-to.
+	tm.keys("j", "m")
+	tm.waitFor("Message to agent:two")
+	tm.literal("hold the canary")
+	tm.keys("Enter")
+	tm.waitFor("sent to agent:two")
+	waitUntil(t, "op message in agent:two inbox", 5*time.Second, func() bool { return len(sb.inbox("agent:two")) == 1 })
+	msg := sb.inbox("agent:two")[0]
+	if !strings.HasPrefix(msg.ID, "op-") || msg.From != opAddr || msg.To != "agent:two" || msg.Text != "hold the canary" || msg.ReplyTo != ids["region"] {
+		t.Fatalf("message = %+v", msg)
+	}
+	waitDone()
+	if !strings.Contains(waitMsg.String(), "hold the canary") {
+		t.Fatalf("a waiting listener missed the message: %q", waitMsg.String())
+	}
+	if sb.askAcked(ids["region"]) {
+		t.Fatal("a note must not close the ask")
+	}
+
+	// M with a typed address: no ask involved.
+	tm.keys("M")
+	tm.waitFor("Message which recipient?")
+	tm.keys("t")
+	tm.literal("task:throwaway")
+	tm.keys("Enter")
+	tm.waitFor("Message to task:throwaway")
+	tm.literal("status please")
+	tm.keys("Enter")
+	waitUntil(t, "typed address message", 5*time.Second, func() bool { return len(sb.inbox("task:throwaway")) == 1 })
+	if got := sb.inbox("task:throwaway")[0]; got.ReplyTo != "" || got.Text != "status please" || got.From != opAddr {
+		t.Fatalf("typed message = %+v", got)
+	}
+
+	// x dismisses the selected non-blocking ask with one key and the asker is told.
+	tm.keys("x")
+	waitUntil(t, "dismiss reply", 5*time.Second, func() bool { return sb.askAcked(ids["region"]) })
+	var dis inboxMessage
+	for _, m := range sb.inbox("agent:two") {
+		if m.ID == "dis-"+ids["region"] {
+			dis = m
+		}
+	}
+	if dis.ReplyTo != ids["region"] || dis.From != opAddr || dis.Text != `akagent.answer/v1 {"ask":"`+ids["region"]+`","dismissed":true}` {
+		t.Fatalf("dismiss reply = %+v", dis)
+	}
+
+	// A blocking ask needs x then Enter.
+	tm.keys("g", "g", "g") // back to flat grouping, cursor stays on a row
+	tm.keys("k", "k", "k")
+	tm.waitFor("Merge PR 123?")
+	tm.keys("x")
+	tm.waitFor("dismiss BLOCKING ask?")
+	if sb.askAcked(ids["merge"]) {
+		t.Fatal("blocking ask closed before Enter")
+	}
+	tm.keys("Enter")
+	waitUntil(t, "blocking dismissal", 5*time.Second, func() bool { return sb.askAcked(ids["merge"]) })
+	tm.keys("q")
+}
+
+func TestCLISendAndDismissFailures(t *testing.T) {
+	sb := newSandbox(t)
+	ids := sb.seed()
+	for _, args := range [][]string{
+		{"operator", "send", "--to", "bad address", "--text", "x"},
+		{"operator", "send", "--to", "agent:one", "--text", strings.Repeat("x", 16385)},
+		{"operator", "send", "--to", "agent:one"},
+	} {
+		if out, err := sb.run(args...); err == nil {
+			t.Fatalf("%v should fail: %s", args[:3], out)
+		}
+	}
+	if len(sb.inbox("agent:one")) != 0 {
+		t.Fatal("a refused send created a message")
+	}
+	// Kill switch refuses before any store access.
+	cmd := exec.Command(sb.bin, "operator", "send", "--to", "agent:one", "--text", "x")
+	cmd.Env = sb.env("AKAGENT_OPERATOR=off")
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "disabled") {
+		t.Fatalf("kill switch: %v %s", err, out)
+	}
+	// Agent environment refuses send and dismiss.
+	for _, args := range [][]string{{"operator", "send", "--to", "agent:one", "--text", "x"}, {"operator", "dismiss", ids["name"]}} {
+		cmd := exec.Command(sb.bin, args...)
+		cmd.Env = sb.env("AKAGENT_TASK_ID=t1")
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "refused") {
+			t.Fatalf("agent env %v: %v %s", args[:2], err, out)
+		}
+	}
+	if sb.askAcked(ids["name"]) || len(sb.inbox("agent:one")) != 0 {
+		t.Fatal("refused commands changed the store")
+	}
+	// Success path and idempotent retry.
+	out := sb.mustRun("operator", "send", "--to", "agent:one", "--text", "hello", "--id", "op-fixed", "--format", "json")
+	if !strings.Contains(out, `"id":"op-fixed"`) {
+		t.Fatalf("send = %s", out)
+	}
+	sb.mustRun("operator", "send", "--to", "agent:one", "--text", "hello", "--id", "op-fixed")
+	if _, err := sb.run("operator", "send", "--to", "agent:one", "--text", "different", "--id", "op-fixed"); err == nil {
+		t.Fatal("reusing an id with different text must conflict")
+	}
+	sb.mustRun("operator", "dismiss", ids["name"], "--note", "moved on")
+	var dis inboxMessage
+	for _, m := range sb.inbox("agent:three") {
+		dis = m
+	}
+	if dis.ID != "dis-"+ids["name"] || !strings.Contains(dis.Text, `"dismissed":true`) || !strings.Contains(dis.Text, `"note":"moved on"`) {
+		t.Fatalf("dismiss reply = %+v", dis)
+	}
+	if out, err := sb.run("operator", "dismiss", ids["name"]); err == nil || !strings.Contains(out, "already_closed") {
+		t.Fatalf("second dismiss: %v %s", err, out)
+	}
 }

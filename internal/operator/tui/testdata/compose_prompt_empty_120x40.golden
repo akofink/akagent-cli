@@ -1,0 +1,40 @@
+ akagent operator @akwin | open 10 | blocking 3 | fyi 2 | 15:00:00
+Message to agent:gamma
+note on ask ask-agent-gamma-logs (sent with reply-to; the ask stays open)
+
+0 of 16384 bytes
+It lands in that inbox as plain text from this operator address. The agent sees it only when its listener is armed or
+it polls.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+message> _
+Enter send  Ctrl-J or trailing \ newline  Esc cancel

@@ -235,21 +235,203 @@ func TestSnoozeRefusesBlocking(t *testing.T) {
 	}
 }
 
-func TestDismissNonBlockingOnly(t *testing.T) {
+func TestDismissSendsReplyAndBlockingNeedsConfirm(t *testing.T) {
 	f := newFixture(t)
 	soft := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Title: "Soft?", Dedupe: "s"})
 	hard := f.ask(2*time.Hour, "agent:a", operator.Envelope{Type: "confirm", Blocking: true, Title: "Hard?", Dedupe: "h"})
 	s := f.session()
 	s.keys("x")
-	if f.acked(hard) || !strings.Contains(s.M.Message, "refused") {
-		t.Fatal("blocking dismissed")
+	if s.M.Mode != ModeConfirm || f.acked(hard) {
+		t.Fatalf("blocking dismiss must ask to confirm first, mode %v", s.M.Mode)
 	}
-	s.keys("jx")
+	mustContain(t, render(s, 80, 24), "dismiss BLOCKING ask?", "Enter confirm dismiss")
+	s.keys("<Esc>")
+	if f.acked(hard) || s.M.Mode != ModeList || !strings.Contains(s.M.Message, "cancelled") {
+		t.Fatal("cancel must change nothing")
+	}
+	s.keys("xz")
+	if f.acked(hard) {
+		t.Fatal("any other key cancels the confirm")
+	}
+	s.keys("x<Enter>")
+	if !f.acked(hard) {
+		t.Fatal("blocking ask not dismissed after confirm")
+	}
+	s.keys("x")
 	if !f.acked(soft) {
-		t.Fatal("non-blocking not dismissed")
+		t.Fatal("non-blocking dismiss takes one key")
 	}
-	if _, err := f.answerOf("agent:a", soft); err == nil {
-		t.Fatal("dismiss must not send a reply")
+	for _, id := range []string{soft, hard} {
+		m, err := f.st.ReadMessage("agent:a", "dis-"+id)
+		if err != nil || m.ReplyTo != id || m.From != "operator:akwin" || m.Text != operator.AnswerTag+`{"ask":"`+id+`","dismissed":true}` {
+			t.Fatalf("dismiss reply for %s = %+v %v", id, m, err)
+		}
+	}
+}
+
+func TestDismissFromDetailConfirmsBlocking(t *testing.T) {
+	f := newFixture(t)
+	hard := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Blocking: true, Title: "Hard?", Dedupe: "h"})
+	s := f.session()
+	s.keys("<Enter>x")
+	if s.M.Mode != ModeConfirm || f.acked(hard) {
+		t.Fatal("expected confirm from detail")
+	}
+	s.keys("<Enter>")
+	if !f.acked(hard) || s.M.Mode != ModeList {
+		t.Fatal("confirm should dismiss and return to the list")
+	}
+}
+
+func TestMessageToSelectedAskSender(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Title: "Soft?", Dedupe: "s"})
+	s := f.session()
+	s.keys("m")
+	if s.M.Mode != ModeInput {
+		t.Fatalf("mode = %v", s.M.Mode)
+	}
+	mustContain(t, render(s, 80, 24), "Message to agent:a", "note on ask "+id, "message> _", "Esc cancel")
+	s.keys("please wait<Enter>")
+	msgs, err := f.st.PendingMessages("agent:a", 10)
+	if err != nil || len(msgs) != 1 {
+		t.Fatalf("inbox = %+v %v", msgs, err)
+	}
+	m := msgs[0]
+	if !strings.HasPrefix(m.ID, "op-") || m.From != "operator:akwin" || m.To != "agent:a" || m.Text != "please wait" || m.ReplyTo != id {
+		t.Fatalf("message = %+v", m)
+	}
+	if f.acked(id) {
+		t.Fatal("a note must not close the ask")
+	}
+	mustContain(t, render(s, 80, 24), "sent to agent:a")
+}
+
+func TestComposePickerAndAddress(t *testing.T) {
+	f := newFixture(t)
+	f.ask(2*time.Hour, "agent:old", operator.Envelope{Type: "confirm", Title: "Old?", Dedupe: "o"})
+	f.ask(time.Hour, "agent:new", operator.Envelope{Type: "confirm", Title: "New?", Dedupe: "n"})
+	f.recips = []Recipient{{Addr: "task:build", Label: "active task build"}, {Addr: "agent:new", Label: "dup"}}
+	s := f.session()
+	s.keys("M")
+	if s.M.Mode != ModePick {
+		t.Fatal("M opens the picker")
+	}
+	cands := s.M.Candidates()
+	var addrs []string
+	for _, c := range cands {
+		addrs = append(addrs, c.Addr)
+	}
+	if strings.Join(addrs, ",") != "agent:new,agent:old,task:build," {
+		t.Fatalf("candidates = %v", addrs)
+	}
+	s.keys("3")
+	s.keys("hello<Enter>")
+	msgs, _ := f.st.PendingMessages("task:build", 10)
+	if len(msgs) != 1 || msgs[0].ReplyTo != "" || msgs[0].Text != "hello" {
+		t.Fatalf("picked send = %+v", msgs)
+	}
+	// Typed address: invalid first, then valid.
+	s.keys("Mt")
+	mustContain(t, render(s, 80, 24), "address> _", "letters, digits")
+	s.keys("bad addr<Enter>")
+	if s.M.inputKind != "address" || s.M.inputErr == "" {
+		t.Fatal("invalid address must be refused with a hint")
+	}
+	mustContain(t, render(s, 80, 24), "not a valid address (see the format above)")
+	s.M.input = ""
+	s.keys("agent:typed<Enter>x<Enter>")
+	if msgs, _ := f.st.PendingMessages("agent:typed", 10); len(msgs) != 1 {
+		t.Fatal("typed address send failed")
+	}
+	// Recipients messaged this session appear in the picker.
+	s.keys("M")
+	if c := s.M.Candidates(); c[2].Label != "messaged this session" && c[0].Label != "messaged this session" {
+		t.Fatalf("session history missing: %+v", c)
+	}
+	// Esc cancels from picker and from address entry (back to picker first).
+	s.keys("<Esc>")
+	if s.M.Mode != ModeList {
+		t.Fatal("Esc leaves the picker")
+	}
+	s.keys("Mt<Esc>")
+	if s.M.Mode != ModePick {
+		t.Fatal("Esc in address entry returns to the picker")
+	}
+}
+
+func TestComposeNewlinesLimitAndCancel(t *testing.T) {
+	f := newFixture(t)
+	f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Title: "Soft?", Dedupe: "s"})
+	s := f.session()
+	s.keys("mline one\\<Enter>line two<C-j>line three<Enter>")
+	msgs, _ := f.st.PendingMessages("agent:a", 10)
+	if len(msgs) != 1 || msgs[0].Text != "line one\nline two\nline three" {
+		t.Fatalf("text = %q", msgs)
+	}
+	s.keys("m<Enter>")
+	if s.M.Mode != ModeInput || !strings.Contains(s.M.inputErr, "type a message") {
+		t.Fatal("empty message must not send")
+	}
+	s.keys("<Esc>")
+	if s.M.Mode != ModeList || !strings.Contains(s.M.Message, "cancelled") {
+		t.Fatal("Esc cancels")
+	}
+	s.keys("m")
+	s.M.input = strings.Repeat("x", MaxMessageBytes)
+	s.keys("y")
+	if len(s.M.input) != MaxMessageBytes || !strings.Contains(s.M.inputErr, "limit") {
+		t.Fatalf("limit not enforced: %d %q", len(s.M.input), s.M.inputErr)
+	}
+	s.keys("<Enter>")
+	if msgs, _ := f.st.PendingMessages("agent:a", 10); len(msgs) != 2 {
+		t.Fatal("a message at the exact limit is accepted")
+	}
+}
+
+func TestComposeFailureKeepsDraft(t *testing.T) {
+	f := newFixture(t)
+	f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Title: "Soft?", Dedupe: "s"})
+	s := f.session()
+	f.sendErr = errBoom
+	s.keys("mkeep me<Enter>")
+	if s.M.Mode != ModeInput || s.M.input != "keep me" || !strings.Contains(s.M.inputErr, "not sent: boom") {
+		t.Fatalf("draft lost: mode %v %q %q", s.M.Mode, s.M.input, s.M.inputErr)
+	}
+	f.sendErr = nil
+	s.keys("<Enter>")
+	if msgs, _ := f.st.PendingMessages("agent:a", 10); len(msgs) != 1 {
+		t.Fatal("retry should send")
+	}
+}
+
+func TestComposeKillSwitchMidCompose(t *testing.T) {
+	f := newFixture(t)
+	f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Title: "Soft?", Dedupe: "s"})
+	s := f.session()
+	s.keys("mhello")
+	f.sw = operator.SwitchState{Reason: "marker file /x/operator.disabled exists"}
+	s.keys("<Enter>")
+	if msgs, _ := f.st.PendingMessages("agent:a", 10); len(msgs) != 0 {
+		t.Fatal("message sent while disabled")
+	}
+	screen := render(s, 80, 24)
+	mustContain(t, screen, "disabled: marker file")
+	if strings.Contains(screen, "hello") || s.M.draft != "" || s.M.input != "" {
+		t.Fatal("draft must be dropped with the kill switch")
+	}
+}
+
+func TestComposeRefusedInAgentEnvironment(t *testing.T) {
+	f := newFixture(t)
+	f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Blocking: true, Title: "Hard?", Dedupe: "h"})
+	s := f.session()
+	s.M.ReadOnly = "AKAGENT_TASK_ID"
+	for _, script := range []string{"m", "M", "x"} {
+		s.keys(script)
+		if s.M.Mode != ModeList || !strings.Contains(s.M.Message, "refused") {
+			t.Fatalf("%q not refused: mode %v %q", script, s.M.Mode, s.M.Message)
+		}
 	}
 }
 

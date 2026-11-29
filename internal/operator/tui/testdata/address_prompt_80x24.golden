@@ -1,0 +1,24 @@
+ akagent operator @akwin | open 0 | blocking 0 | fyi 0 | 15:00:00
+Send a message to which address?
+
+Format: letters, digits and . _ : @ + - only, up to 128 characters, for
+example task:my-task.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+address> _
+Enter next  Esc back to the picker

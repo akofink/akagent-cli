@@ -17,6 +17,7 @@ const (
 	KeyTab       = "tab"
 	KeyBackspace = "backspace"
 	KeyCtrlC     = "ctrl-c"
+	KeyCtrlJ     = "ctrl-j"
 )
 
 // Key is one decoded key press.
@@ -34,11 +35,11 @@ func Named(name string) Key { return Key{Special: name} }
 var scriptNames = map[string]string{
 	"enter": KeyEnter, "return": KeyEnter, "esc": KeyEsc, "up": KeyUp, "down": KeyDown,
 	"left": KeyLeft, "right": KeyRight, "tab": KeyTab, "bs": KeyBackspace, "backspace": KeyBackspace,
-	"c-c": KeyCtrlC, "ctrl-c": KeyCtrlC,
+	"c-c": KeyCtrlC, "ctrl-c": KeyCtrlC, "c-j": KeyCtrlJ, "ctrl-j": KeyCtrlJ,
 }
 
 // ParseScript decodes the --keys script syntax: literal characters plus
-// <Name> tokens such as <Enter>, <Esc>, <Up>, <Down>, <Tab>, <BS>, <C-c>,
+// <Name> tokens such as <Enter>, <Esc>, <Up>, <Down>, <Tab>, <BS>, <C-c>, <C-j>,
 // <Space>, and <lt> for a literal "<".
 func ParseScript(script string) ([]Key, error) {
 	var keys []Key
@@ -104,8 +105,11 @@ func DecodeInput(b []byte) []Key {
 			}
 			keys = append(keys, Named(KeyEsc))
 			i++
-		case c == '\r' || c == '\n':
+		case c == '\r':
 			keys = append(keys, Named(KeyEnter))
+			i++
+		case c == '\n':
+			keys = append(keys, Named(KeyCtrlJ))
 			i++
 		case c == 0x03:
 			keys = append(keys, Named(KeyCtrlC))

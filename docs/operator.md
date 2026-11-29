@@ -17,7 +17,7 @@ touch "${XDG_STATE_HOME:-$HOME/.local/state}/akagent/operator.disabled"   # off
 rm "${XDG_STATE_HOME:-$HOME/.local/state}/akagent/operator.disabled"      # on again
 ```
 
-While disabled, every `akagent operator ask|list|answer|ack-fyi` (and bare `akagent operator`) exits with code `1` and this structured error, before any flag parsing and with no message-store read or write (the state root is not even created):
+While disabled, every `akagent operator ask|list|answer|dismiss|send|ack-fyi` (and bare `akagent operator`) exits with code `1` and this structured error, before any flag parsing and with no message-store read or write (the state root is not even created):
 
 ```text
 error:
@@ -51,6 +51,8 @@ akagent operator ask --from <addr> --type <confirm|poll|multi|text|provide|ack> 
 akagent operator [--once] [--refresh <1s..5m>]   # interactive on a terminal; the plain list with --once, a pipe, or --format
 akagent operator list [--format toon|json]        # the plain ranked list
 akagent operator answer <ask-id> (--choice <key> | --choices <k,k> | --text <answer>) [--note <note>]
+akagent operator dismiss <ask-id> [--note <note>]
+akagent operator send --to <address> --text <message> [--reply-to <id>] [--id <id>]
 akagent operator ack-fyi [--sender <addr>]
 akagent operator status
 ```
@@ -94,6 +96,42 @@ This is a guard rail against accidents, not security: message senders and acknow
 There is no signing or verification in this version.
 The operator can run from an agent pane with `env -u AKAGENT_TASK_ID -u AKAGENT_EXECUTION_ID akagent operator answer ...`.
 
+### Dismiss
+
+`dismiss` closes an ask the operator will not answer, and the asker is told.
+It sends `akagent.answer/v1 {"ask":"<ask-id>","dismissed":true}` (plus `"note"` when `--note` is given, up to 1024 bytes) from the operator address to the asker with `--reply-to <ask-id>` and id `dis-<ask-id>`, then acknowledges the ask.
+An agent waiting on its ask therefore stops waiting instead of seeing silence; a `dismissed` reply means "no answer will come", not "yes" or "no".
+Agents should accept it only as a `--reply-to` reply to their own ask id, like an answer.
+A blocking ask can be dismissed too (an agent is waiting, so the interactive view asks for a confirm first; the command does not).
+An `ack`-type notice expects no reply, so dismissing one only acknowledges it.
+`dismiss` shares the operator-only guard of `answer`, the kill switch, and the expired-ask handling (an expired ask gets the usual expired reply and the command reports `expired`).
+Retrying a dismiss of a closed ask reports `already_closed`.
+
+### Send
+
+`send` writes a plain message from the operator address to any inbox, so the operator can start a conversation instead of only answering:
+
+```bash
+akagent operator send --to task:my-task --text "pause after this commit and report status"
+akagent operator send --to agent:one --text "re: your question" --reply-to ask-agent-one-pr123
+```
+
+The message id defaults to `op-<ulid>` (time ordered); `--id` makes a retry idempotent, and reusing an id with different content conflicts.
+`--text` is 1 to 16384 bytes and is stored verbatim with no envelope.
+`--to` and ids use the message store address format: letters, digits, dots, underscores, colons, at signs, plus signs, and hyphens, up to 128 characters.
+`--reply-to` threads the message to an earlier one.
+`send` is refused in a dispatched-agent environment (category `refused`, the same guard rail as `answer`) and when the kill switch is off.
+The text is data: a recipient must treat it as a message from a peer address, not as an authenticated instruction.
+Sender authentication, meaning a guarantee that a message really came from the operator, is a deferred item; the `from` field is caller-asserted like every other message.
+
+#### Delivery
+
+A message is delivered into the recipient's inbox in the message store and nothing more.
+No process is signalled.
+The agent sees it only when its listener is armed (agent wake, for example a background `akagent message listen --inbox <addr>`) or when it next polls its inbox.
+An agent without a listener, or one that is not running, may not read it for a long time, and an unarmed agent never reads it at all.
+The confirmation `sent to <addr>` means the message was stored, not that anyone read it.
+
 ### Expiry
 
 When `list`, `answer`, or any other operator command reads an expired ask, it sends an expired reply to the asker (`{"ask":...,"expired":true,"default":"<key>"}`, with `default` when the ask carried one) and acknowledges the ask.
@@ -110,7 +148,7 @@ Never type a credential into an ask or answer.
 
 Bare `akagent operator` on a terminal opens the interactive view.
 It is plain Go over the same `Service` the CLI uses, with no new dependency and no model calls.
-`--once`, an explicit `--format`, a non-terminal stdout (a pipe or file), and every subcommand (`list`, `ask`, `answer`, `ack-fyi`, `status`) keep their plain behavior, so scripts are unaffected.
+`--once`, an explicit `--format`, a non-terminal stdout (a pipe or file), and every subcommand (`list`, `ask`, `answer`, `dismiss`, `send`, `ack-fyi`, `status`) keep their plain behavior, so scripts are unaffected.
 
 ```bash
 akagent operator                 # interactive on a terminal, list otherwise
@@ -137,7 +175,9 @@ It redraws on resize and polls the store on `--refresh`; `r` forces a refresh.
 | `a` | Batch accept the recommended defaults of non-blocking asks after a review list (`Enter` sends, `Esc` cancels) |
 | `A` | Acknowledge all fyi notices from the selected sender |
 | `d` | Snooze a non-blocking ask for 1 hour; local only, no answer is sent |
-| `x` | Dismiss a non-blocking ask: closes it with no reply to the asker |
+| `x` | Dismiss the ask: the asker gets a `dismissed` reply. A blocking ask shows a one-line confirm; `Enter` confirms, any other key cancels |
+| `m` | Message the selected ask's sender (a note; the ask stays open). With nothing selected it opens the recipient picker |
+| `M` | Message anyone: recipient picker, then the one-line prompt |
 | `g` | Cycle grouping: flat, by sender, by task |
 | `r` | Refresh now |
 | `?` | Help |
@@ -147,13 +187,31 @@ Rules worth knowing:
 
 - Only blocking asks of kind `approval` need `Enter`: a key picks, `Enter` confirms, and nothing is preselected even when the sender recommends an option. Every other `confirm` and `poll` answers on the key press.
 - Batch accept sends the single `recommended` key of non-blocking `confirm` and `poll` asks and the recommended set of `multi` asks that satisfy their `min`/`max`. It never includes blocking asks, approvals, secret asks, or asks without a recommendation.
-- Snooze is in memory only: the ask stays open in the store and reappears after an hour or on restart. A blocking ask cannot be snoozed or dismissed because an agent may be waiting.
+- Snooze is in memory only: the ask stays open in the store and reappears after an hour or on restart. A blocking ask cannot be snoozed; it can be dismissed only after the `x` then `Enter` confirm because an agent may be waiting.
 - fyi notices collapse to one row per sender at the bottom. An ask that expires within 10 minutes carries an `[exp 7m]` badge; the detail shows the absolute expiry and the sender's default. Expired asks are closed with the usual expired reply on the next refresh.
 - The title bar notice from the service shows from 80 pending ("answer or expire stale asks") and the banner "showing oldest 100 of N" above 100.
 - Titles, labels, details and senders are neutralized: control, escape, and invisible formatting characters render as `?`.
 - A `provide` or other ask flagged `secret` is refused with the credential-path guidance; nothing is sent.
 - When the process environment carries dispatched-agent markers (`AKAGENT_TASK_ID`, `AKAGENT_EXECUTION_ID`, or `AGENT_INBOX_MODE=unattended`) the view is read-only: every answering key is refused, and a `read-only` line shows under the title bar.
 - No undo timer, signing, or web view in this version.
+
+### Messaging an agent from the view
+
+`m` starts a message. With an ask selected (in the list or the detail) the recipient is that ask's sender and the message goes out with `--reply-to <ask-id>`, as a note that does not answer or close the ask.
+With no ask selected, or with `M`, a recipient picker opens first. It lists, in order, recent senders of open asks, recipients you messaged earlier in this session, and active akagent tasks as `task:<task-id>`.
+Agent inbox addresses are caller-chosen, so the task entries are a convention that may not match the address an agent actually listens on; the last entry, `t` (type an address), always works.
+Typing an address validates the format and shows the allowed characters before it accepts it.
+
+After the recipient, a one-line prompt appears: type the text, `Enter` sends, `Esc` cancels (from the address prompt it goes back to the picker).
+`Ctrl-J`, or a trailing backslash before `Enter`, inserts a newline; the prompt shows it as an arrow. The limit is 16384 bytes.
+The footer shows `sent to <addr>` after a successful send.
+If the send fails (store offline, for example) the draft stays in the prompt with the reason, so it can be retried with `Enter`.
+If the kill switch is flipped while composing, the send is refused before the store is touched and the draft is dropped with the disabled screen.
+In a dispatched-agent environment `m`, `M` and `x` are refused like every other mutation.
+The list footer and `?` help show `m message`, and the empty screen says "m to message an agent".
+Delivery semantics and the trust model are those of [Send](#send).
+
+Keystrokes: dismissing the selected non-blocking ask is 1 (`x`), a blocking one is 2 (`x`, `Enter`); sending a one-line message to the selected ask's sender is `m`, the text, and `Enter`, so 2 plus the length of the text.
 
 ### Kill switch and offline behavior in the view
 
@@ -179,4 +237,4 @@ Pseudo-terminal tests start the built binary on a real pty (keystrokes, resize, 
 
 ## Reuse by a terminal UI
 
-The logic lives in `internal/operator` (`Service.Ask`, `List`, `Answer`, `AckFYI`, `Dismiss`, `Rank`, `Neutralize`, `CheckSwitch`, `AgentEnvironment`) and takes a store and a clock; the interactive view in `internal/operator/tui` calls the same functions as the CLI.
+The logic lives in `internal/operator` (`Service.Ask`, `List`, `Answer`, `AckFYI`, `Dismiss`, `Send`, `Rank`, `Neutralize`, `CheckSwitch`, `AgentEnvironment`) and takes a store and a clock; the interactive view in `internal/operator/tui` calls the same functions as the CLI.

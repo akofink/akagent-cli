@@ -1,9 +1,11 @@
 package operator
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -280,13 +282,14 @@ func (s *Service) List() (ListResult, error) {
 }
 
 type answerBody struct {
-	Ask     string   `json:"ask"`
-	Choice  string   `json:"choice,omitempty"`
-	Choices []string `json:"choices,omitempty"`
-	Text    string   `json:"text,omitempty"`
-	Note    string   `json:"note,omitempty"`
-	Expired bool     `json:"expired,omitempty"`
-	Default string   `json:"default,omitempty"`
+	Ask       string   `json:"ask"`
+	Choice    string   `json:"choice,omitempty"`
+	Choices   []string `json:"choices,omitempty"`
+	Text      string   `json:"text,omitempty"`
+	Note      string   `json:"note,omitempty"`
+	Expired   bool     `json:"expired,omitempty"`
+	Dismissed bool     `json:"dismissed,omitempty"`
+	Default   string   `json:"default,omitempty"`
 }
 
 func answerText(b answerBody) (string, error) {
@@ -475,20 +478,149 @@ func (s *Service) AckFYI(sender string) (AckResult, error) {
 	return res, nil
 }
 
-// Dismiss closes a non-blocking ask without sending any reply. The asker is
-// not told; use it for asks that no longer matter. A blocking ask is refused
-// because an agent may be waiting on it.
-func (s *Service) Dismiss(id string) error {
+// DismissResult reports a dismissed ask. Replied is false for an ack-type
+// notice, which expects no reply, so only the ack is recorded.
+type DismissResult struct {
+	ID       string `json:"id"`
+	ReplyID  string `json:"reply_id,omitempty"`
+	To       string `json:"to"`
+	Replied  bool   `json:"replied"`
+	Blocking bool   `json:"blocking"`
+}
+
+// Dismiss closes an ask the operator will not answer. The asker is told: a
+// dis-<ask-id> reply with reply-to <ask-id> carries
+// akagent.answer/v1 {"ask":...,"dismissed":true}, then the ask is
+// acknowledged. A blocking ask may be dismissed too; interactive callers must
+// confirm first because an agent is waiting. An ack-type notice gets no reply.
+// Callers enforce the operator-only guard.
+func (s *Service) Dismiss(id, note string) (DismissResult, error) {
 	m, err := s.Store.ReadMessage(s.Address, id)
 	if err != nil {
-		return err
+		return DismissResult{}, err
 	}
 	if m.AckedAt != nil {
-		return &Error{Category: "already_closed", Message: "That ask is already answered or expired", Recovery: "Run `akagent operator list` for open asks"}
+		return DismissResult{}, &Error{Category: "already_closed", Message: "That ask is already answered or expired", Recovery: "Run `akagent operator list` for open asks"}
 	}
-	if it := toItem(m); it.Blocking {
-		return &Error{Category: "refused", Message: "A blocking ask cannot be dismissed; an agent may be waiting on it", Recovery: "Answer it instead"}
+	it := toItem(m)
+	if !it.Malformed && expired(it.Envelope, s.now()) {
+		if rerr := s.reap(m, it.Envelope); rerr != nil {
+			return DismissResult{}, rerr
+		}
+		return DismissResult{}, &Error{Category: "expired", Message: "That ask expired and was closed with an expired reply to the asker", Recovery: "Run `akagent operator list` for open asks"}
 	}
-	_, _, err = s.Store.AcknowledgeMessage(s.Address, id, s.Address, s.now())
-	return err
+	if len(note) > MaxNoteBytes {
+		return DismissResult{}, usageErr("--note is limited to 1024 bytes", "Shorten the note")
+	}
+	res := DismissResult{ID: id, To: m.From, Blocking: it.Blocking}
+	if it.Malformed || it.Type != "ack" {
+		text, terr := answerText(answerBody{Ask: id, Note: note, Dismissed: true})
+		if terr != nil {
+			return DismissResult{}, terr
+		}
+		replyID := "dis-" + id
+		if _, _, err := s.Store.CreateMessage(store.Message{ID: replyID, To: m.From, From: s.Address, Text: text, ReplyTo: id, CreatedAt: s.now()}); err != nil {
+			var storeErr *store.Error
+			if errors.As(err, &storeErr) && storeErr.Kind == store.KindConflict {
+				return DismissResult{}, &Error{Category: "conflict", Message: "A different dismissal was already sent for this ask", Recovery: "Run `akagent operator list`; the earlier reply stands"}
+			}
+			return DismissResult{}, err
+		}
+		res.ReplyID, res.Replied = replyID, true
+	}
+	if _, _, err := s.Store.AcknowledgeMessage(s.Address, id, s.Address, s.now()); err != nil {
+		return DismissResult{}, err
+	}
+	return res, nil
+}
+
+// MaxSendTextBytes is the message store limit for message text.
+const MaxSendTextBytes = 16 * 1024
+
+var addressPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@+-]{0,127}$`)
+
+// ValidAddress reports whether s is an acceptable inbox address or message id.
+func ValidAddress(s string) bool { return addressPattern.MatchString(s) }
+
+// SendInput is an operator-initiated message to any inbox.
+type SendInput struct {
+	To      string
+	Text    string
+	ReplyTo string
+	ID      string
+}
+
+// SendResult reports a sent message.
+type SendResult struct {
+	ID      string `json:"id"`
+	To      string `json:"to"`
+	From    string `json:"from"`
+	ReplyTo string `json:"reply_to,omitempty"`
+	Created bool   `json:"created"`
+}
+
+// Send writes a plain message from the operator address to any inbox. The text
+// is data and is not wrapped in an envelope. Callers enforce the operator-only
+// guard and the kill switch.
+func (s *Service) Send(in SendInput) (SendResult, error) {
+	if !ValidAddress(in.To) {
+		return SendResult{}, usageErr("--to is not a valid address", "Use letters, digits, dots, underscores, colons, at signs, plus signs, or hyphens, for example task:my-task")
+	}
+	if strings.TrimSpace(in.Text) == "" || len(in.Text) > MaxSendTextBytes {
+		return SendResult{}, usageErr("--text must contain 1 through 16384 bytes", "Provide a bounded non-empty message, or point to an artifact")
+	}
+	if in.ReplyTo != "" && !ValidAddress(in.ReplyTo) {
+		return SendResult{}, usageErr("--reply-to is not a valid message id", "Use an existing message id")
+	}
+	id := in.ID
+	if id == "" {
+		id = "op-" + s.newULID()
+	}
+	if !ValidAddress(id) {
+		return SendResult{}, usageErr("--id is not a valid message id", "Omit --id or use letters, digits, dots, underscores, colons, at signs, plus signs, or hyphens")
+	}
+	created, _, err := s.Store.CreateMessage(store.Message{ID: id, To: in.To, From: s.Address, Text: in.Text, ReplyTo: in.ReplyTo, CreatedAt: s.now()})
+	if err != nil {
+		var storeErr *store.Error
+		if errors.As(err, &storeErr) && storeErr.Kind == store.KindConflict {
+			return SendResult{}, &Error{Category: "conflict", Message: "That message id was already used with different content", Recovery: "Omit --id for a new message, or reuse the exact same content to retry"}
+		}
+		return SendResult{}, err
+	}
+	return SendResult{ID: id, To: in.To, From: s.Address, ReplyTo: in.ReplyTo, Created: created}, nil
+}
+
+const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+// newULID returns a 26 character ULID: 48 bits of millisecond time then 80
+// random bits, so ids sort by creation time.
+func (s *Service) newULID() string {
+	var raw [16]byte
+	ms := uint64(s.now().UnixMilli())
+	for i := 5; i >= 0; i-- {
+		raw[i] = byte(ms)
+		ms >>= 8
+	}
+	if _, err := rand.Read(raw[6:]); err != nil {
+		u, _ := uuid.NewV7()
+		copy(raw[6:], u[6:])
+	}
+	// 128 bits as 26 base32 characters (the first holds 3 bits).
+	out := make([]byte, 26)
+	var acc, bits uint
+	pos := 25
+	for i := 15; i >= 0; i-- {
+		acc |= uint(raw[i]) << bits
+		bits += 8
+		for bits >= 5 && pos >= 0 {
+			out[pos] = crockford[acc&31]
+			acc >>= 5
+			bits -= 5
+			pos--
+		}
+	}
+	if pos >= 0 {
+		out[pos] = crockford[acc&31]
+	}
+	return string(out)
 }

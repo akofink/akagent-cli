@@ -37,4 +37,4 @@ choose 1 to 2; digits toggle, Enter submits
 
 
 1 u=unit*  2 i=integration*  3 e=e2e  (digits toggle, Enter submits)
-Esc back  j/k next  n note  d snooze  x dismiss  ? help  q quit
+Esc back  j/k next  n note  d snooze  x dismiss  m message  ? help  q quit

@@ -174,3 +174,20 @@ func TestOperatorScriptedRefusesInAgentEnvironment(t *testing.T) {
 		t.Fatalf("agent env screen:\n%s", r.stdout)
 	}
 }
+
+func TestOperatorScriptedComposeAndDismiss(t *testing.T) {
+	setupOperatorTest(t)
+	one := opAskArgs(t, "agent:one", "confirm", "Merge?", "--dedupe", "m")
+	two := opAskArgs(t, "agent:two", "confirm", "Soft?", "--dedupe", "s")
+	r := runCommand(t, []string{"operator", "--keys", "mhello there<Enter>jx", "--size", "80x24"})
+	if r.code != 0 || !strings.Contains(r.stdout, "m message") {
+		t.Fatalf("scripted = %d\n%s", r.code, r.stdout)
+	}
+	list := runCommand(t, []string{"message", "listen", "--inbox", "agent:one", "--format", "json"})
+	if !strings.Contains(list.stdout, `"text":"hello there"`) || !strings.Contains(list.stdout, `"reply_to":"`+one+`"`) {
+		t.Fatalf("note not delivered: %s", list.stdout)
+	}
+	if got := runCommand(t, []string{"message", "read", "dis-" + two, "--inbox", "agent:two"}); got.code != 0 {
+		t.Fatalf("dismiss reply missing: %s", got.stdout)
+	}
+}

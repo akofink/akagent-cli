@@ -15,13 +15,15 @@ var fixtureNow = time.Date(2026, 11, 29, 15, 0, 0, 0, time.UTC)
 
 // fixture is a throwaway store with a fixed clock.
 type fixture struct {
-	t     *testing.T
-	st    *store.Store
-	svc   *operator.Service
-	at    time.Time
-	sw    operator.SwitchState
-	err   error // returned by List when set
-	lists int
+	t       *testing.T
+	st      *store.Store
+	svc     *operator.Service
+	at      time.Time
+	sw      operator.SwitchState
+	err     error // returned by List when set
+	lists   int
+	recips  []Recipient
+	sendErr error
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -60,7 +62,17 @@ func (f *fixture) raw(age time.Duration, from, id, text string) {
 func (f *fixture) Switch() operator.SwitchState         { return f.sw }
 func (f *fixture) Now() time.Time                       { return f.at }
 func (f *fixture) Answer(in operator.AnswerInput) error { _, err := f.svc.Answer(in); return err }
-func (f *fixture) Dismiss(id string) error              { return f.svc.Dismiss(id) }
+func (f *fixture) Dismiss(id string) error {
+	_, err := f.svc.Dismiss(id, "")
+	return err
+}
+func (f *fixture) Send(in operator.SendInput) (operator.SendResult, error) {
+	if f.sendErr != nil {
+		return operator.SendResult{}, f.sendErr
+	}
+	return f.svc.Send(in)
+}
+func (f *fixture) Recipients() []Recipient { return f.recips }
 func (f *fixture) AckFYI(sender string) (int, error) {
 	r, err := f.svc.AckFYI(sender)
 	return r.Acked, err
