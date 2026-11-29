@@ -130,7 +130,7 @@ func TestListMalformedAndNeutralized(t *testing.T) {
 	if err != nil || res.Open != 3 || res.Malformed != 3 {
 		t.Fatalf("malformed list = %+v, %v", res, err)
 	}
-	if got := Neutralize("a\x1b[31mred\x07‮z\nq", 100); strings.ContainsAny(got, "\x1b\x07\n‮") {
+	if got := Neutralize("a\x1b[31mred\x07\u202ez\nq", 100); strings.ContainsAny(got, "\x1b\x07\n\u202e") {
 		t.Fatalf("neutralize left controls: %q", got)
 	}
 	if got := Neutralize(strings.Repeat("x", 50), 10); got != strings.Repeat("x", 10)+"..." {
