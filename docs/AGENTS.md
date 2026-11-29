@@ -1,13 +1,10 @@
 # Generic agent guidance
 
-Use `akagent` directly to keep task state durable during ordinary coding work.
-The CLI is the source of truth for task, resource, execution, status, checkpoint, recovery, disposition, and delivery facts.
-Tmux, Git, worktrees, providers, credentials, and forge clients are external surfaces, not durable state.
+Use `akagent` for durable task, resource, execution, status, checkpoint, recovery, disposition, and delivery records. Use tmux, Git, worktree, provider, credential, and forge tools for their own operations.
 
 ## Start or adopt work
 
-If `AKAGENT_TASK_ID` is supplied, adopt that task instead of creating a duplicate.
-Inspect it before editing:
+Adopt the supplied `AKAGENT_TASK_ID`. Inspect it before editing.
 
 ```bash
 akagent task inspect "$AKAGENT_TASK_ID"
@@ -25,8 +22,7 @@ akagent task resource create work-description --resource-id source \
   --worktree /path/to/worktree
 ```
 
-Use returned IDs for subsequent commands.
-Do not recreate a task, resource, execution, branch, or worktree when an adopted record exists.
+Reuse existing tasks, resources, executions, branches, and worktrees. Use the returned IDs in later commands.
 Use `task external` only when the caller needs owned provenance and revision-checked completion.
 
 ## During work
@@ -52,9 +48,7 @@ akagent task resource update <task-id> <resource-id> \
   --external-url https://forge.example/pull/123
 ```
 
-The core stores references but never parses provider files or operates a forge.
-Record the PR URL as a hint only; `task check` derives PR and check state, so do not record delivery state as metadata.
-External tools own process, Git, worktree, credential, provider, and delivery side effects.
+The core stores references without parsing provider files. Use the PR URL as a lookup hint. Run `task check` for PR and check state. Keep delivery state out of resource metadata.
 
 ## Recover and finish
 
