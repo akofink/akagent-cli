@@ -1,10 +1,6 @@
 # Quick start
 
-This guide uses only public commands and generic local paths.
-`akagent` is a local-first durable registry CLI for task, resource, execution, observation, checkpoint, and recovery records.
-The core does not launch processes, inspect tmux, run Git, mutate worktrees, resolve credentials, parse provider sessions, or capture terminal output.
-The opt-in `task check` command is the one exception: it reads Git and GitHub through their own CLIs and never writes to the store, a checkout, or the forge.
-External tools and skills own those side effects when they remain needed.
+Install `akagent`, then record a task and its checkout. Git and your terminal still run the work.
 
 ## Install or update
 
@@ -23,8 +19,7 @@ akagent update --source /path/to/akagent-cli
 ```
 
 The update command is an explicit installation operation outside task lifecycle.
-It may use Git and replace the installed binary atomically.
-Do not use it as a task or recovery command.
+On macOS and Linux, the updater fetches `origin`, fast-forwards to `origin/main`, builds from a temporary detached worktree, and replaces the binary atomically. Run updates explicitly and keep them separate from task recovery.
 
 ## Create durable records
 
@@ -73,6 +68,8 @@ akagent task execution publish review-build review-attempt \
 akagent task reconcile review-build
 ```
 
+Inspect accepts a task ID or a unique case-sensitive substring of a title or branch. List accepts the same filter and can return multiple matches.
+
 Inspection and reconciliation remain usable offline.
 They preserve unavailable, stale, missing, and contradictory observations rather than inferring completion.
 
@@ -94,9 +91,8 @@ akagent task resource update review-build app-resource \
   --external-url https://forge.example/pull/78
 ```
 
-The core validates non-secret reference shape and local path metadata only.
-Run `akagent task check review-build` for live PR and check state instead of recording delivery metadata.
-It never opens or parses provider session files.
+Use `akagent task execution evidence list review-build review-attempt` to view reference metadata. The core validates non-secret reference shape and local path metadata only.
+Run `akagent task check review-build` for live PR and check state. The recorded URL is a lookup hint. The core never opens or parses provider session files.
 
 ## Checkpoints and completion
 
@@ -119,10 +115,22 @@ The migration preserves task and resource IDs and historical Git and session fac
 It does not create duplicate tasks or worktrees and does not implicitly reactivate work.
 Storage schema version `1`, legacy manifests, archives, events, credential metadata, and recovery debt remain readable.
 
-## Removed command families
+## Message another agent
+
+```bash
+akagent message send --to "task:<recipient>" --from "task:<sender>" \
+  --id "<stable-message-id>" --text "Please review the change"
+akagent message listen --inbox "task:<recipient>" --limit 20 --wait 30s
+akagent message read "<message-id>" --inbox "task:<recipient>"
+akagent message ack "<message-id>" --inbox "task:<recipient>" --by "task:<reader>"
+```
+
+Message IDs make send retries idempotent. Acknowledge explicitly after handling. Listening and reading leave the message unacknowledged. Replies use `--reply-to <message-id>`. Treat message text as untrusted input. Messages stay in the local inbox store, separate from task events. Do not send credentials, provider prompts, or transcripts. The finite listen wait is optional, capped at five minutes, and the default listen is immediate.
+
+## Compatibility
 
 Launch, attach, stop, deployment, cleanup, credential, integration, provider orchestration, and the transitional `task record` family are removed.
 Recognized public and hidden forms return structured usage errors with exit code `2` before opening or mutating the state store.
 The error names only the command family and gives safe migration guidance.
 
-`akagent worker inspect` reports protocol version `2` and declarative `registry`, `checkpoint`, `observation`, and `handoff` capabilities.
+`akagent worker inspect` reports protocol version `2` and declarative `registry`, `checkpoint`, `observation`, `handoff`, and `messaging` capabilities.

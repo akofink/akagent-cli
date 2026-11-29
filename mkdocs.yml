@@ -4,36 +4,36 @@ site_url: https://akofink.github.io/akagent-cli/
 repo_name: akofink/akagent-cli
 repo_url: https://github.com/akofink/akagent-cli
 
-# Keep the existing Markdown documents as the source of truth for the site.
 docs_dir: docs
 
 nav:
-  - Home: README.md
-  - Getting started:
+  - Start here:
+      - Overview: README.md
       - Quick start: quick-start.md
-      - Record-only lifecycle: record-only-lifecycle.md
+  - Using akagent:
       - Agent integration: agent-integration.md
-      - AGENTS template: AGENTS.md
-      - Lifecycle skill: skills/akagent-lifecycle/SKILL.md
-  - Concepts:
-      - Architecture: architecture.md
-      - Charter: charter.md
-      - Protocol: protocol.md
-      - Derived state: derived-state.md
-      - Work inventory: work-inventory.md
-      - Credentials: credentials.md
-      - Storage: storage.md
+      - Task inventory: work-inventory.md
+      - Live checks: derived-state.md
       - Recovery checkpoints: recovery-checkpoints.md
+  - Operator inbox: operator.md
+  - Reference:
+      - Task CLI: task-cli.md
+      - TOON output: toon.md
+      - Protocol: protocol.md
+      - AGENTS.md template: AGENTS.md
+      - Lifecycle skill: skills/akagent-lifecycle/SKILL.md
+  - Concepts and design:
+      - Architecture: architecture.md
+      - Task lifecycle: record-only-lifecycle.md
+      - Storage: storage.md
+      - Credentials: credentials.md
+      - Charter: charter.md
       - Technology evaluation: technology.md
       - Session retrospection: session-retrospection.md
-  - Reference:
-      - Task CLI contract: task-cli.md
-      - Operator inbox: operator.md
-      - TOON output contract: toon.md
-  - Project status:
+  - Contributing:
+      - Current handoff: handoff.md
       - Roadmap: roadmap.md
       - Implementation plan: implementation-plan.md
-      - Current handoff: handoff.md
 
 theme:
   name: mkdocs
