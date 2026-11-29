@@ -211,6 +211,8 @@ The view records the installed `akagent` binary's identity when it starts. When 
 
 Golden screens live in `internal/operator/tui/testdata`; regenerate them with `go test ./internal/operator/tui -run Golden -update`. PTY and tmux tests cover keys, resize, terminal restoration, restart, and two views sharing one store; tmux tests skip when tmux is absent.
 
+On macOS the same tests run natively: `go test -race ./internal/operator/...` with tmux on `PATH`. The pty helper uses the Darwin `TIOCPTY*` ioctls on `/dev/ptmx`, and the tmux tests root their sandbox in `/tmp` because the long `$TMPDIR` would exceed the unix socket path limit of about 104 bytes.
+
 ## Kill switch
 
 Either of these turns the feature off without a rebuild:
