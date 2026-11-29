@@ -1,0 +1,40 @@
+ akagent operator @akwin | open 100 | blocking 0 | fyi 0 | 15:00:00
+! showing oldest 100 of 105 pending asks; newer asks are hidden until older ones are handled
+>   norm confirm   1h agent:su     Question ue
+    norm confirm   1h agent:su     Question ud
+    norm confirm   1h agent:su     Question uc
+    norm confirm   1h agent:su     Question ub
+    norm confirm   1h agent:su     Question ua
+    norm confirm   1h agent:st     Question te
+    norm confirm   1h agent:st     Question td
+    norm confirm   1h agent:st     Question tc
+    norm confirm   1h agent:st     Question tb
+    norm confirm   1h agent:st     Question ta
+    norm confirm   1h agent:ss     Question se
+    norm confirm   1h agent:ss     Question sd
+    norm confirm   1h agent:ss     Question sc
+    norm confirm   1h agent:ss     Question sb
+    norm confirm   1h agent:ss     Question sa
+    norm confirm   1h agent:sr     Question re
+    norm confirm   1h agent:sr     Question rd
+    norm confirm   1h agent:sr     Question rc
+    norm confirm   1h agent:sr     Question rb
+    norm confirm   1h agent:sr     Question ra
+    norm confirm   1h agent:sq     Question qe
+    norm confirm   1h agent:sq     Question qd
+    norm confirm   1h agent:sq     Question qc
+    norm confirm   1h agent:sq     Question qb
+    norm confirm   1h agent:sq     Question qa
+    norm confirm   1h agent:sp     Question pe
+    norm confirm   1h agent:sp     Question pd
+    norm confirm   1h agent:sp     Question pc
+    norm confirm   1h agent:sp     Question pb
+    norm confirm   1h agent:sp     Question pa
+    norm confirm   1h agent:so     Question oe
+    norm confirm   1h agent:so     Question od
+    norm confirm   1h agent:so     Question oc
+    norm confirm   1h agent:so     Question ob
+    norm confirm   1h agent:so     Question oa
+    norm confirm   1h agent:sn     Question ne
+1 y=yes  2 n=no
+j/k move  Enter open  a batch  A ack fyi  d snooze  x dismiss  g group  ? help

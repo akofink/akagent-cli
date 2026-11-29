@@ -48,7 +48,8 @@ akagent operator ask --from <addr> --type <confirm|poll|multi|text|provide|ack> 
     [--option key=label]... [--recommended key[,key]] [--min n] [--max n] [--task <id>]
     [--expires <absolute RFC3339>] [--default <key|none>] [--dedupe <key>] [--detail <text>]
     [--artifact <ref>] [--id <ask-id>] [--format toon|json]
-akagent operator list [--format toon|json]        # also what bare `akagent operator` and --once do
+akagent operator [--once] [--refresh <1s..5m>]   # interactive on a terminal; the plain list with --once, a pipe, or --format
+akagent operator list [--format toon|json]        # the plain ranked list
 akagent operator answer <ask-id> (--choice <key> | --choices <k,k> | --text <answer>) [--note <note>]
 akagent operator ack-fyi [--sender <addr>]
 akagent operator status
@@ -105,6 +106,77 @@ Secret asks and answers are refused with category `secret_refused`.
 The recovery text sends the operator to the credential path: provision the credential out of band in the owning tool's credential store or environment, and ask only for confirmation that it is in place.
 Never type a credential into an ask or answer.
 
+## Interactive view (TUI)
+
+Bare `akagent operator` on a terminal opens the interactive view.
+It is plain Go over the same `Service` the CLI uses, with no new dependency and no model calls.
+`--once`, an explicit `--format`, a non-terminal stdout (a pipe or file), and every subcommand (`list`, `ask`, `answer`, `ack-fyi`, `status`) keep their plain behavior, so scripts are unaffected.
+
+```bash
+akagent operator                 # interactive on a terminal, list otherwise
+akagent operator --refresh 10s   # poll interval, 1s to 5m, default 5s
+akagent operator --once          # force the plain ranked list
+```
+
+Run it directly in a shell, in a tmux or tmuxinator window (for example a window named `ops` whose command is `akagent operator`), or in an hc or herdr-app tab.
+No host wiring is needed; a template only runs the command.
+The layout is a single column built for 80x24: the title bar shows the machine, open, blocking and fyi counts, snoozed count, and the last refresh time; `Enter` replaces the list with the detail of the selected ask; the bottom two lines are the answer hint and the key hints.
+It redraws on resize and polls the store on `--refresh`; `r` forces a refresh.
+
+### Keys
+
+| Key | Action |
+| --- | --- |
+| `j` / `k`, Down / Up | Move the selection (also moves between asks while in detail) |
+| `Enter` | Open the detail; in detail it confirms a picked blocking approval, submits a multi, or opens the text prompt |
+| `Esc`, `h`, Left | Back to the list; cancels a prompt |
+| `1`-`9` or the option key | Answer a `confirm` or `poll` with one key (option keys work in detail; digits also work in the list) |
+| `1`-`9` on a `multi` | Toggle a choice (opens the detail); `Enter` submits within `min`/`max` |
+| `i` | One-line prompt for `text`, `provide` and malformed asks; `Enter` sends, `Esc` cancels |
+| `n` / `N` | One-line note sent with the next answer to that ask |
+| `a` | Batch accept the recommended defaults of non-blocking asks after a review list (`Enter` sends, `Esc` cancels) |
+| `A` | Acknowledge all fyi notices from the selected sender |
+| `d` | Snooze a non-blocking ask for 1 hour; local only, no answer is sent |
+| `x` | Dismiss a non-blocking ask: closes it with no reply to the asker |
+| `g` | Cycle grouping: flat, by sender, by task |
+| `r` | Refresh now |
+| `?` | Help |
+| `q`, Ctrl-C | Quit |
+
+Rules worth knowing:
+
+- Only blocking asks of kind `approval` need `Enter`: a key picks, `Enter` confirms, and nothing is preselected even when the sender recommends an option. Every other `confirm` and `poll` answers on the key press.
+- Batch accept sends the single `recommended` key of non-blocking `confirm` and `poll` asks and the recommended set of `multi` asks that satisfy their `min`/`max`. It never includes blocking asks, approvals, secret asks, or asks without a recommendation.
+- Snooze is in memory only: the ask stays open in the store and reappears after an hour or on restart. A blocking ask cannot be snoozed or dismissed because an agent may be waiting.
+- fyi notices collapse to one row per sender at the bottom. An ask that expires within 10 minutes carries an `[exp 7m]` badge; the detail shows the absolute expiry and the sender's default. Expired asks are closed with the usual expired reply on the next refresh.
+- The title bar notice from the service shows from 80 pending ("answer or expire stale asks") and the banner "showing oldest 100 of N" above 100.
+- Titles, labels, details and senders are neutralized: control, escape, and invisible formatting characters render as `?`.
+- A `provide` or other ask flagged `secret` is refused with the credential-path guidance; nothing is sent.
+- When the process environment carries dispatched-agent markers (`AKAGENT_TASK_ID`, `AKAGENT_EXECUTION_ID`, or `AGENT_INBOX_MODE=unattended`) the view is read-only: every answering key is refused, and a `read-only` line shows under the title bar.
+- No undo timer, signing, or web view in this version.
+
+### Kill switch and offline behavior in the view
+
+The switch is checked when the view starts and again on every refresh, before any store access.
+When it is off the whole screen is replaced by `disabled: <reason>` with instructions; the held queue is dropped and no answer can be sent.
+Turn the switch back on (remove the marker file or unset `AKAGENT_OPERATOR`) and the next refresh restores the queue without restarting; `r` rechecks immediately.
+An answer attempted after the switch is flipped is refused before it touches the store.
+A marker path that cannot be checked fails closed to the same disabled screen.
+
+If the store is unreadable the title bar shows `STALE`, an `offline: <reason>` line appears, the last good queue stays on screen, and every refresh retries.
+
+The terminal is restored (alternate screen left, cursor shown, cooked mode back) on quit, Ctrl-C, SIGTERM, SIGHUP, and panic.
+
+### Scripted mode and tests
+
+`akagent operator --keys '<script>' [--size WxH]` applies a key script to the real store and prints the final screen (plain text, no escape codes) to stdout without needing a terminal; it exits `0`.
+Characters are literal keys; `<Enter>`, `<Esc>`, `<Up>`, `<Down>`, `<Left>`, `<Right>`, `<Tab>`, `<BS>`, `<C-c>`, `<Space>` and `<lt>` name the rest.
+An empty script prints the first screen.
+For example `akagent operator --keys 'j2' --size 80x24` moves down and answers the second ask's second option.
+
+Rendering is a pure function of the model and the size, so golden screens at 80x24 and 120x40 live in `internal/operator/tui/testdata` (regenerate with `go test ./internal/operator/tui -run Golden -update`).
+Pseudo-terminal tests start the built binary on a real pty (keystrokes, resize, Ctrl-C and SIGTERM restore), tmux tests drive it on a private socket (`tmux -L`, skipped when tmux is absent), and both use a throwaway `XDG_STATE_HOME`.
+
 ## Reuse by a terminal UI
 
-The logic lives in `internal/operator` (`Service.Ask`, `List`, `Answer`, `AckFYI`, `Rank`, `Neutralize`, `CheckSwitch`, `AgentEnvironment`) and takes a store and a clock, so a later TUI calls the same functions as the CLI.
+The logic lives in `internal/operator` (`Service.Ask`, `List`, `Answer`, `AckFYI`, `Dismiss`, `Rank`, `Neutralize`, `CheckSwitch`, `AgentEnvironment`) and takes a store and a clock; the interactive view in `internal/operator/tui` calls the same functions as the CLI.

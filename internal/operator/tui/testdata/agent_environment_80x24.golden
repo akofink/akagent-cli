@@ -1,0 +1,24 @@
+ akagent operator @akwin | open 10 | blocking 3 | fyi 2 | 15:00:00
+read-only: dispatched-agent environment (AKAGENT_TASK_ID)
+Merge PR 123?
+kind approval  type confirm  urgency high  BLOCKING
+from agent:alpha age 2h task task-pr-123
+
+Squash merge of the feature branch into main.
+
+    1  y  yes
+    2  n  no  <- recommended
+approval: pick an option, then Enter confirms
+
+
+
+
+
+
+
+
+
+
+
+refused: dispatched-agent environment (AKAGENT_TASK_ID); only the operator answ~
+Esc back  j/k next  n note  d snooze  x dismiss  ? help  q quit

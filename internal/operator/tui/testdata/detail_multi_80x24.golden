@@ -1,0 +1,24 @@
+ akagent operator @akwin | open 10 | blocking 3 | fyi 2 | 15:00:00
+Which test suites should run?
+kind decision  type multi  urgency normal
+from agent:delta age 20m
+
+ [x] 1  u  unit  <- recommended
+ [ ] 2  i  integration  <- recommended
+ [ ] 3  e  e2e
+choose 1 to 2; digits toggle, Enter submits
+
+
+
+
+
+
+
+
+
+
+
+
+
+1 u=unit*  2 i=integration*  3 e=e2e  (digits toggle, Enter submits)
+Esc back  j/k next  n note  d snooze  x dismiss  ? help  q quit

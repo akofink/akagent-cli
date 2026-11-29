@@ -1,0 +1,24 @@
+ akagent operator @akwin | open 1 | blocking 1 | fyi 0 | 15:00:00
+Should we really migrate the whole billing pipeline to the new queue before the
+freeze? Should we really migrate the whole billing pipeline to the new queue
+before the freeze?
+kind decision  type confirm  urgency normal  BLOCKING
+from agent:with-a-rather-long-sender-name age 1h task task-long-title
+
+Background paragraph with many words. Background paragraph with many words.
+Background paragraph with many words. Background paragraph with many words.
+Background paragraph with many words. Background paragraph with many words.
+Background paragraph with many words. Background paragraph with many words.~
+
+    1  y  yes
+    2  n  no
+press the option key or its digit to answer
+
+
+
+
+
+
+
+1 y=yes  2 n=no
+Esc back  j/k next  n note  d snooze  x dismiss  ? help  q quit

@@ -1,0 +1,40 @@
+ akagent operator @akwin | open 10 | blocking 3 | fyi 2 | 15:00:00
+Batch accept 4 recommended answers
+Blocking asks and approvals are never included.
+
+  y        -> Enable verbose logs for the soak test?
+  b        -> Which region for the canary?
+  u,i      -> Which test suites should run?
+  y        -> Rotate the staging logs now?
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Enter send all  Esc cancel

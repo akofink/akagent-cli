@@ -1,0 +1,187 @@
+package tui
+
+import (
+	"flag"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/akofink/akagent-cli/internal/operator"
+)
+
+var update = flag.Bool("update", false, "rewrite golden screens")
+
+var goldenSizes = [][2]int{{80, 24}, {120, 40}}
+
+func checkGolden(t *testing.T, name string, s *Session) {
+	t.Helper()
+	for _, size := range goldenSizes {
+		got := render(s, size[0], size[1])
+		path := filepath.Join("testdata", name+"_"+strconv.Itoa(size[0])+"x"+strconv.Itoa(size[1])+".golden")
+		if *update {
+			if err := os.MkdirAll("testdata", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		want, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("missing golden %s (run with -update): %v", path, err)
+		}
+		if string(want) != got {
+			t.Errorf("%s differs\n--- want\n%s--- got\n%s", path, want, got)
+		}
+	}
+}
+
+func TestGoldenScreens(t *testing.T) {
+	t.Run("empty", func(t *testing.T) {
+		checkGolden(t, "empty", newFixture(t).session())
+	})
+	t.Run("mixed10", func(t *testing.T) {
+		f := newFixture(t)
+		f.mixed()
+		checkGolden(t, "mixed10", f.session())
+	})
+	t.Run("mixed10_by_sender", func(t *testing.T) {
+		f := newFixture(t)
+		f.mixed()
+		s := f.session()
+		s.keys("g")
+		checkGolden(t, "mixed10_by_sender", s)
+	})
+	t.Run("batch_review", func(t *testing.T) {
+		f := newFixture(t)
+		f.mixed()
+		s := f.session()
+		s.keys("a")
+		checkGolden(t, "batch_review", s)
+	})
+	t.Run("banner_over_100", func(t *testing.T) {
+		f := newFixture(t)
+		for i := 0; i < 21; i++ {
+			for j := 0; j < 5; j++ {
+				f.ask(time.Duration(i*5+j)*time.Minute, "agent:s"+string(rune('a'+i)), operator.Envelope{Type: "confirm", Title: "Question " + string(rune('a'+i)) + string(rune('a'+j)), Dedupe: string(rune('a' + j))})
+			}
+		}
+		checkGolden(t, "banner_over_100", f.session())
+	})
+	t.Run("notice_at_80", func(t *testing.T) {
+		f := newFixture(t)
+		for i := 0; i < 17; i++ {
+			for j := 0; j < 5; j++ {
+				f.ask(time.Duration(i*5+j)*time.Minute, "agent:s"+string(rune('a'+i)), operator.Envelope{Type: "confirm", Title: "Question", Dedupe: string(rune('a' + j))})
+			}
+		}
+		checkGolden(t, "notice_at_80", f.session())
+	})
+	t.Run("long_title", func(t *testing.T) {
+		f := newFixture(t)
+		long := strings.Repeat("Should we really migrate the whole billing pipeline to the new queue before the freeze? ", 2)
+		f.ask(time.Hour, "agent:with-a-rather-long-sender-name", operator.Envelope{Type: "confirm", Title: long, Detail: strings.Repeat("Background paragraph with many words. ", 12), Blocking: true, Task: "task-long-title", Dedupe: "long"})
+		s := f.session()
+		checkGolden(t, "long_title", s)
+		s.keys("<Enter>")
+		checkGolden(t, "long_title_detail", s)
+	})
+	t.Run("escape_title", func(t *testing.T) {
+		f := newFixture(t)
+		f.raw(time.Hour, "agent:a", "ask-agent-a-esc", "akagent.ask/v1 "+`{"type":"confirm","title":"\u001b[2J\u001b]0;pwned\u0007Click \u202egnp.exe","urgency":"normal","options":[{"key":"y","label":"yes"},{"key":"n","label":"no"}]}`)
+		checkGolden(t, "escape_title", f.session())
+	})
+	t.Run("offline", func(t *testing.T) {
+		f := newFixture(t)
+		f.mixed()
+		s := f.session()
+		f.err = errBoom
+		f.at = fixtureNow.Add(30 * time.Second)
+		s.Refresh()
+		checkGolden(t, "offline", s)
+	})
+	t.Run("offline_first_load", func(t *testing.T) {
+		f := newFixture(t)
+		f.err = errBoom
+		checkGolden(t, "offline_first_load", f.session())
+	})
+	t.Run("disabled", func(t *testing.T) {
+		f := newFixture(t)
+		f.mixed()
+		s := f.session()
+		f.sw = operator.SwitchState{Reason: "marker file /home/op/.local/state/akagent/operator.disabled exists"}
+		s.Refresh()
+		checkGolden(t, "disabled", s)
+	})
+	t.Run("detail_confirm_approval", func(t *testing.T) {
+		f := newFixture(t)
+		f.mixed()
+		s := f.session()
+		s.keys("<Enter>")
+		checkGolden(t, "detail_confirm", s)
+		s.keys("2")
+		checkGolden(t, "detail_confirm_picked", s)
+	})
+	t.Run("detail_poll", func(t *testing.T) {
+		f := newFixture(t)
+		f.mixed()
+		s := f.session()
+		s.keys("j<Enter>")
+		checkGolden(t, "detail_poll", s)
+	})
+	t.Run("detail_provide", func(t *testing.T) {
+		f := newFixture(t)
+		f.mixed()
+		s := f.session()
+		s.keys("jj<Enter>")
+		checkGolden(t, "detail_provide", s)
+		s.keys("i/etc/keys/sign")
+		checkGolden(t, "detail_provide_typing", s)
+	})
+	t.Run("detail_multi", func(t *testing.T) {
+		f := newFixture(t)
+		f.mixed()
+		s := f.session()
+		s.keys("jjjjj<Enter>1")
+		checkGolden(t, "detail_multi", s)
+	})
+	t.Run("detail_text", func(t *testing.T) {
+		f := newFixture(t)
+		f.mixed()
+		s := f.session()
+		s.keys("jjjjjj<Enter>")
+		checkGolden(t, "detail_text", s)
+	})
+	t.Run("detail_fyi", func(t *testing.T) {
+		f := newFixture(t)
+		f.mixed()
+		s := f.session()
+		s.keys("jjjjjjjj<Enter>")
+		checkGolden(t, "detail_fyi", s)
+	})
+	t.Run("detail_secret", func(t *testing.T) {
+		f := newFixture(t)
+		f.raw(time.Hour, "agent:a", "ask-agent-a-sec", `akagent.ask/v1 {"type":"provide","kind":"blocked","title":"Paste the API token","urgency":"normal","blocking":true,"secret":true}`)
+		s := f.session()
+		s.keys("<Enter>")
+		checkGolden(t, "detail_secret", s)
+	})
+	t.Run("help", func(t *testing.T) {
+		f := newFixture(t)
+		s := f.session()
+		s.keys("?")
+		checkGolden(t, "help", s)
+	})
+	t.Run("agent_environment", func(t *testing.T) {
+		f := newFixture(t)
+		f.mixed()
+		s := f.session()
+		s.M.ReadOnly = "AKAGENT_TASK_ID"
+		s.keys("2")
+		checkGolden(t, "agent_environment", s)
+	})
+}

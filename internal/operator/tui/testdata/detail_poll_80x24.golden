@@ -1,0 +1,24 @@
+ akagent operator @akwin | open 10 | blocking 3 | fyi 2 | 15:00:00
+Which database migration path?
+kind decision  type poll  urgency normal  BLOCKING
+from agent:alpha age 1h task task-pr-123
+
+    1  a  in-place
+    2  b  blue-green  <- recommended
+    3  c  dump-restore
+press the option key or its digit to answer
+
+
+
+
+
+
+
+
+
+
+
+
+
+1 a=in-place  2 b=blue-green*  3 c=dump-restore
+Esc back  j/k next  n note  d snooze  x dismiss  ? help  q quit

@@ -1,0 +1,24 @@
+ akagent operator @akwin | open 85 | blocking 0 | fyi 0 | 15:00:00
+! 85 asks are pending; answer or expire stale asks before the queue passes 100
+>   norm confirm   1h agent:sq     Question
+    norm confirm   1h agent:sq     Question
+    norm confirm   1h agent:sq     Question
+    norm confirm   1h agent:sq     Question
+    norm confirm   1h agent:sq     Question
+    norm confirm   1h agent:sp     Question
+    norm confirm   1h agent:sp     Question
+    norm confirm   1h agent:sp     Question
+    norm confirm   1h agent:sp     Question
+    norm confirm   1h agent:sp     Question
+    norm confirm   1h agent:so     Question
+    norm confirm   1h agent:so     Question
+    norm confirm   1h agent:so     Question
+    norm confirm   1h agent:so     Question
+    norm confirm   1h agent:so     Question
+    norm confirm   1h agent:sn     Question
+    norm confirm   1h agent:sn     Question
+    norm confirm   1h agent:sn     Question
+    norm confirm   1h agent:sn     Question
+    norm confirm   1h agent:sn     Question
+1 y=yes  2 n=no
+j/k move  Enter open  a batch  A ack fyi  d snooze  x dismiss  g group  ? help

@@ -1,0 +1,24 @@
+ akagent operator @akwin | open 0 | blocking 0 | fyi 0 | 15:00:00
+Operator inbox keys
+ j/k, Up/Down  move          Enter  open detail   Esc  back
+ 1-9 or key    answer confirm/poll with one key (blocking approvals:
+               pick, then Enter confirms)
+ multi         digits toggle, Enter submits
+ i             type an answer (text, provide); Esc cancels
+ n             add a note to the next answer
+ a             batch accept recommended defaults (never blocking
+               asks or approvals), after a review list
+ A             acknowledge fyi notices from the selected sender
+ d             snooze a non-blocking ask 1h (local, no answer sent)
+ x             dismiss a non-blocking ask (closed, no answer sent)
+ g             group: flat, by sender, by task
+ r             refresh now         q  quit         ?  this help
+
+
+
+
+
+
+
+
+any key returns
