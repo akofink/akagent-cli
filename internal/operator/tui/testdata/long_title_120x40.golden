@@ -1,0 +1,40 @@
+ akagent operator @akwin | open 1 | blocking 1 | fyi 0 | 15:00:00
+> ! norm confirm   1h agent:with-~ Should we really migrate the whole billing pipeline to the new queue before the free~
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+1 y=yes  2 n=no
+j/k move  Enter open  a batch  A ack fyi  d snooze  x dismiss  g group  ? help

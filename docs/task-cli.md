@@ -41,6 +41,7 @@ akagent message send --to <recipient> --from <sender> --text <message> --id <mes
 akagent message listen --inbox <recipient> [--limit <1..100>] [--wait <0..5m>] [--format <toon|json>]
 akagent message read <message-id> --inbox <recipient> [--format <toon|json>]
 akagent message ack <message-id> --inbox <recipient> --by <stable-address> [--format <toon|json>]
+operator [--once] [--refresh <1s..5m>] [--keys <script>] [--size <WxH>]
 operator <ask|list|answer|ack-fyi|status> ... [--format <toon|json>]
 akagent update [--source <path>]
 akagent worker inspect
@@ -58,9 +59,9 @@ Messages use stable recipient, sender, and message IDs. A repeated send with the
 
 ## Operator inbox
 
-`akagent operator ask|list|answer|ack-fyi|status` is a typed operator-attention channel built on the message commands above, with no message-store changes. See [Operator inbox](operator.md) for the envelope, limits, expiry, and secret handling.
+`akagent operator ask|list|answer|ack-fyi|status` is a typed operator-attention channel built on the message commands above, with no message-store changes. Bare `akagent operator` on a terminal opens an interactive view; `--once`, `--format`, or a non-terminal stdout print the ranked list. See [Operator inbox](operator.md) for the envelope, limits, expiry, secret handling, and the view.
 
-The whole feature has a kill switch: `AKAGENT_OPERATOR=off` or an `operator.disabled` file in the state root makes every operator subcommand except `status` exit `1` with error category `disabled` (retryable `false`) and no store access. Other command families are unaffected. Other categories are `ask_cap_reached`, `secret_refused`, `refused` (operator-only command from a dispatched-agent environment), `already_closed`, `expired`, and `conflict`; a repeated ask returns `status: already_open` rather than an error.
+The whole feature has a kill switch: `AKAGENT_OPERATOR=off` or an `operator.disabled` file in the state root makes every operator subcommand except `status` exit `1` (the interactive view instead shows a `disabled: <reason>` screen and recovers when the switch is turned back on) with error category `disabled` (retryable `false`) and no store access. Other command families are unaffected. Other categories are `ask_cap_reached`, `secret_refused`, `refused` (operator-only command from a dispatched-agent environment), `already_closed`, `expired`, and `conflict`; a repeated ask returns `status: already_open` rather than an error.
 
 ## Derived checks
 

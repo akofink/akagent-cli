@@ -4,16 +4,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/akofink/akagent-cli/internal/operator"
+	"github.com/akofink/akagent-cli/internal/operator/tui"
 	"github.com/akofink/akagent-cli/internal/store"
 )
 
 const (
-	operatorUsage       = "Usage: akagent operator <ask|list|answer|ack-fyi|status> [--once] [--format <toon|json>]"
+	operatorUsage       = "Usage: akagent operator [--once] [--refresh <1s..5m>] [--format <toon|json>] | <ask|list|answer|ack-fyi|status> ..."
 	operatorAskUsage    = "Usage: akagent operator ask --from <sender-address> --type <confirm|poll|multi|text|provide|ack> --title <title> [--kind <decision|approval|blocked|fyi|review>] [--urgency <now|high|normal|low>] [--blocking] [--option <key=label>]... [--recommended <key[,key]>] [--min <n>] [--max <n>] [--task <task-id>] [--expires <absolute RFC3339>] [--default <key|none>] [--dedupe <key>] [--detail <text>] [--artifact <reference>] [--id <ask-id>] [--format <toon|json>]"
 	operatorListUsage   = "Usage: akagent operator list [--format <toon|json>]"
 	operatorAnswerUsage = "Usage: akagent operator answer <ask-id> (--choice <key> | --choices <key,key> | --text <answer>) [--note <note>] [--format <toon|json>]"
@@ -170,6 +172,7 @@ func operatorCommand(args []string, stdout io.Writer) int {
 	if len(args) == 1 && args[0] == "--help" {
 		return write(stdout, helpView{Usage: operatorUsage, Commands: []string{
 			"operator ask --help", "operator list --help", "operator answer --help", "operator ack-fyi --help", "operator status --help",
+			"Bare `operator` on a terminal opens the interactive view; --once, --format, or a pipe prints the list (see docs/operator.md)",
 			"Kill switch: set AKAGENT_OPERATOR=off or create <state-root>/operator.disabled; `operator status` explains the state",
 		}})
 	}
@@ -177,6 +180,8 @@ func operatorCommand(args []string, stdout io.Writer) int {
 	rest := args
 	if len(args) > 0 && !strings.HasPrefix(args[0], "--") {
 		sub, rest = args[0], args[1:]
+	} else if code, handled := operatorTUICommand(args, stdout); handled {
+		return code
 	}
 	if sub == "status" {
 		return operatorStatusCommand(rest, stdout)
@@ -405,4 +410,73 @@ func operatorAckFYI(args []string, stdout io.Writer) int {
 		return operatorError(stdout, err)
 	}
 	return writeMessageFormat(stdout, operatorAckView{Acked: res.Acked, IDs: res.IDs, Remaining: res.Remaining, Help: "Run `akagent operator list` for what remains"}, flags.format)
+}
+
+const operatorTUIUsage = "Usage: akagent operator [--once] [--tui] [--refresh <1s..5m>] [--format <toon|json>] [--keys <script>] [--size <WxH>]"
+
+// operatorTUIWanted reports whether bare `akagent operator` should open the
+// interactive view: a terminal on both stdin and stdout, and neither --once
+// nor an explicit --format asked for plain output.
+func operatorTUIWanted(flags operatorFlags, stdout io.Writer) (*os.File, bool) {
+	if flags.bools["--once"] || flags.one("--format") != "" {
+		return nil, false
+	}
+	out, ok := stdout.(*os.File)
+	if !ok || !tui.IsTerminal(out) || !tui.IsTerminal(os.Stdin) {
+		return nil, false
+	}
+	return out, true
+}
+
+// operatorTUICommand handles bare `akagent operator` (no subcommand). It
+// returns handled=false to fall through to the plain list.
+func operatorTUICommand(args []string, stdout io.Writer) (int, bool) {
+	// An empty --keys script means "no keys": render the first screen.
+	args = append([]string(nil), args...)
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--keys" && args[i+1] == "" {
+			args[i+1] = "<Esc>"
+		}
+	}
+	flags, ok := parseOperatorFlags(args, newSpec(0, []string{"--refresh", "--keys", "--size"}, nil, []string{"--once", "--tui"}))
+	if !ok {
+		return 0, false
+	}
+	keysRaw, scripted := flags.values["--keys"]
+	out, interactive := operatorTUIWanted(flags, stdout)
+	if !scripted && !interactive {
+		// Plain list: drop the view-only flags so list parses its own.
+		rest := []string{}
+		if f := flags.one("--format"); f != "" {
+			rest = append(rest, "--format", f)
+		}
+		return operatorCommand(append([]string{"list"}, rest...), stdout), true
+	}
+	refresh := 5 * time.Second
+	if raw := flags.one("--refresh"); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d < time.Second || d > 5*time.Minute {
+			return writeError(stdout, "usage", operatorTUIUsage, false, "--refresh must be a duration from 1s through 5m, for example 5s"), true
+		}
+		refresh = d
+	}
+	session := tui.NewSession(tui.ServiceBackend{Open: openOperator}, refresh)
+	if scripted {
+		w, h := 80, 24
+		if raw := flags.one("--size"); raw != "" {
+			if _, err := fmt.Sscanf(raw, "%dx%d", &w, &h); err != nil || w < 20 || w > 400 || h < 6 || h > 200 {
+				return writeError(stdout, "usage", operatorTUIUsage, false, "--size must look like 80x24 (width 20-400, height 6-200)"), true
+			}
+		}
+		keys, err := tui.ParseScript(keysRaw[0])
+		if err != nil {
+			return writeError(stdout, "usage", operatorTUIUsage, false, err.Error()), true
+		}
+		_, _ = io.WriteString(stdout, session.RunScript(keys, w, h))
+		return 0, true
+	}
+	if err := tui.Run(session, os.Stdin, out); err != nil {
+		return writeError(stdout, "internal", "The interactive view failed: "+err.Error(), false, "Use `akagent operator --once` for the plain list"), true
+	}
+	return 0, true
 }

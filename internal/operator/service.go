@@ -474,3 +474,21 @@ func (s *Service) AckFYI(sender string) (AckResult, error) {
 	res.Remaining = total - res.Acked
 	return res, nil
 }
+
+// Dismiss closes a non-blocking ask without sending any reply. The asker is
+// not told; use it for asks that no longer matter. A blocking ask is refused
+// because an agent may be waiting on it.
+func (s *Service) Dismiss(id string) error {
+	m, err := s.Store.ReadMessage(s.Address, id)
+	if err != nil {
+		return err
+	}
+	if m.AckedAt != nil {
+		return &Error{Category: "already_closed", Message: "That ask is already answered or expired", Recovery: "Run `akagent operator list` for open asks"}
+	}
+	if it := toItem(m); it.Blocking {
+		return &Error{Category: "refused", Message: "A blocking ask cannot be dismissed; an agent may be waiting on it", Recovery: "Answer it instead"}
+	}
+	_, _, err = s.Store.AcknowledgeMessage(s.Address, id, s.Address, s.now())
+	return err
+}

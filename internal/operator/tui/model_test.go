@@ -1,0 +1,484 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/akofink/akagent-cli/internal/operator"
+)
+
+func order(s *Session) []string {
+	var ids []string
+	for _, r := range s.M.rows() {
+		if !r.Header {
+			ids = append(ids, r.Key)
+		}
+	}
+	return ids
+}
+
+func TestRankingBlockingUrgencyAge(t *testing.T) {
+	f := newFixture(t)
+	ids := f.mixed()
+	s := f.session()
+	got := order(s)
+	want := []string{ids["merge"], ids["db"], ids["key"], ids["logs"], ids["region"], ids["suites"], ids["name"], ids["rotate"], "fyi:agent:zeta"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("order = %v\nwant %v", got, want)
+	}
+	open, blocking, fyi, _ := s.M.Counts()
+	if open != 10 || blocking != 3 || fyi != 2 {
+		t.Fatalf("counts = %d %d %d", open, blocking, fyi)
+	}
+}
+
+func TestSingleKeyAnswersConfirmAndPoll(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "poll", Title: "Pick", Options: opts("a=one", "b=two", "c=three"), Dedupe: "p"})
+	s := f.session()
+	s.keys("2")
+	m, err := f.answerOf("agent:a", id)
+	if err != nil || !strings.Contains(m.Text, `"choice":"b"`) || m.ReplyTo != id {
+		t.Fatalf("reply = %+v, %v", m, err)
+	}
+	if !f.acked(id) {
+		t.Fatal("ask not acked")
+	}
+}
+
+func TestOptionKeyInDetailAnswers(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Title: "Go?", Dedupe: "c"})
+	s := f.session()
+	s.keys("<Enter>n")
+	m, err := f.answerOf("agent:a", id)
+	if err != nil || !strings.Contains(m.Text, `"choice":"n"`) {
+		t.Fatalf("reply = %+v, %v", m, err)
+	}
+}
+
+func TestBlockingApprovalNeedsEnter(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Kind: "approval", Blocking: true, Title: "Merge?", Recommended: []string{"n"}, Dedupe: "m"})
+	s := f.session()
+	s.keys("1")
+	if _, err := f.answerOf("agent:a", id); err == nil {
+		t.Fatal("a digit alone must not answer a blocking approval")
+	}
+	if s.M.Mode != ModeDetail || !strings.Contains(render(s, 80, 24), "(*) 1") {
+		t.Fatalf("expected the pick shown in detail:\n%s", render(s, 80, 24))
+	}
+	s.keys("<Enter>")
+	m, err := f.answerOf("agent:a", id)
+	if err != nil || !strings.Contains(m.Text, `"choice":"y"`) {
+		t.Fatalf("reply = %+v, %v", m, err)
+	}
+}
+
+func TestEnterWithoutPickDoesNothingOnApproval(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Kind: "approval", Blocking: true, Title: "Merge?", Recommended: []string{"y"}, Dedupe: "m"})
+	s := f.session()
+	s.keys("<Enter><Enter>")
+	if _, err := f.answerOf("agent:a", id); err == nil {
+		t.Fatal("Enter must not accept the recommendation")
+	}
+}
+
+func TestMultiTogglesMinMax(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "multi", Title: "Suites", Options: opts("u=unit", "i=integ", "e=e2e"), Min: 2, Max: 2, Dedupe: "m"})
+	s := f.session()
+	s.keys("1<Enter>")
+	if _, err := f.answerOf("agent:a", id); err == nil || !strings.Contains(s.M.Message, "choose 2 to 2") {
+		t.Fatalf("min not enforced: %q", s.M.Message)
+	}
+	s.keys("2")
+	s.keys("3")
+	if !strings.Contains(s.M.Message, "at most 2") {
+		t.Fatalf("max not enforced: %q", s.M.Message)
+	}
+	s.keys("2") // untoggle
+	s.keys("3")
+	s.keys("<Enter>")
+	m, err := f.answerOf("agent:a", id)
+	if err != nil || !strings.Contains(m.Text, `"choices":["u","e"]`) {
+		t.Fatalf("reply = %+v, %v", m, err)
+	}
+}
+
+func TestTextPromptSendCancelNote(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "text", Title: "Name?", Dedupe: "t"})
+	s := f.session()
+	s.keys("ihello<Esc>")
+	if _, err := f.answerOf("agent:a", id); err == nil || s.M.Mode != ModeList {
+		t.Fatal("Esc must cancel the prompt")
+	}
+	s.keys("nbecause<Enter>")
+	s.keys("ihi<BS>ey there<Enter>")
+	m, err := f.answerOf("agent:a", id)
+	if err != nil || !strings.Contains(m.Text, `"text":"hey there"`) || !strings.Contains(m.Text, `"note":"because"`) {
+		t.Fatalf("reply = %+v, %v", m, err)
+	}
+}
+
+func TestBatchAcceptSkipsBlockingAndApprovals(t *testing.T) {
+	f := newFixture(t)
+	ids := f.mixed()
+	// A non-blocking approval with a recommendation must also be skipped.
+	soft := f.ask(time.Minute, "agent:eta", operator.Envelope{Type: "confirm", Kind: "approval", Title: "Deploy canary?", Recommended: []string{"y"}, Dedupe: "soft"})
+	s := f.session()
+	s.keys("a")
+	if s.M.Mode != ModeBatch || len(s.M.batch) != 4 {
+		t.Fatalf("batch = %d entries, mode %v", len(s.M.batch), s.M.Mode)
+	}
+	review := render(s, 80, 24)
+	if strings.Contains(review, "Merge PR") || strings.Contains(review, "migration") || strings.Contains(review, "Deploy canary?") {
+		t.Fatalf("review lists a blocking ask or approval:\n%s", review)
+	}
+	s.keys("<Enter>")
+	for _, k := range []string{"logs", "region", "suites", "rotate"} {
+		if !f.acked(ids[k]) {
+			t.Fatalf("%s not answered", k)
+		}
+	}
+	for _, id := range []string{ids["merge"], ids["db"], ids["key"], soft, ids["name"]} {
+		if f.acked(id) {
+			t.Fatalf("%s must not be batch accepted", id)
+		}
+	}
+	if !strings.Contains(s.M.Message, "batch: 4 answered") {
+		t.Fatalf("message = %q", s.M.Message)
+	}
+}
+
+func TestBatchNothingEligible(t *testing.T) {
+	f := newFixture(t)
+	f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Kind: "approval", Blocking: true, Title: "M?", Recommended: []string{"y"}, Dedupe: "m"})
+	s := f.session()
+	s.keys("a")
+	if s.M.Mode != ModeList || !strings.Contains(s.M.Message, "nothing to batch") {
+		t.Fatalf("mode %v message %q", s.M.Mode, s.M.Message)
+	}
+}
+
+func TestBatchCancel(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Title: "Go?", Recommended: []string{"y"}, Dedupe: "g"})
+	s := f.session()
+	s.keys("a<Esc>")
+	if f.acked(id) || s.M.Mode != ModeList {
+		t.Fatal("cancel must not send")
+	}
+}
+
+func TestGroupCycle(t *testing.T) {
+	f := newFixture(t)
+	f.mixed()
+	s := f.session()
+	s.keys("g")
+	if s.M.Group != GroupSender {
+		t.Fatal("group")
+	}
+	screen := render(s, 80, 24)
+	mustContain(t, screen, "-- agent:alpha  (2 open, 2 blocking)", "-- agent:gamma  (2 open, 0 blocking)")
+	s.keys("g")
+	mustContain(t, render(s, 80, 24), "-- task-pr-123  (2 open, 2 blocking)", "-- (no task)")
+	s.keys("g")
+	if s.M.Group != GroupFlat || strings.Contains(render(s, 80, 24), "-- ") {
+		t.Fatal("flat")
+	}
+}
+
+func TestCursorSkipsHeaders(t *testing.T) {
+	f := newFixture(t)
+	f.mixed()
+	s := f.session()
+	s.keys("gjj")
+	r, _ := s.M.selected()
+	if r.Header || r.Item.Title != "Which database migration path?" && r.Item.Title != "Need the path to the signing key file" {
+		t.Fatalf("cursor on %+v", r)
+	}
+}
+
+func TestSnoozeIsLocalAndExpires(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Title: "Later?", Dedupe: "l"})
+	s := f.session()
+	s.keys("d")
+	open, _, _, snoozed := s.M.Counts()
+	if open != 0 || snoozed != 1 {
+		t.Fatalf("counts open=%d snoozed=%d", open, snoozed)
+	}
+	if f.acked(id) {
+		t.Fatal("snooze must not ack")
+	}
+	if _, err := f.answerOf("agent:a", id); err == nil {
+		t.Fatal("snooze must not answer")
+	}
+	f.at = fixtureNow.Add(61 * time.Minute)
+	s.Refresh()
+	if open, _, _, _ = s.M.Counts(); open != 1 {
+		t.Fatal("snooze must lapse after an hour")
+	}
+}
+
+func TestSnoozeRefusesBlocking(t *testing.T) {
+	f := newFixture(t)
+	f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Blocking: true, Title: "Now?", Dedupe: "b"})
+	s := f.session()
+	s.keys("d")
+	if open, _, _, snoozed := s.M.Counts(); open != 1 || snoozed != 0 || !strings.Contains(s.M.Message, "refused") {
+		t.Fatalf("blocking snoozed: %q", s.M.Message)
+	}
+}
+
+func TestDismissNonBlockingOnly(t *testing.T) {
+	f := newFixture(t)
+	soft := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Title: "Soft?", Dedupe: "s"})
+	hard := f.ask(2*time.Hour, "agent:a", operator.Envelope{Type: "confirm", Blocking: true, Title: "Hard?", Dedupe: "h"})
+	s := f.session()
+	s.keys("x")
+	if f.acked(hard) || !strings.Contains(s.M.Message, "refused") {
+		t.Fatal("blocking dismissed")
+	}
+	s.keys("jx")
+	if !f.acked(soft) {
+		t.Fatal("non-blocking not dismissed")
+	}
+	if _, err := f.answerOf("agent:a", soft); err == nil {
+		t.Fatal("dismiss must not send a reply")
+	}
+}
+
+func TestAckFYIPerSender(t *testing.T) {
+	f := newFixture(t)
+	a := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "ack", Title: "one", Dedupe: "1"})
+	b := f.ask(30*time.Minute, "agent:b", operator.Envelope{Type: "ack", Title: "two", Dedupe: "2"})
+	s := f.session()
+	s.keys("A")
+	if !f.acked(a) || f.acked(b) {
+		t.Fatal("A must ack only the selected sender")
+	}
+}
+
+func TestSecretAskRefused(t *testing.T) {
+	f := newFixture(t)
+	f.raw(time.Hour, "agent:a", "ask-agent-a-sec", `akagent.ask/v1 {"type":"provide","kind":"blocked","title":"Paste the API token","urgency":"normal","blocking":true,"secret":true}`)
+	s := f.session()
+	s.keys("i")
+	if s.M.Mode == ModeInput || !strings.Contains(s.M.Message, "Secrets must never travel") {
+		t.Fatalf("secret prompt opened: mode %v msg %q", s.M.Mode, s.M.Message)
+	}
+	s.keys("<Enter>")
+	mustContain(t, render(s, 80, 24), "REFUSED", "credential")
+	if f.acked("ask-agent-a-sec") {
+		t.Fatal("secret ask answered")
+	}
+}
+
+func TestSecretChoiceRefused(t *testing.T) {
+	f := newFixture(t)
+	f.raw(time.Hour, "agent:a", "ask-agent-a-sc", `akagent.ask/v1 {"type":"confirm","kind":"decision","title":"Share it?","urgency":"normal","options":[{"key":"y","label":"yes"},{"key":"n","label":"no"}],"secret":true}`)
+	s := f.session()
+	s.keys("1")
+	if f.acked("ask-agent-a-sc") || !strings.Contains(s.M.Message, "refused: secret") {
+		t.Fatalf("msg %q", s.M.Message)
+	}
+}
+
+func TestAgentEnvironmentRefusal(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Title: "Go?", Recommended: []string{"y"}, Dedupe: "g"})
+	f.ask(time.Hour, "agent:b", operator.Envelope{Type: "ack", Title: "fyi", Dedupe: "f"})
+	s := f.session()
+	s.M.ReadOnly = "AKAGENT_TASK_ID"
+	for _, script := range []string{"1", "a", "x", "A", "<Enter>1", "ix"} {
+		s.keys(script)
+		s.M.Mode = ModeList
+		if f.acked(id) {
+			t.Fatalf("script %q answered in an agent environment", script)
+		}
+	}
+	if !strings.Contains(s.M.Message, "refused") {
+		t.Fatalf("msg %q", s.M.Message)
+	}
+	mustContain(t, render(s, 80, 24), "read-only")
+}
+
+func TestStaleAskAnsweredElsewhere(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Title: "Go?", Dedupe: "g"})
+	s := f.session()
+	if _, err := f.svc.Answer(operator.AnswerInput{ID: id, Choice: "y"}); err != nil {
+		t.Fatal(err)
+	}
+	s.keys("1")
+	if !strings.Contains(s.M.Message, "already") && !strings.Contains(s.M.Message, "closed") {
+		t.Fatalf("msg %q", s.M.Message)
+	}
+}
+
+func TestExpiryBadgeAndExpiredReap(t *testing.T) {
+	f := newFixture(t)
+	f.mixed()
+	s := f.session()
+	mustContain(t, render(s, 100, 30), "[exp 7m]")
+	f.at = fixtureNow.Add(8 * time.Minute)
+	s.Refresh()
+	if strings.Contains(render(s, 100, 30), "Rotate the staging logs") {
+		t.Fatal("expired ask should be reaped by the service on refresh")
+	}
+}
+
+func TestKillSwitchMidSession(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Title: "Go?", Dedupe: "g"})
+	s := f.session()
+	before := f.lists
+	f.sw = operator.SwitchState{Reason: "marker file /x/operator.disabled exists"}
+	s.Refresh()
+	if s.M.Status != StatusDisabled || f.lists != before {
+		t.Fatalf("status %v lists %d->%d: refresh must not touch the store while disabled", s.M.Status, before, f.lists)
+	}
+	mustContain(t, render(s, 80, 24), "disabled: marker file /x/operator.disabled exists")
+	if strings.Contains(render(s, 80, 24), "Go?") {
+		t.Fatal("disabled screen must not show store data")
+	}
+	s.keys("1<Enter>")
+	if f.acked(id) {
+		t.Fatal("answered while disabled")
+	}
+	f.sw = operator.SwitchState{Enabled: true, Reason: "enabled"}
+	s.Refresh()
+	if s.M.Status != StatusOnline || !strings.Contains(render(s, 80, 24), "Go?") {
+		t.Fatal("must recover when switched back on")
+	}
+}
+
+func TestSwitchFlippedBetweenRefreshAndAnswer(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Title: "Go?", Dedupe: "g"})
+	s := f.session()
+	f.sw = operator.SwitchState{Reason: "environment AKAGENT_OPERATOR=off"}
+	s.keys("1")
+	if f.acked(id) || s.M.Status != StatusDisabled {
+		t.Fatal("an answer must not be sent once the switch is off")
+	}
+}
+
+func TestOfflineKeepsStaleDataAndRecovers(t *testing.T) {
+	f := newFixture(t)
+	f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Title: "Go?", Dedupe: "g"})
+	s := f.session()
+	f.err = errBoom
+	s.Refresh()
+	screen := render(s, 80, 24)
+	mustContain(t, screen, "offline: boom", "STALE", "Go?")
+	f.err = nil
+	s.Refresh()
+	if s.M.Status != StatusOnline || strings.Contains(render(s, 80, 24), "offline") {
+		t.Fatal("must recover")
+	}
+}
+
+func TestEscapeSequencesNeutralized(t *testing.T) {
+	f := newFixture(t)
+	f.raw(time.Hour, "agent:a", "ask-agent-a-esc", "akagent.ask/v1 "+`{"type":"confirm","title":"\u001b]0;pwned\u0007\u001b[31mred\u202e","urgency":"normal","options":[{"key":"y","label":"y\u001b[2J"},{"key":"n","label":"no"}],"detail":"line\u001b[1;1H"}`)
+	s := f.session()
+	s.keys("<Enter>")
+	for _, w := range [][2]int{{80, 24}, {120, 40}} {
+		for _, mode := range []Mode{ModeDetail, ModeList} {
+			s.M.Mode = mode
+			screen := render(s, w[0], w[1])
+			if strings.ContainsAny(screen, "\x1b\x07\u202e") {
+				t.Fatalf("control character leaked:\n%q", screen)
+			}
+		}
+	}
+}
+
+func TestRenderIsPureAndSized(t *testing.T) {
+	f := newFixture(t)
+	f.mixed()
+	s := f.session()
+	for _, size := range [][2]int{{80, 24}, {120, 40}, {40, 10}, {20, 6}} {
+		a, b := render(s, size[0], size[1]), render(s, size[0], size[1])
+		if a != b {
+			t.Fatal("render is not deterministic")
+		}
+		lines := strings.Split(strings.TrimSuffix(a, "\n"), "\n")
+		if len(lines) != size[1] {
+			t.Fatalf("%v: %d lines", size, len(lines))
+		}
+		for _, l := range lines {
+			if textWidth(l) > size[0] {
+				t.Fatalf("%v: line too wide (%d): %q", size, textWidth(l), l)
+			}
+		}
+	}
+}
+
+func TestKeystrokeBudgetForMixedQueue(t *testing.T) {
+	f := newFixture(t)
+	ids := f.mixed()
+	s := f.session()
+	// blocking approval: pick no, confirm; blocking poll: pick b; blocking
+	// provide: type a path; batch the four recommended; text; ack fyi.
+	script := []string{"2<Enter>", "2", "i", "/etc/key.pem", "<Enter>", "a<Enter>", "i", "orion", "<Enter>", "A"}
+	count := 0
+	for _, part := range script {
+		if part == "/etc/key.pem" || part == "orion" {
+			s.keys(part) // typed free text is not counted
+			continue
+		}
+		ks, _ := ParseScript(part)
+		count += len(ks)
+		s.keys(part)
+	}
+	for name, id := range ids {
+		if !f.acked(id) {
+			t.Fatalf("%s (%s) still open; screen:\n%s", name, id, render(s, 80, 24))
+		}
+	}
+	if count >= 25 {
+		t.Fatalf("%d keystrokes", count)
+	}
+	t.Logf("mixed queue resolved in %d keystrokes excluding typed text", count)
+}
+
+func TestParseScriptAndDecodeInput(t *testing.T) {
+	ks, err := ParseScript("j<Enter><Esc><lt>x<Up><C-c><space>")
+	if err != nil || len(ks) != 8 || ks[1].Special != KeyEnter || ks[3].Rune != '<' || ks[7].Rune != ' ' {
+		t.Fatalf("%v %v", ks, err)
+	}
+	if _, err := ParseScript("<Bogus>"); err == nil {
+		t.Fatal("unknown token")
+	}
+	got := DecodeInput([]byte("a\x1b[Bb\x1b\r\x03\x7f\x1b[1;5C"))
+	want := []Key{Char('a'), Named(KeyDown), Char('b'), Named(KeyEsc), Named(KeyEnter), Named(KeyCtrlC), Named(KeyBackspace), Named(KeyRight)}
+	if len(got) != len(want) {
+		t.Fatalf("%v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("%d: %v != %v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestCapAndBannerFromService(t *testing.T) {
+	f := newFixture(t)
+	for i := 0; i < 21; i++ {
+		for j := 0; j < 5; j++ {
+			f.ask(time.Duration(i*5+j)*time.Minute, "agent:s"+string(rune('a'+i)), operator.Envelope{Type: "confirm", Title: "q", Dedupe: string(rune('a' + j))})
+		}
+	}
+	s := f.session()
+	mustContain(t, render(s, 120, 40), "showing oldest 100 of 105 pending asks")
+	if open, _, _, _ := s.M.Counts(); open != 100 {
+		t.Fatalf("open = %d: the store lists at most 100", open)
+	}
+}

@@ -1,0 +1,24 @@
+ akagent operator @akwin | DISABLED | 15:00:00
+
+disabled: marker file /home/op/.local/state/akagent/operator.disabled exists
+
+The operator inbox is switched off. Nothing is read from or written to the
+message store while it is off.
+
+To turn it back on, unset AKAGENT_OPERATOR (or set it to on) and remove the
+operator.disabled marker file from the akagent state root.
+
+This screen rechecks the switch every refresh and recovers by itself.
+
+
+
+
+
+
+
+
+
+
+
+
+r recheck  q quit
