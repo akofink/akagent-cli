@@ -1,0 +1,408 @@
+package app
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/akofink/akagent-cli/internal/operator"
+	"github.com/akofink/akagent-cli/internal/store"
+)
+
+const (
+	operatorUsage       = "Usage: akagent operator <ask|list|answer|ack-fyi|status> [--once] [--format <toon|json>]"
+	operatorAskUsage    = "Usage: akagent operator ask --from <sender-address> --type <confirm|poll|multi|text|provide|ack> --title <title> [--kind <decision|approval|blocked|fyi|review>] [--urgency <now|high|normal|low>] [--blocking] [--option <key=label>]... [--recommended <key[,key]>] [--min <n>] [--max <n>] [--task <task-id>] [--expires <absolute RFC3339>] [--default <key|none>] [--dedupe <key>] [--detail <text>] [--artifact <reference>] [--id <ask-id>] [--format <toon|json>]"
+	operatorListUsage   = "Usage: akagent operator list [--format <toon|json>]"
+	operatorAnswerUsage = "Usage: akagent operator answer <ask-id> (--choice <key> | --choices <key,key> | --text <answer>) [--note <note>] [--format <toon|json>]"
+	operatorAckUsage    = "Usage: akagent operator ack-fyi [--sender <address>] [--format <toon|json>]"
+	operatorStatusUsage = "Usage: akagent operator status [--format <toon|json>]"
+)
+
+const disabledRecovery = "Fall back to your normal escalation path: report_up to your parent or orchestrator, or ask in your own pane. Nothing was read or written. Run `akagent operator status` to see why the feature is off"
+
+// operatorFlagSpec describes the accepted flags of one operator subcommand.
+type operatorFlagSpec struct {
+	values   map[string]bool // flags taking one value
+	repeated map[string]bool // value flags that may repeat
+	bools    map[string]bool
+	maxArgs  int
+}
+
+type operatorFlags struct {
+	values map[string][]string
+	bools  map[string]bool
+	args   []string
+	format string
+}
+
+func (f operatorFlags) one(name string) string {
+	if v := f.values[name]; len(v) > 0 {
+		return v[0]
+	}
+	return ""
+}
+
+func parseOperatorFlags(args []string, spec operatorFlagSpec) (operatorFlags, bool) {
+	out := operatorFlags{values: map[string][]string{}, bools: map[string]bool{}, format: "toon"}
+	spec.values["--format"] = true
+	for i := 0; i < len(args); {
+		a := args[i]
+		switch {
+		case spec.bools[a]:
+			out.bools[a] = true
+			i++
+		case spec.values[a]:
+			if i+1 >= len(args) || args[i+1] == "" || (len(out.values[a]) > 0 && !spec.repeated[a]) {
+				return out, false
+			}
+			out.values[a] = append(out.values[a], args[i+1])
+			i += 2
+		case strings.HasPrefix(a, "--"):
+			return out, false
+		default:
+			out.args = append(out.args, a)
+			i++
+		}
+	}
+	if len(out.args) > spec.maxArgs {
+		return out, false
+	}
+	if f := out.one("--format"); f != "" {
+		if f != "toon" && f != "json" {
+			return out, false
+		}
+		out.format = f
+	}
+	return out, true
+}
+
+func newSpec(maxArgs int, values []string, repeated []string, bools []string) operatorFlagSpec {
+	spec := operatorFlagSpec{values: map[string]bool{}, repeated: map[string]bool{}, bools: map[string]bool{}, maxArgs: maxArgs}
+	for _, v := range values {
+		spec.values[v] = true
+	}
+	for _, v := range repeated {
+		spec.values[v] = true
+		spec.repeated[v] = true
+	}
+	for _, v := range bools {
+		spec.bools[v] = true
+	}
+	return spec
+}
+
+type operatorStatusView struct {
+	Operator operatorStatus `json:"operator"`
+}
+
+type operatorStatus struct {
+	Enabled          bool     `json:"enabled"`
+	Reason           string   `json:"reason"`
+	Address          string   `json:"address"`
+	Marker           string   `json:"marker,omitempty"`
+	AgentEnvironment bool     `json:"agent_environment"`
+	Help             []string `json:"help"`
+}
+
+type operatorAskView struct {
+	Status   string `json:"status"`
+	ID       string `json:"id"`
+	Operator string `json:"operator"`
+	Open     int    `json:"open,omitempty"`
+	Cap      int    `json:"cap"`
+	Help     string `json:"help"`
+}
+
+type operatorAskRow struct {
+	Rank        int    `json:"rank"`
+	ID          string `json:"id"`
+	Type        string `json:"type"`
+	Kind        string `json:"kind"`
+	Urgency     string `json:"urgency"`
+	Blocking    bool   `json:"blocking"`
+	From        string `json:"from"`
+	Task        string `json:"task"`
+	Age         string `json:"age"`
+	Expires     string `json:"expires"`
+	Title       string `json:"title"`
+	Options     string `json:"options"`
+	Recommended string `json:"recommended"`
+	Default     string `json:"default"`
+	Artifact    string `json:"artifact"`
+	Detail      string `json:"detail"`
+	Malformed   bool   `json:"malformed"`
+}
+
+type operatorListView struct {
+	Open         int              `json:"open"`
+	Blocking     int              `json:"blocking"`
+	FYI          int              `json:"fyi"`
+	Malformed    int              `json:"malformed"`
+	Expired      int              `json:"expired"`
+	TotalPending int              `json:"total_pending"`
+	Operator     string           `json:"operator"`
+	Notice       string           `json:"notice,omitempty"`
+	Banner       string           `json:"banner,omitempty"`
+	Warnings     []string         `json:"warnings,omitempty"`
+	Asks         []operatorAskRow `json:"asks"`
+	Help         []string         `json:"help"`
+}
+
+type operatorAnswerView struct {
+	ID       string `json:"id"`
+	AnswerID string `json:"answer_id"`
+	To       string `json:"to"`
+	Created  bool   `json:"created"`
+	Help     string `json:"help"`
+}
+
+type operatorAckView struct {
+	Acked     int      `json:"acked"`
+	IDs       []string `json:"ids"`
+	Remaining int      `json:"remaining"`
+	Help      string   `json:"help"`
+}
+
+func operatorCommand(args []string, stdout io.Writer) int {
+	if len(args) == 1 && args[0] == "--help" {
+		return write(stdout, helpView{Usage: operatorUsage, Commands: []string{
+			"operator ask --help", "operator list --help", "operator answer --help", "operator ack-fyi --help", "operator status --help",
+			"Kill switch: set AKAGENT_OPERATOR=off or create <state-root>/operator.disabled; `operator status` explains the state",
+		}})
+	}
+	sub := "list"
+	rest := args
+	if len(args) > 0 && !strings.HasPrefix(args[0], "--") {
+		sub, rest = args[0], args[1:]
+	}
+	if sub == "status" {
+		return operatorStatusCommand(rest, stdout)
+	}
+	if !knownOperatorSub(sub) {
+		return writeError(stdout, "usage", operatorUsage, false, "Run `akagent operator --help`")
+	}
+	// The kill switch is evaluated before any flag parsing or store access.
+	if state := operator.CheckSwitch(); !state.Enabled {
+		if len(rest) == 1 && rest[0] == "--help" {
+			return operatorSubHelp(sub, stdout)
+		}
+		return writeError(stdout, "disabled", "The operator inbox is disabled: "+state.Reason, false, disabledRecovery)
+	}
+	if len(rest) == 1 && rest[0] == "--help" {
+		return operatorSubHelp(sub, stdout)
+	}
+	switch sub {
+	case "ask":
+		return operatorAsk(rest, stdout)
+	case "list":
+		return operatorList(rest, stdout)
+	case "answer":
+		return operatorAnswer(rest, stdout)
+	default:
+		return operatorAckFYI(rest, stdout)
+	}
+}
+
+func knownOperatorSub(sub string) bool {
+	switch sub {
+	case "ask", "list", "answer", "ack-fyi", "status":
+		return true
+	}
+	return false
+}
+
+func operatorSubHelp(sub string, stdout io.Writer) int {
+	usage := map[string]string{"ask": operatorAskUsage, "list": operatorListUsage, "answer": operatorAnswerUsage, "ack-fyi": operatorAckUsage}[sub]
+	examples := map[string][]string{
+		"ask":     {"akagent operator ask --from agent:one --type confirm --title \"Merge PR 123?\" --blocking --recommended n --dedupe pr123-merge"},
+		"list":    {"akagent operator list --format json"},
+		"answer":  {"akagent operator answer ask-agent-one-pr123-merge --choice y --note \"go\""},
+		"ack-fyi": {"akagent operator ack-fyi --sender agent:one"},
+	}[sub]
+	return write(stdout, helpView{Usage: usage, Commands: examples})
+}
+
+func operatorStatusCommand(args []string, stdout io.Writer) int {
+	if len(args) == 1 && args[0] == "--help" {
+		return write(stdout, helpView{Usage: operatorStatusUsage, Commands: []string{"akagent operator status"}})
+	}
+	flags, ok := parseOperatorFlags(args, newSpec(0, nil, nil, nil))
+	if !ok {
+		return writeError(stdout, "usage", operatorStatusUsage, false, "Use only --format")
+	}
+	state := operator.CheckSwitch()
+	agent, _ := operator.AgentEnvironment()
+	help := []string{"Disable: set AKAGENT_OPERATOR=off, or create the marker file operator.disabled in the akagent state root", "Enable: unset AKAGENT_OPERATOR (or set it to on) and remove the marker file"}
+	view := operatorStatusView{Operator: operatorStatus{Enabled: state.Enabled, Reason: state.Reason, Address: operator.Address(), Marker: state.Marker, AgentEnvironment: agent, Help: help}}
+	return writeMessageFormat(stdout, view, flags.format)
+}
+
+func operatorError(stdout io.Writer, err error) int {
+	var opErr *operator.Error
+	if errors.As(err, &opErr) {
+		return writeError(stdout, opErr.Category, opErr.Message, opErr.Retryable, opErr.Recovery)
+	}
+	return messageError(stdout, err)
+}
+
+func openOperator() (*operator.Service, error) {
+	state, err := store.Open()
+	if err != nil {
+		return nil, err
+	}
+	return operator.NewService(state), nil
+}
+
+func operatorAsk(args []string, stdout io.Writer) int {
+	spec := newSpec(0, []string{"--from", "--type", "--title", "--kind", "--urgency", "--recommended", "--min", "--max", "--task", "--expires", "--default", "--dedupe", "--detail", "--artifact", "--id"}, []string{"--option"}, []string{"--blocking", "--secret"})
+	flags, ok := parseOperatorFlags(args, spec)
+	if !ok || flags.one("--from") == "" || flags.one("--type") == "" || flags.one("--title") == "" {
+		return writeError(stdout, "usage", operatorAskUsage, false, "Provide --from, --type, and --title; expires must be an absolute RFC3339 time")
+	}
+	env := operator.Envelope{Type: flags.one("--type"), Kind: flags.one("--kind"), Title: flags.one("--title"), Urgency: flags.one("--urgency"), Blocking: flags.bools["--blocking"], Task: flags.one("--task"), Default: flags.one("--default"), Dedupe: flags.one("--dedupe"), Detail: flags.one("--detail"), Secret: flags.bools["--secret"]}
+	for _, raw := range flags.values["--option"] {
+		key, label, found := strings.Cut(raw, "=")
+		if !found {
+			return writeError(stdout, "usage", operatorAskUsage, false, "Write each option as --option key=label")
+		}
+		env.Options = append(env.Options, operator.Option{Key: key, Label: label})
+	}
+	if rec := flags.one("--recommended"); rec != "" {
+		env.Recommended = strings.Split(rec, ",")
+	}
+	for flag, dst := range map[string]*int{"--min": &env.Min, "--max": &env.Max} {
+		if raw := flags.one(flag); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 0 {
+				return writeError(stdout, "usage", operatorAskUsage, false, "Use a non-negative integer for "+flag)
+			}
+			*dst = n
+		}
+	}
+	if env.Secret {
+		return operatorError(stdout, &operator.Error{Category: "secret_refused", Message: "Secret asks and answers are refused by the operator inbox", Recovery: operator.SecretGuidance})
+	}
+	expires, err := operator.ParseExpires(flags.one("--expires"))
+	if err != nil {
+		return operatorError(stdout, err)
+	}
+	env.Expires = expires
+	svc, err := openOperator()
+	if err != nil {
+		return operatorError(stdout, err)
+	}
+	res, err := svc.Ask(operator.AskInput{From: flags.one("--from"), ID: flags.one("--id"), Artifact: flags.one("--artifact"), Envelope: env})
+	if err != nil {
+		return operatorError(stdout, err)
+	}
+	help := "Wait for the reply with `akagent message listen --inbox " + flags.one("--from") + " --wait 5m`; accept only a --reply-to reply to " + res.ID
+	return writeMessageFormat(stdout, operatorAskView{Status: res.Status, ID: res.ID, Operator: res.Operator, Open: res.Open, Cap: res.Cap, Help: help}, flags.format)
+}
+
+func operatorList(args []string, stdout io.Writer) int {
+	flags, ok := parseOperatorFlags(args, newSpec(0, nil, nil, []string{"--once"}))
+	if !ok {
+		return writeError(stdout, "usage", operatorListUsage, false, "Use only --format (--once is accepted and implied)")
+	}
+	svc, err := openOperator()
+	if err != nil {
+		return operatorError(stdout, err)
+	}
+	res, err := svc.List()
+	if err != nil {
+		return operatorError(stdout, err)
+	}
+	return writeMessageFormat(stdout, presentOperatorList(res, svc.Now()), flags.format)
+}
+
+func presentOperatorList(res operator.ListResult, now time.Time) operatorListView {
+	view := operatorListView{Open: res.Open, Blocking: res.Blocking, FYI: res.FYI, Malformed: res.Malformed, Expired: res.Expired, TotalPending: res.TotalPending, Operator: res.Operator, Notice: res.Notice, Banner: res.Banner, Warnings: res.Warnings, Asks: []operatorAskRow{}}
+	for i, it := range res.Items {
+		opts := make([]string, 0, len(it.Options))
+		for _, o := range it.Options {
+			opts = append(opts, operator.Neutralize(o.Key, 32)+"="+operator.Neutralize(o.Label, 80))
+		}
+		title := it.Title
+		if it.Malformed {
+			title = "(malformed) " + title
+		}
+		view.Asks = append(view.Asks, operatorAskRow{
+			Rank: i + 1, ID: operator.Neutralize(it.ID, 128), Type: operator.Neutralize(it.Type, 16), Kind: operator.Neutralize(it.Kind, 16), Urgency: operator.Neutralize(it.Urgency, 8), Blocking: it.Blocking,
+			From: operator.Neutralize(it.From, 128), Task: operator.Neutralize(it.Task, 64), Age: formatAge(now.Sub(it.CreatedAt)), Expires: operator.Neutralize(it.Expires, 40),
+			Title: operator.Neutralize(title, 120), Options: strings.Join(opts, ","), Recommended: operator.Neutralize(strings.Join(it.Recommended, ","), 80), Default: operator.Neutralize(it.Default, 32),
+			Artifact: operator.Neutralize(it.Artifact, 200), Detail: operator.Neutralize(it.Detail, operator.MaxDetailBytes), Malformed: it.Malformed,
+		})
+	}
+	if len(res.Items) > 0 {
+		view.Help = []string{fmt.Sprintf("akagent operator answer %s --choice <key>", res.Items[0].ID), "akagent operator ack-fyi"}
+	} else {
+		view.Help = []string{"No open asks"}
+	}
+	return view
+}
+
+func formatAge(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", max(int(d.Seconds()), 0))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	}
+	return fmt.Sprintf("%dd", int(d.Hours()/24))
+}
+
+// operatorAgentGuard refuses operator-only mutations from a dispatched agent
+// environment. It is a guard rail, not a security boundary.
+func operatorAgentGuard(stdout io.Writer, what string) (int, bool) {
+	if agent, marker := operator.AgentEnvironment(); agent {
+		return writeError(stdout, "refused", fmt.Sprintf("`akagent operator %s` is operator-only and was refused from a dispatched-agent environment (%s)", what, marker), false, "Agents ask with `akagent operator ask` and read replies from their own inbox; only the operator answers. This is a guard rail, not security"), true
+	}
+	return 0, false
+}
+
+func operatorAnswer(args []string, stdout io.Writer) int {
+	flags, ok := parseOperatorFlags(args, newSpec(1, []string{"--choice", "--choices", "--text", "--note"}, nil, nil))
+	if !ok || len(flags.args) != 1 {
+		return writeError(stdout, "usage", operatorAnswerUsage, false, "Provide an ask id and one of --choice, --choices, or --text")
+	}
+	if code, refused := operatorAgentGuard(stdout, "answer"); refused {
+		return code
+	}
+	in := operator.AnswerInput{ID: flags.args[0], Choice: flags.one("--choice"), Text: flags.one("--text"), Note: flags.one("--note")}
+	if raw := flags.one("--choices"); raw != "" {
+		in.Choices = strings.Split(raw, ",")
+	}
+	svc, err := openOperator()
+	if err != nil {
+		return operatorError(stdout, err)
+	}
+	res, err := svc.Answer(in)
+	if err != nil {
+		return operatorError(stdout, err)
+	}
+	return writeMessageFormat(stdout, operatorAnswerView{ID: res.ID, AnswerID: res.AnswerID, To: res.To, Created: res.Created, Help: "The asker reads " + res.AnswerID + " (reply-to " + res.ID + ") from " + res.To}, flags.format)
+}
+
+func operatorAckFYI(args []string, stdout io.Writer) int {
+	flags, ok := parseOperatorFlags(args, newSpec(0, []string{"--sender"}, nil, nil))
+	if !ok {
+		return writeError(stdout, "usage", operatorAckUsage, false, "Use only --sender and --format")
+	}
+	if code, refused := operatorAgentGuard(stdout, "ack-fyi"); refused {
+		return code
+	}
+	svc, err := openOperator()
+	if err != nil {
+		return operatorError(stdout, err)
+	}
+	res, err := svc.AckFYI(flags.one("--sender"))
+	if err != nil {
+		return operatorError(stdout, err)
+	}
+	return writeMessageFormat(stdout, operatorAckView{Acked: res.Acked, IDs: res.IDs, Remaining: res.Remaining, Help: "Run `akagent operator list` for what remains"}, flags.format)
+}

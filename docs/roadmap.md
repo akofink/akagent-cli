@@ -24,6 +24,7 @@ There is no separately versioned binary release channel.
 - External-record rollback failures are reported as partial outcomes, and lifecycle errors use typed categories instead of message matching.
 - `akagent update` subprocesses have a five-minute timeout, and `worker inspect` reports the build revision.
 - A read-only `task check` command with Git and GitHub adapters and offline record-consistency rules reports current, stale, missing, and unknown state per task or across the store, as designed in [Derived state](derived-state.md).
+- `akagent operator ask|list|answer|ack-fyi|status`, a per-machine operator inbox layered on the message store with typed asks, ranked listing, a per-sender cap of five open asks, sender-scoped dedupe, expiry replies, and a kill switch (`AKAGENT_OPERATOR=off` or an `operator.disabled` marker); see [Operator inbox](operator.md). The terminal UI is a later phase.
 - Views omit unobserved resource Git flags, and guidance no longer asks agents to hand-record delivery state.
 
 ## Current boundary

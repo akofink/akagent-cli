@@ -126,6 +126,13 @@ akagent task archive <task-id>
 Use `failed` for an unsuccessful result.
 A missing process, terminal, provider session, checkout, or credential never proves success.
 
+## Asking the operator
+
+Ask with `akagent operator ask --from <own-address> --type confirm|poll|multi|text|provide|ack --title <title> [--blocking] [--dedupe <key>] [--expires <absolute RFC3339>]`, then listen on your own inbox and accept only a `--reply-to` reply to your ask id.
+Use at most five open asks, an absolute `--expires`, and never send secrets.
+Never run `operator answer`; it is operator-only.
+If it exits with category `disabled`, the feature is switched off: use your normal escalation path (report_up to your parent, or ask in your pane).
+
 ## Durable boundary
 
 Use `akagent task inspect` as the durable work-state view.
