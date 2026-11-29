@@ -1,27 +1,8 @@
 # Agent integration guide
 
-This guide adds `akagent` to a coding agent's ordinary workflow.
-It uses public commands, generic names, and provider-neutral metadata.
+Start with the [AGENTS.md template](AGENTS.md). Add the [lifecycle skill](skills/akagent-lifecycle/SKILL.md) when the agent supports skills. See the [quick start](quick-start.md) for installation and the [CLI reference](task-cli.md) for syntax.
 
-## Choose the smallest integration
-
-Start with the [generic `AGENTS.md` template](AGENTS.md).
-Add the [lifecycle skill](skills/akagent-lifecycle/SKILL.md) when the agent supports skills.
-Read the [quick start](quick-start.md) for examples and the [task CLI contract](task-cli.md) for exact syntax and protocol behavior.
-
-## Lifecycle boundary
-
-The coding agent owns its durable lifecycle through direct `akagent` commands.
-A parent process, launch adapter, daemon, provider, Git checkout, or forge integration is not required.
-
-A task records intent and owns zero or more resources and executions.
-A resource records caller-declared repository, branch, revision, and worktree facts plus delivery metadata.
-An execution records an optional tool-neutral attempt and provider-neutral session references.
-The core never starts or stops the attempt.
-
-External tools own process, tmux, Git, worktree, provider, credential, and forge side effects.
-They submit redaction-safe observations and references through the CLI.
-The CLI remains useful when any external tool or network is unavailable.
+A task records intent. Its resources describe repositories, branches, revisions, worktrees, and delivery links. Its executions identify attempts and their session references. External tools run processes and perform checkout, credential, provider, and forge operations. They can submit redacted facts later if the agent goes offline.
 
 ## Progressive workflow
 
@@ -57,10 +38,7 @@ akagent task execution create <task-id> \
   --command /path/to/tool --resource source
 ```
 
-Creation records intent without starting a process.
-`--target external` here is managed metadata and does not create a caller-owned external execution.
-Use `task external` when the caller needs owned provenance and revision-checked completion.
-The external tool owns startup and reports observations separately.
+`--target external` sets metadata on the managed attempt. Use `task external` for caller-owned provenance and revision-checked completion. The external tool starts the process and reports observations separately.
 
 ### 3. Publish status
 

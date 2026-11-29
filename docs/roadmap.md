@@ -1,6 +1,5 @@
 # Roadmap
 
-This document is the single source of truth for shipped capabilities and prioritized follow-up work.
 The core prioritizes records that survive an agent, terminal, provider, or network failure.
 
 The project follows a source-tracking release policy: users build from a checkout, and `akagent update` fast-forwards that checkout to `origin/main`.
@@ -14,7 +13,7 @@ There is no separately versioned binary release channel.
 - Store-only reconciliation and explicit legacy migration.
 - Provider-neutral session references and metadata-only Phase 0 evidence views.
 - Human terminal presentation for `task list` and `task inspect`, plus JSON list and inspect output.
-- Worker protocol version `2` with declarative `registry`, `checkpoint`, `observation`, and `handoff` capabilities.
+- Worker protocol version `2` with declarative `registry`, `checkpoint`, `observation`, `handoff`, and `messaging` capabilities.
 - Structured pre-store refusal for removed orchestration and credential command families.
 - Offline subprocess canaries for retained command paths.
 - Check CI runs race tests, vet, `staticcheck`, `errcheck`, and `govulncheck`, with Go 1.25 and commit-pinned Actions; branch protection requires the Check workflow.
@@ -23,30 +22,19 @@ There is no separately versioned binary release channel.
 - Focused files separate task command handlers and external-record store operations along existing boundaries.
 - External-record rollback failures are reported as partial outcomes, and lifecycle errors use typed categories instead of message matching.
 - `akagent update` subprocesses have a five-minute timeout, and `worker inspect` reports the build revision.
-- A read-only `task check` command with Git and GitHub adapters and offline record-consistency rules reports current, stale, missing, and unknown state per task or across the store, as designed in [Derived state](derived-state.md).
-- `akagent operator ask|list|answer|dismiss|send|ack-fyi|status`, a per-machine operator inbox layered on the message store with typed asks, ranked listing, a per-sender cap of five open asks, sender-scoped dedupe, expiry replies, and a kill switch (`AKAGENT_OPERATOR=off` or an `operator.disabled` marker); see [Operator inbox](operator.md). Bare `akagent operator` on a terminal opens a narrow-pane interactive view with single-key answers, batch accept of recommended defaults, fyi acknowledgement, snooze, grouping, polling refresh, and kill-switch and offline screens, with dismiss and message-to-agent keys, `--keys` scripted mode and golden, pty and tmux tests.
+- A read-only `task check` command with Git, GitHub, and terminal adapters and offline record-consistency rules reports current, stale, missing, and unknown state per task or across the store, as designed in [Derived state](derived-state.md).
+- An [operator inbox](operator.md) for typed asks and threaded messages, with CLI and interactive views, sender caps and dedupe, expiry, withdrawal, listener discovery, and a kill switch.
 - Views omit unobserved resource Git flags, and guidance no longer asks agents to hand-record delivery state.
 
 ## Current boundary
 
-`akagent` records intent and caller-submitted facts.
-It does not launch or stop processes, inspect tmux or PIDs, run Git, create or remove worktrees, resolve credentials, parse provider sessions, capture terminal output, or call a forge.
-The opt-in `task check` command is the one exception: it reads Git and GitHub through their own CLIs and never writes to the store, a checkout, or the forge.
-External tools and skills own those side effects when they remain needed.
-Deployment and credential command families stay retired.
-
-The default inventory is the in-flight view.
-Attention and maintenance views expose recovery and cleanup debt without hiding unfinished work.
-The core preserves missing, stale, unavailable, and contradictory facts.
-It never infers completion or creates duplicate work during recovery.
-TOON remains the machine-readable protocol on stdout.
-Human output is an explicit terminal presentation, not a parsing interface.
+See [architecture](architecture.md) for tool ownership, [inventory](work-inventory.md) for unfinished work and cleanup debt, and the [CLI reference](task-cli.md) for output formats.
 
 ## Follow-ups
 
 Prioritized from the current direct coding-agent workflow:
 
-1. Continue the derived-state rollout in [Derived state](derived-state.md): terminal, host identity, provider session, and notes-backed import phases.
+1. Extend [live checks](derived-state.md) where needed, including provider session observations and notes-backed import.
 2. Verify integrated CLI, skills, and active-agent compatibility on `main` before changing the installed binary.
 3. Keep managed versus caller-owned external provenance distinct in agent workflows so `--target external` on a managed execution is not treated as `task external`; execution views now name `provenance` explicitly.
 4. Add later session-evidence adapter phases only where a real workflow needs native discovery beyond metadata-only references.

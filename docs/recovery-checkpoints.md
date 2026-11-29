@@ -1,8 +1,6 @@
 # Recovery checkpoints
 
-A recovery checkpoint is the durable handoff for an accepted unfinished task.
-It preserves the next safe action and the evidence needed to choose that action after a process restart or reboot-equivalent interruption.
-It does not restore a terminal, process memory, tmux window, provider transcript, dirty-file contents, or an external operation.
+Write a checkpoint to save the next safe action and its evidence. After a restart, use `akagent task checkpoint inspect <task-id>` to read it. The checkpoint holds references only. Recover terminals, process memory, provider transcripts, dirty file contents, and external operations with the tools that own them.
 
 ## Record contract
 
@@ -50,12 +48,12 @@ akagent task checkpoint write <task-id> \
   [--uncertain-operation <reference-key=operation>]
 ```
 
-A first write uses `--expected-revision 0`.
-A successful write returns an acknowledged checkpoint with revision `1`.
-A later write must use the currently acknowledged revision.
-A repeated identical write with the same idempotency key is an idempotent success.
-After later revisions, an identical retry returns the original acknowledged revision from its receipt and repairs any audit debt.
-A changed payload with an existing key or a stale expected revision returns a structured conflict and leaves the authoritative checkpoint unchanged.
+| Write | Result |
+| --- | --- |
+| First write with `--expected-revision 0` | Acknowledges revision `1` |
+| Later write with the current revision | Acknowledges the next revision |
+| Same key and payload | Returns the original acknowledged revision and repairs any audit debt, even after later writes |
+| Changed payload with the same key, or a stale revision with a new key | Structured conflict. The authoritative checkpoint stays intact. |
 
 Inspect a checkpoint without requiring tmux, Git, provider binaries, network, or credentials:
 

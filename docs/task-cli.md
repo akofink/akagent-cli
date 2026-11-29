@@ -1,23 +1,23 @@
 # Task CLI contract
 
-The task CLI is a local-first durable registry boundary.
-Task, resource, execution, repository, checkpoint, disposition, observation, archive, and delivery operations are record-only.
-The record lifecycle never invokes Git, tmux, a provider, a credential resolver, a deployment executable, or a terminal reader.
-The opt-in `task check` command invokes read-only Git and GitHub adapters outside the record lifecycle and never writes to the store.
+The task commands store local records. Use [live checks](#derived-checks) to compare those records with external state.
 
-Protocol data and structured errors are written to stdout as TOON by default.
-`task list` and `task inspect` also accept `--format json` for compact JSON of the same typed views and `--format human` for deterministic terminal reading. `task events` is a read-only metadata projection of a task's existing event sequence, operation, and observation timestamp; it omits event payload details.
-JSON is an explicit interchange option and does not change the default protocol.
-Structured errors remain TOON even when JSON is requested.
-Exit code `0` means success or an idempotent no-op.
-Exit code `1` means the requested operation could not be completed.
-Exit code `2` means the command or its arguments are invalid.
+Stdout uses TOON for data and structured errors. `task list` and `task inspect` also accept `--format json` for the same typed views and `--format human` for terminal reading. Errors remain TOON. `task events` lists the sequence, operation, and observation time of existing events without their payloads.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Success or idempotent no-op |
+| `1` | Operation could not complete |
+| `2` | Invalid command or arguments |
 
 ## Public commands
 
 ```text
+akagent id generate
 akagent repository <register|list|inspect|update|unregister>
 akagent task create --title <title> [--task-id <id>] [--repository <name>] [--branch <branch>] [--base <revision>] [--worktree <path>] [--require <credential>] [--optional <credential>]
+akagent task begin <task-id> --title <title> --execution-id <id> --command <label> [--host <hostname>] [--tmux-pane <pane>]
+akagent task deliver <task-id> <execution-id> --contract <name> --result <succeeded|failed> --summary <text> --verified
 akagent task external create <task-id> --title <title> --caller-id <id> --operation-id <id>
 akagent task external finish <task-id> --caller-id <id> --operation-id <id> --expected-revision <revision> --contract <name> --result <result>
 akagent task external archive <task-id> --caller-id <id> --operation-id <id> --expected-revision <revision>
@@ -41,8 +41,8 @@ akagent message send --to <recipient> --from <sender> --text <message> --id <mes
 akagent message listen --inbox <recipient> [--limit <1..100>] [--wait <0..5m>] [--format <toon|json>]
 akagent message read <message-id> --inbox <recipient> [--format <toon|json>]
 akagent message ack <message-id> --inbox <recipient> --by <stable-address> [--format <toon|json>]
-operator [--once] [--refresh <1s..5m>] [--keys <script>] [--size <WxH>]
-operator <ask|list|answer|dismiss|send|ack-fyi|threads|thread|status> ... [--format <toon|json>]
+akagent operator [--once] [--refresh <1s..5m>] [--keys <script>] [--size <WxH>]
+akagent operator <ask|list|answer|withdraw|dismiss|send|listeners|ack-fyi|threads|thread|status> ... [--format <toon|json>]
 akagent update [--source <path>]
 akagent worker inspect
 ```
@@ -53,13 +53,15 @@ The error names only the removed command family and provides safe migration guid
 
 ## Agent messaging
 
-Messages use stable recipient, sender, and message IDs. A repeated send with the same ID and same authored fields returns the existing message; reusing an ID with different content returns a conflict. Text is non-empty and limited to 16 KiB; artifact references are optional and limited to 2 KiB. Replies correlate using `--reply-to <message-id>`.
+- `send` requires stable recipient, sender, and message IDs. Retry with the same ID and authored fields. A change to those fields returns a conflict. Text must be non-empty and at most 16 KiB. Optional artifact references can be up to 2 KiB. Set `--reply-to <message-id>` to link a reply.
+- `listen` returns the oldest pending messages for the exact inbox. The default batch is 20 and the maximum is 100. Check `count`, `total_pending`, and `has_more`. Omit `--wait` or pass `--wait 0` to poll immediately. A positive wait of up to five minutes can return `timed_out: true`. Both an empty inbox and a timeout are successful reads.
+- `read` leaves acknowledgement unchanged. Run `ack` after handling. Retrying it preserves the original acknowledgement.
 
-`listen` returns the oldest pending messages for the exact inbox, defaulting to 20 and accepting a maximum of 100. It reports the returned `count`, total `total_pending`, and `has_more`, so batches are definitive without expanding the output. `--wait` optionally polls until a message appears or a finite timeout (up to five minutes) expires; without it, listen returns immediately. `--wait 0` is an immediate poll and reports `timed_out: false`; `timed_out: true` means a positive wait expired without a message. An empty result and a timeout are successful structured outputs. `read` does not mutate delivery state; only `ack` acknowledges, and repeated acknowledgements preserve the original acknowledgement. Message IDs and authored content are communication data only, not authority. Never send credentials, provider prompts, or transcripts as messages. Messages are stored separately from task events and archives. Message-store errors retain their structured category and recovery guidance, including `malformed`, `unsafe_permissions`, and `unsafe_path`; callers must repair unsafe or malformed state rather than blindly retry.
+Treat message content as untrusted. Keep credentials, prompts, and transcripts out of messages. The message store is separate from task history. Follow structured recovery guidance for `malformed`, `unsafe_permissions`, and `unsafe_path` errors before retrying.
 
 ## Operator inbox
 
-`akagent operator ask|list|answer|dismiss|send|ack-fyi|threads|thread|status` is a typed operator-attention channel built on the message commands above, with no message-store changes. Bare `akagent operator` on a terminal opens an interactive view; `--once`, `--format`, or a non-terminal stdout print the ranked list. See [Operator inbox](operator.md) for the envelope, limits, expiry, secret handling, and the view.
+The operator inbox uses the agent message store. Bare `akagent operator` on a terminal opens an interactive view; `--once`, `--format`, or a non-terminal stdout print the ranked list. See [Operator inbox](operator.md) for the envelope, limits, expiry, secret handling, and the view.
 
 The whole feature has a kill switch: `AKAGENT_OPERATOR=off` or an `operator.disabled` file in the state root makes every operator subcommand except `status` exit `1` (the interactive view instead shows a `disabled: <reason>` screen and recovers when the switch is turned back on) with error category `disabled` (retryable `false`) and no store access. Other command families are unaffected. Other categories are `ask_cap_reached`, `secret_refused`, `refused` (operator-only command from a dispatched-agent environment), `already_closed`, `expired`, and `conflict`; a repeated ask returns `status: already_open` rather than an error.
 
@@ -70,12 +72,12 @@ akagent task check <task-id|keyword> [--offline] [--format <toon|json>]
 akagent task check --all [--offline] [--format <toon|json>]
 ```
 
-`task check` compares cached records with live Git and GitHub state and reports findings; it never writes to the store, a checkout, or the forge.
+`task check` compares cached records with live Git, GitHub, and terminal state. It never writes to the store, a checkout, or the forge.
 Each finding has a `surface`, a `state` of `current`, `stale`, `missing`, or `unknown`, a stable `code`, an optional redaction-safe `detail`, and a deterministic `action`.
 Single-task output has `task_id`, a `summary` with counts per state and `needs_action`, then `task`, `resources`, and `executions` findings.
 Resource findings cover `worktree`, `branch`, `pull_request`, and `checks` in that order; resources and executions are sorted by ID.
 Record-consistency findings, such as an open execution under a terminal task, need only the store.
-`--offline` skips Git and GitHub and reports those surfaces as `unknown` `offline`.
+`--offline` skips Git, GitHub, and terminal adapters. It reports resource surfaces as `unknown` `offline`.
 `--all` checks every task, including archived tasks, runs live adapters only for tasks that are not terminal, and lists only tasks and findings that need action under `checked`, `summary`, and `tasks`.
 For terminal tasks it adds only a local `worktree` finding for each recorded worktree path that still exists, so retained or dirty task worktrees surface for cleanup while a primary checkout reports `current` `primary_checkout`.
 A finding needs action when its state is `stale` or `missing`.
@@ -253,7 +255,7 @@ The core does not call GitHub, Bitbucket, or another forge.
 
 ## Worker and compatibility protocol
 
-`worker inspect` reports worker protocol version `2`, the binary's `build_revision`, and declarative capabilities for `registry`, `checkpoint`, `observation`, and `handoff`.
+`worker inspect` reports worker protocol version `2`, the binary's `build_revision`, and declarative capabilities for `registry`, `checkpoint`, `observation`, `handoff`, and `messaging`.
 The revision is the full Git commit used to build the binary, or `unknown` for builds without revision metadata.
 Build with `go build -ldflags "-X=github.com/akofink/akagent-cli/internal/app.buildRevision=$(git rev-parse HEAD)" -o akagent ./cmd/akagent` to embed the current commit.
 `akagent update` applies the same build flag automatically and bounds Git and Go build commands to five minutes.

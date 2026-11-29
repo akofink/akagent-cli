@@ -1,10 +1,6 @@
 # Protocol
 
-## Scope
-
-The protocol is the stable contract between direct commands and durable local records.
-It covers identity, record-only lifecycle semantics, typed observations, output, errors, compatibility, inventory, and recovery.
-It does not standardize process execution, Git, tmux, credentials, provider sessions, or forge behavior.
+The CLI protocol defines local record identity, transitions, observations, output, errors, inventory, and recovery. External tools define process, Git, tmux, credential, provider, and forge behavior.
 
 ## Worker
 
@@ -23,9 +19,11 @@ Capabilities describe retained record operations, including local messaging, not
 
 ## Records
 
-A task has an immutable ID, title, durable condition, result, events, observations, checkpoints, dispositions, and zero or more resources and executions.
-A resource stores repository identity, branch, base and head revisions, worktree reference, Git facts, recovery debt, archive state, delivery metadata, and historical credential metadata.
-An execution stores a tool-neutral target, command metadata, optional resource ID, lifecycle facts, observations, recovery state, and provider-neutral session references.
+| Record | Fields |
+| --- | --- |
+| Task | Immutable ID, title, condition, result, events, observations, checkpoints, disposition, resources, and executions |
+| Resource | Repository, branch, base and head revisions, worktree, Git facts, recovery debt, archive state, delivery metadata, and historical credential metadata |
+| Execution | Target, command metadata, optional resource ID, lifecycle facts, observations, recovery state, and session references |
 
 All paths, process facts, Git facts, provider references, and delivery URLs are caller-declared or historical facts.
 The core does not inspect their targets.

@@ -1,32 +1,10 @@
 # Durable agent-session retrospection
 
-## Status and decision
+Use [evidence views](#inspection-ux) to look up session reference metadata. The rest of this page describes optional future capture adapters, summaries, and shell or terminal sources.
 
-This design addresses issue [#121](https://github.com/akofink/akagent-cli/issues/121).
-Phase 0 metadata-only evidence views are shipped.
-Later adapter, summary, shell, and terminal phases remain optional follow-ups.
+Adapters would link local, opt-in evidence to task, resource, and execution IDs. Keep raw session content in provider storage unless an operator explicitly exports it separately. Label gaps and inferences. Task events establish CLI operations. They cannot establish actions between calls or reconstruct provider UI activity and shell output.
 
-The design is local-first, opt-in capture built around provider-native session references and small, redacted derived records.
-
-`akagent` owns the relationship between a task, resource, execution, and evidence record, but it does not own or parse provider transcript formats.
-
-Raw session content remains in the provider's local storage unless an operator explicitly chooses a separate local export.
-
-A retrospective must distinguish available evidence from inference and unavailable history rather than presenting a complete-looking timeline.
-
-## Problem and boundaries
-
-A task event proves that an `akagent` operation happened.
-
-It does not prove what an agent did between two CLI calls, what happened in a provider UI, or what a shell process printed.
-
-Tmux scrollback and process state can help while a window exists, but they are not durable history.
-
-The design covers Claude Code, Codex CLI, and Pi, plus optional shell and terminal sources.
-
-It does not add a daemon, remote execution, a central store, mandatory provider dependencies, credential collection, or silent upload.
-
-It does not promise reconstruction of history that a provider did not save or that an operator did not enable capturing.
+The proposal covers Claude Code, Codex CLI, Pi, and optional shell and terminal sources. Keep capture local, with no daemon, central store, remote execution, mandatory provider dependencies, credential collection, or silent uploads.
 
 ## Evidence model
 

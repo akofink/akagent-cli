@@ -1,15 +1,14 @@
 # Work inventory
 
-`akagent` separates accepted work intent from process liveness, lifecycle state, and cleanup observations.
-This keeps a reboot or an interrupted terminal from turning unfinished commitments into history merely because no process is currently visible.
+Run `akagent task list` to see unfinished commitments, including those with no running process.
 
 ## Disposition
 
-Each task can have one of three work dispositions:
-
-- `in-flight` means the work remains an accepted unfinished commitment.
-- `deferred` means the work is intentionally paused and should not appear in the default in-flight inventory.
-- `terminal` means the work is complete or otherwise explicitly closed as work.
+| Disposition | Meaning |
+| --- | --- |
+| `in-flight` | Accepted, unfinished work |
+| `deferred` | Intentionally paused, hidden from the default view |
+| `terminal` | Complete or explicitly closed |
 
 Disposition is record-only metadata.
 `akagent task disposition <task-id> <in-flight|deferred|terminal> --reason <reason>` changes neither a process, a terminal, a Git worktree, nor archive or cleanup state.
@@ -30,21 +29,15 @@ All other legacy records are conservatively treated as `in-flight`, including wa
 
 `akagent task list` defaults to the `in-flight` view.
 `--all` retains the compatibility behavior of including every record.
-New bounded views are selected with `--view`:
+Choose another view with `akagent task list --view <view>`.
 
-```text
-akagent task list --view in-flight
-akagent task list --view attention
-akagent task list --view maintenance
-akagent task list --view deferred
-akagent task list --view history
-```
-
-- `in-flight` lists accepted unfinished work, including waiting and blocked commitments.
-- `attention` lists in-flight work whose condition, stale or unknown observation, or recovery debt needs operator attention.
-- `maintenance` lists tasks with cleanup, archive, recovery, or resource debt regardless of their work disposition.
-- `deferred` lists explicitly deferred work.
-- `history` lists explicitly or conservatively inferred terminal work without treating age as completion evidence.
+| View | Includes |
+| --- | --- |
+| `in-flight` | Unfinished work, including waiting and blocked tasks |
+| `attention` | In-flight work with a condition, stale or unknown observation, or recovery debt that needs attention |
+| `maintenance` | Cleanup, archive, recovery, or resource debt in any disposition |
+| `deferred` | Explicitly deferred work |
+| `history` | Terminal work, including legacy records with an explicit finished outcome |
 
 Finished work with `archive_state: complete` is history, even when leftover create-time `in-flight` disposition remains.
 Explicit `deferred` disposition is preserved.
