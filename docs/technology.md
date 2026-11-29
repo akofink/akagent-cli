@@ -1,59 +1,14 @@
 # Technology evaluation
 
-## Criteria
+The CLI uses Go for a fast single executable, typed records, concurrency, and black-box tests. Development targets Linux and macOS, with Linux as the primary worker platform.
 
-The implementation needs:
-
-- A fast single executable with straightforward installation.
-- Linux and macOS development, with Linux workers first.
-- Reliable filesystem, permission, locking, and atomic-record behavior.
-- Concurrent status queries against worker-local records.
-- Typed protocol records and versioned schemas.
-- Conforming TOON output.
-- Deterministic tests for failure and idempotency.
-- Low runtime and token overhead.
-
-Correctness, recovery, and maintainability matter more than initial implementation speed.
-
-## Go
-
-Go offers simple cross-compilation, a strong standard library for systems work and networking, goroutines for concurrency, fast startup, typed protocol records, and straightforward black-box testing.
-
-Risks include potentially repetitive typed errors and an immature TOON ecosystem that must be checked against the current specification.
-
-Go is the selected initial language.
-
-## Rust
-
-Rust offers strong ownership and concurrency guarantees, excellent performance, and precise error modeling.
-Its implementation and review complexity would slow experimentation while the protocol remains intentionally narrow.
-It becomes more attractive if a large service, high concurrency, or stronger in-process safety becomes central.
-
-## TypeScript and Node.js
-
-TypeScript provides rapid CLI development, strong schema tooling, and direct access to the reference TOON ecosystem.
-It also fits future JavaScript-based agent plugins.
-
-The durable worker executable would inherit Node runtime, packaging, startup, dependency, signal, and pseudo-terminal complexity.
-TypeScript remains suitable for thin integrations rather than the core.
-
-## Python
-
-Python is effective for disposable prototypes but makes interpreter, dependency, packaging, startup, and environment drift part of worker bootstrap.
-It is not the preferred durable implementation.
-
-## Shell
-
-Shell directly reaches tmux and Git and remains useful for setup and focused tests.
-Weak structured-data handling, locking, signal control, quoting, and partial-failure behavior make it unsuitable as the protocol implementation.
+The implementation needs safe file permissions, locking, atomic replacement, concurrent queries, versioned schemas, and conforming TOON with low runtime and token overhead. Tests cover failures and idempotency. Correctness and recovery take priority over initial implementation speed.
 
 ## Implementation boundaries
 
-- Use typed internal values rather than TOON-shaped strings.
-- Treat TOON as output and interchange; decide persistence separately.
-- Begin with worker-local files, locks, and atomic replacement.
-- Use local function calls and worker-local files for the current core.
-- Keep host-side command execution outside the durable CLI boundary.
+- Use typed internal values. Keep TOON as the output and interchange format.
+- Keep records in worker-local files with locks and atomic replacement. Use local function calls in the core.
+- Let external tools execute host-side commands.
 
 ## Validation status and remaining work
 
@@ -63,4 +18,4 @@ Weak structured-data handling, locking, signal control, quoting, and partial-fai
 - Atomic manifest replacement and recoverable event recording have focused tests.
 - Credential metadata remains readable without resolving or printing values.
 - Subprocess canaries verify retained commands do not invoke Git, tmux, Pi, providers, or deployment tools.
-- Terminal resize and cross-compilation remain outside the current CLI contract.
+- Cross-compilation remains outside the supported CLI contract.

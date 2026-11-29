@@ -1,21 +1,27 @@
-# Agent Guidance
+# Agent guidance
 
-- Read the assigned GitHub issue and `docs/handoff.md` before implementation. Load the repository skill `developing-akagent` for issue delivery and protocol checks.
-- Use one dedicated issue branch and worktree based on current `origin/main`; never implement directly in the primary `main` checkout.
-- Keep changes inside the issue's stated scope and file ownership. Do not refactor another parallel issue's integration surface opportunistically.
-- Keep the installed binary name `akagent`; `aka` is an optional shell alias, not a second binary.
-- Treat the CLI protocol as the stable product boundary.
-- Emit concise TOON on stdout for data and structured errors.
-- Send opt-in diagnostics to stderr and never mix progress with protocol output.
-- Never emit credential values in output, errors, logs, fixtures, process arguments, or committed files.
-- Treat tmux, Git, worktrees, providers, credentials, and forge clients as external tools; record their redaction-safe observations without requiring them for durable inspection or recovery.
-- Do not add remote execution, containers, a daemon, or a central store without a demonstrated requirement.
+## Start work
+
+- Read the assigned GitHub issue and `docs/handoff.md`. Load `developing-akagent` for issue delivery and protocol checks.
+- Create one dedicated branch and worktree from current `origin/main`. Leave the primary `main` checkout for integration.
+- Keep to the assigned scope and files. Leave another issue's integration surface to its owner.
+
+## Preserve the CLI contract
+
+- The binary is `akagent`. `aka` is an optional shell alias.
+- Keep the CLI protocol stable. Emit concise TOON data and structured errors on stdout. Send opt-in diagnostics to stderr and keep progress out of protocol output.
+- Keep credential values out of output, errors, logs, fixtures, process arguments, and commits.
+- Use the record-only lifecycle for task, resource, execution, checkpoint, disposition, publication, completion, archive, and recovery facts.
+- Let external tools own tmux, Git, worktrees, providers, credentials, and forge operations. Record redaction-safe observations and keep inspection and recovery usable without those tools.
+- Require a demonstrated need before adding remote execution, containers, a daemon, or a central store.
+- After a possible partial mutation, inspect the task and reconcile before retrying. Never launch a replacement or infer completion from a missing process.
+
+## Verify and deliver
+
 - Run `go test ./...`, `go test -race ./...`, and `go vet ./...` before committing.
-- Use the record-only `akagent` lifecycle directly for durable task, resource, execution, checkpoint, disposition, publication, completion, archive, and recovery facts.
-- If a command may have mutated durable state and fails, inspect the affected task and reconcile before retrying; never launch a replacement or infer completion from a missing process.
-- For explicitly requested issue delivery, this repository authorizes issue creation, branch pushes, and merging the issue branch to `main` without a pull request, after `go test ./...`, `go test -race ./...`, and `go vet ./...` pass locally. Fast-forward when possible; stop on divergence or conflict. Do not open a pull request unless asked. Higher-level safety rules still apply.
+- For explicitly requested issue delivery, you may create the issue, push the branch, and merge it to `main` after the checks pass locally. Open a PR only if asked. Fast-forward when possible. Stop on divergence or conflict. Higher-level safety rules apply.
 - Use one signed Conventional Commit and include `Fixes #<issue>` when delivering a GitHub issue.
-- Do not install the binary until integrated CLI, lifecycle skill, and active-agent compatibility are verified on `main`.
+- Install only after verifying the integrated CLI, lifecycle skill, and active-agent compatibility on `main`.
 
 ## Cloud session start
 

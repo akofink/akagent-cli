@@ -1,43 +1,8 @@
 # Implementation plan
 
-## Scope
+See the [roadmap](roadmap.md) for shipped capabilities and priorities. The near-term focus is compatibility and workflow clarity. The [architecture](architecture.md) defines which operations belong in the CLI.
 
-The shipped core is a protocol-v2 record-only boundary for task, resource, execution, observation, checkpoint, disposition, archive, recovery, and delivery metadata.
-Issue [#140](https://github.com/akofink/akagent-cli/issues/140) removed direct orchestration from the durable CLI.
-Later issues added external records, inventory views, checkpoints, human terminal output, and metadata-only session evidence.
-
-The core does not launch processes, inspect tmux or PIDs, run Git, mutate worktrees, resolve credentials, parse provider sessions, capture terminal output, or call a forge.
-External tools and skills own side effects that remain needed.
-Capabilities such as deployment and credential injection stay retired rather than recreated.
-Legacy records and storage schema version `1` remain readable.
-
-## Shipped status
-
-See [Roadmap](roadmap.md) for the authoritative shipped-capabilities list and prioritized follow-up work.
-
-## Command boundary
-
-Retain repository registration, task/resource/execution records, inspection, publication, finish, archive, reconciliation, checkpoints, dispositions, inventory, update, ID generation, and worker inspection.
-
-Remove launch, attach, stop, deployment, cleanup, credential, integration, provider orchestration, and transitional `task record` commands.
-Removed commands return the existing structured usage error contract with exit code `2` before store access or mutation.
-Guidance names only the command family and never echoes sensitive arguments.
-
-## Recovery contract
-
-Recovery operates offline over durable records only.
-It never creates duplicate tasks, resources, executions, branches, or worktrees.
-It does not infer completion or reactivate work from age, archive state, process absence, or unavailable provider data.
-Legacy unfinished and stopped records require explicit store-only adoption or migration.
-Any uncertain external operation remains recovery debt until an external tool verifies it.
-
-Manifest replacement and audit append remain separate writes.
-The implementation makes no crash-atomicity claim across both files.
-
-## Remaining work
-
-See [Roadmap](roadmap.md) for the authoritative prioritized follow-up work.
-The expected near-future work is compatibility and workflow clarity, not a return of core orchestration.
+Recovery operates offline on stored records. Use explicit store-only adoption or migration for unfinished and stopped legacy records. Keep an uncertain external operation as recovery debt until an external tool verifies it. See the [lifecycle contract](record-only-lifecycle.md) for compatibility and [storage](storage.md) for write guarantees.
 
 ## Verification
 
