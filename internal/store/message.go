@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -196,6 +197,24 @@ func (s *Store) AcknowledgeMessage(inbox, id, by string, at time.Time) (Message,
 		return nil
 	})
 	return message, changed, err
+}
+
+// MessagesStamp is a cheap change indicator for the messages directory. Sends
+// and acknowledgements rename a temporary file into it, which updates its
+// modification time. It is advisory: callers should still rescan periodically.
+type MessagesStamp struct {
+	ModTimeNanos int64
+	Size         int64
+	Exists       bool
+}
+
+// MessagesStamp stats the messages directory without taking the message lock.
+func (s *Store) MessagesStamp() MessagesStamp {
+	info, err := os.Stat(s.messagesDir())
+	if err != nil {
+		return MessagesStamp{}
+	}
+	return MessagesStamp{ModTimeNanos: info.ModTime().UnixNano(), Size: info.Size(), Exists: true}
 }
 
 func (s *Store) listMessages() ([]Message, error) {

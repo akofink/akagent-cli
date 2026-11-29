@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestMessageRoundTripAndRestart(t *testing.T) {
@@ -153,5 +154,42 @@ func TestMessageInboxIsolationAndNotFound(t *testing.T) {
 	read := runCommand(t, []string{"message", "read", "isolation", "--inbox", "inbox:b"})
 	if read.code != 1 || !strings.Contains(read.stdout, "not available in this inbox") {
 		t.Fatalf("cross-inbox read = (%d, %q), want not found", read.code, read.stdout)
+	}
+}
+
+func TestMessageListenReturnsWhenMessageArrivesMidWait(t *testing.T) {
+	setupTaskCommandTest(t)
+	if r := runCommand(t, []string{"message", "send", "--to", "task:other", "--from", "x", "--text", "seed", "--id", "seed-1"}); r.code != 0 {
+		t.Fatalf("seed send = %q", r.stdout)
+	}
+	go func() {
+		time.Sleep(400 * time.Millisecond)
+		// An ack of an unrelated inbox changes the directory but must not end the wait.
+		runCommand(t, []string{"message", "ack", "seed-1", "--inbox", "task:other", "--by", "w"})
+		time.Sleep(400 * time.Millisecond)
+		runCommand(t, []string{"message", "send", "--to", "task:waiter", "--from", "x", "--text", "hi", "--id", "arrive-1"})
+	}()
+	start := time.Now()
+	result := runCommand(t, []string{"message", "listen", "--inbox", "task:waiter", "--wait", "4s", "--format", "json"})
+	elapsed := time.Since(start)
+	if result.code != 0 || !strings.Contains(result.stdout, `"count":1`) || !strings.Contains(result.stdout, `"timed_out":false`) {
+		t.Fatalf("listen = (%d, %q)", result.code, result.stdout)
+	}
+	if elapsed < 700*time.Millisecond || elapsed > 2*time.Second {
+		t.Fatalf("listen returned after %s, want shortly after the send", elapsed)
+	}
+}
+
+func TestMessageListenDoesNotRescanWhenIdle(t *testing.T) {
+	setupTaskCommandTest(t)
+	scans := 0
+	messageListenScanHook = func() { scans++ }
+	t.Cleanup(func() { messageListenScanHook = nil })
+	result := runCommand(t, []string{"message", "listen", "--inbox", "task:idle", "--wait", "1500ms", "--format", "json"})
+	if result.code != 0 || !strings.Contains(result.stdout, `"timed_out":true`) {
+		t.Fatalf("idle listen = (%d, %q)", result.code, result.stdout)
+	}
+	if scans != 1 {
+		t.Fatalf("scans = %d, want 1 for an unchanged store", scans)
 	}
 }
