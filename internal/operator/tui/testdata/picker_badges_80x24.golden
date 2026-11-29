@@ -1,13 +1,13 @@
  akagent operator @akwin | open 0 | blocking 0 | fyi 0 | unread 4 | 15:00:00
-Message which recipient? (listening agents first; starts or continues a thread)
+Message which recipient?
 
-> 1 agent:two                [listening]   Claude Code 1m
-  2 task:build-ci            [listening]   Claude Code 1m
-  3 agent 9f3ac1e2           [listening]   Claude Code 1m
-  4 Operator inbox threads   [no listener] active
-  5 Review the compose flow  [no listener] waiting
-  6 Release checklist        [no listener] blocked
-  7 Pane identity            [no listener] finished 3h
+> 1 [listening]   agent:two                seen 1m Claude Code
+  2 [listening]   task:build-ci            seen 1m Claude Code
+  3 [listening]   agent 9f3ac1e2           seen 1m Claude Code
+  4 [no listener] Operator inbox threads   active
+  5 [no listener] Review the compose flow  waiting
+  6 [no listener] Release checklist        blocked
+  7 [no listener] Pane identity            finished 3h
   t type an address...
 
 address agent:two
@@ -20,5 +20,5 @@ listening: Claude Code
 
 
 
-
-j/k move  Enter or 1-9 select  t type address  Esc cancel
+Showing all recipients  (A show recent)
+j/k PgUp/PgDn move  Enter/1-9 select  / filter  t address  Esc

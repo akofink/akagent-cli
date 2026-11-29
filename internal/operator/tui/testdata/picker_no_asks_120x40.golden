@@ -1,5 +1,5 @@
  akagent operator @akwin | open 0 | blocking 0 | fyi 0 | 15:00:00
-Message which recipient? (listening agents first; starts or continues a thread)
+Message which recipient?
 
 > t type an address...
 
@@ -37,4 +37,4 @@ Message which recipient? (listening agents first; starts or continues a thread)
 
 
 
-j/k move  Enter or 1-9 select  t type an address  Esc cancel  (listening agents first)
+j/k PgUp/PgDn move  Enter/1-9 select  / filter  t address  Esc

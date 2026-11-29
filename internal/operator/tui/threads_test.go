@@ -486,7 +486,7 @@ func TestPickerRankingWithStatusBadges(t *testing.T) {
 	f.recips = []Recipient{
 		{Addr: "task:act", Name: "Active job", Badge: "active", Label: "task:act"},
 		{Addr: "task:wait", Name: "Waiting job", Badge: "waiting", Label: "task:wait"},
-		{Addr: "task:done", Name: "Done job", Badge: "finished 3h", Label: "task:done"},
+		{Addr: "task:done", Name: "Done job", Badge: "finished", Finished: true, At: fixtureNow.Add(-3 * time.Hour), Label: "task:done"},
 	}
 	f.listen("task:act")
 	s := f.session()
@@ -499,6 +499,7 @@ func TestPickerRankingWithStatusBadges(t *testing.T) {
 	if strings.Join(order, ",") != want {
 		t.Fatalf("order = %v", order)
 	}
+	s.keys("A")
 	screen := render(s, 80, 24)
 	mustContain(t, screen, "[listening]", "[no listener]", "Active job", "waiting", "finished 3h", "Waiting job")
 	if strings.Index(screen, "Active job") > strings.Index(screen, "Waiting job") {
@@ -632,10 +633,10 @@ func TestThreadsGoldens(t *testing.T) {
 			{Addr: "task:act", Name: "Operator inbox threads", Badge: "active", Label: "task:act"},
 			{Addr: "task:wait", Name: "Review the compose flow", Badge: "waiting", Label: "task:wait"},
 			{Addr: "task:blk", Name: "Release checklist", Badge: "blocked", Label: "task:blk"},
-			{Addr: "task:done", Name: "Pane identity", Badge: "finished 3h", Label: "task:done"},
+			{Addr: "task:done", Name: "Pane identity", Badge: "finished", Finished: true, At: fixtureNow.Add(-3 * time.Hour), Label: "task:done"},
 		}
 		s := f.session()
-		s.keys("M")
+		s.keys("MA")
 		checkGolden(t, "picker_badges", s)
 	})
 	t.Run("empty_threads", func(t *testing.T) {

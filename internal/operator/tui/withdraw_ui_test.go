@@ -3,6 +3,7 @@ package tui
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,10 +24,11 @@ func pickerFixture(t *testing.T) *fixture {
 	f := newFixture(t)
 	f.ask(40*time.Minute, "agent:alpha", operator.Envelope{Type: "confirm", Title: "Merge PR 123?", Blocking: true, Dedupe: "m"})
 	f.recips = []Recipient{
-		{Addr: "workflow:v1:1111111111111111111111111111111111111111111111111111111111111111", Name: "Release notes writer", Tag: TagListening, CLI: "Claude Code", Where: "hc t31 (dev / inbox)", At: fixtureNow.Add(-20 * time.Second), Session: "8c33ee08"},
+		{Addr: "workflow:v1:1111111111111111111111111111111111111111111111111111111111111111", Name: "Release notes writer", Tag: TagListening, CLI: "Claude Code", Where: "hc t31 (dev / inbox)", At: fixtureNow.Add(-20 * time.Second), Session: "8c33ee08", AlsoRegistered: []string{"workflow:v1:" + strings.Repeat("3", 64)}},
 		{Addr: "workflow:v1:2222222222222222222222222222222222222222222222222222222222222222", Name: "Codex 01a1bcda", Tag: TagListening, CLI: "Codex", At: fixtureNow.Add(-3 * time.Minute), Wake: "unarmed", WakeHeld: true, Session: "01a1bcda"},
 		{Addr: "task:build-ci", Name: "Build pipeline worker", Tag: TagNoListener, Badge: "active", Label: "task:build-ci", Why: "task address convention; no registered receiver"},
-		{Addr: "task:old-job", Name: "A finished job with a rather long title that cannot fit", Tag: TagNoListener, Badge: "finished 3h", Label: "task:old-job", Why: "task address convention; no registered receiver"},
+		{Addr: "task:recent-job", Name: "Release checklist", Tag: TagNoListener, Badge: "finished", Finished: true, At: fixtureNow.Add(-5 * time.Minute), Why: "task address convention; no registered receiver"},
+		{Addr: "task:old-job", Name: "A finished job with a rather long title that cannot fit", Tag: TagNoListener, Badge: "finished", Finished: true, At: fixtureNow.Add(-3 * time.Hour), Label: "task:old-job", Why: "task address convention; no registered receiver"},
 	}
 	f.live = []Recipient{f.recips[0], f.recips[1]}
 	return f
@@ -40,26 +42,68 @@ func TestPickerTagsAndRankingGolden(t *testing.T) {
 	for _, c := range s.M.Candidates() {
 		tags = append(tags, c.Tag)
 	}
-	if got := strings.Join(tags, ","); got != "listening,listening,no listener,no listener,no listener," {
+	if got := strings.Join(tags, ","); got != "listening,listening,no listener,no listener,no listener,no listener," {
 		// agent:alpha (the asker) has no receiver and is tagged no listener too.
 		t.Fatalf("tags = %s", got)
 	}
 	screen := render(s, 80, 24)
-	mustContain(t, screen, "[listening]", "[no listener]", "Release notes writer", "Claude Code", "hc t31 (dev / inbox)", "address workflow:v1:1111")
+	mustContain(t, screen, "[listening]", "Release notes writer", "Claude Code", "hc t31 (dev / inbox)", "seen 20s", "Release checklist", "finished 5m", "also registered", f.recips[0].AlsoRegistered[0], "+1 older finished tasks hidden")
+	if strings.Contains(screen, "Build pipeline worker") {
+		t.Fatalf("default picker listed an inactive address:\n%s", screen)
+	}
 	checkGolden(t, "picker_listening_tags", s)
+	s.keys("A")
+	checkGolden(t, "picker_show_all", s)
+	s.keys("/INBOX")
+	checkGolden(t, "picker_filter", s)
+	rows, _, _ := s.M.pickerRows()
+	if len(rows) != 2 || rows[0].Addr != f.recips[0].Addr {
+		t.Fatalf("filter rows = %+v", rows)
+	}
+	s.keys("<Esc>")
 	// Selecting the held-wake agent shows the note on screen.
 	s.keys("j")
 	mustContain(t, render(s, 80, 24), "agent may not see this until its next turn", "listening: Codex")
 	// A no-listener row says so in its details.
-	s.keys("jj")
+	s.keys("jjj")
 	mustContain(t, render(s, 80, 24), "no listener: task address convention", "a message will sit unread")
 	checkGolden(t, "picker_no_listener_selected", s)
+}
+
+func TestPickerRecentFinishedAndPaging(t *testing.T) {
+	f := newFixture(t)
+	for i := range 45 {
+		f.listenAs(fmt.Sprintf("agent:%02d", i), fmt.Sprintf("Worker %02d", i), "Codex", "", "ready", false, time.Duration(i)*time.Second)
+	}
+	for i, minutes := range []int{1, 2, 3, 4, 31} {
+		f.recips = append(f.recips, Recipient{Addr: fmt.Sprintf("task:%d", i), Name: fmt.Sprintf("Task %d", i), Badge: "finished", Finished: true, At: fixtureNow.Add(-time.Duration(minutes) * time.Minute)})
+	}
+	s := f.session()
+	s.keys("M")
+	rows, hidden, _ := s.M.pickerRows()
+	if len(rows) != 49 || hidden != 2 || rows[45].Addr != "task:0" || rows[47].Addr != "task:2" {
+		t.Fatalf("default count = %d, hidden = %d", len(rows), hidden)
+	}
+	s.keys("<PgDn>")
+	cur := s.M.pickCur
+	if cur <= 9 {
+		t.Fatalf("page down only moved to %d", cur)
+	}
+	mustContain(t, render(s, 80, 24), " more)")
+	s.keys("<PgUp>")
+	if s.M.pickCur != 0 {
+		t.Fatalf("page up moved to %d", s.M.pickCur)
+	}
+	s.keys("<PgDn>1")
+	if s.M.msgTo != "agent:01" {
+		t.Fatalf("first visible row went to %q", s.M.msgTo)
+	}
 }
 
 func TestNoListenerSendNeedsExplicitConfirm(t *testing.T) {
 	f := pickerFixture(t)
 	s := f.session()
-	s.keys("Mjj<Enter>") // task:build-ci
+	s.keys("MAjj<Enter>") // task:build-ci
 	s.keys("is anyone there?<Enter>")
 	if s.M.Mode != ModeConfirm {
 		t.Fatalf("mode = %v", s.M.Mode)
@@ -365,7 +409,7 @@ func TestLongNamesTruncateWithEllipsisAndNeverWrap(t *testing.T) {
 	f.live = f.recips[:1]
 	f.deliver(time.Minute, "agent:talker", "t1", "hi", "")
 	s := f.session()
-	for _, script := range []string{"", "M"} {
+	for _, script := range []string{"", "MA"} {
 		s.keys(script)
 		for _, size := range [][2]int{{80, 24}, {120, 40}, {40, 12}} {
 			s.M.SetSize(size[0], size[1])
@@ -402,7 +446,7 @@ func TestLongNamesTruncateWithEllipsisAndNeverWrap(t *testing.T) {
 func TestKillSwitchDropsListenersDeliveryAndConfirm(t *testing.T) {
 	f := pickerFixture(t)
 	s := f.session()
-	s.keys("Mjj<Enter>hello<Enter>")
+	s.keys("MAjj<Enter>hello<Enter>")
 	if s.M.Mode != ModeConfirm {
 		t.Fatalf("mode = %v", s.M.Mode)
 	}

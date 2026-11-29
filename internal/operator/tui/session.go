@@ -106,9 +106,10 @@ func (b ServiceBackend) Thread(id string, markRead bool) (operator.ThreadView, e
 }
 
 func toRecipient(r operator.Recipient) Recipient {
-	out := Recipient{Addr: r.Addr, Name: r.Name, NameSource: r.NameSource, Tag: r.Tag, CLI: r.CLI, Where: r.Where, At: r.At, Wake: r.Wake, WakeHeld: r.WakeHeld, Why: r.Why, Session: r.Session}
+	out := Recipient{Addr: r.Addr, Name: r.Name, NameSource: r.NameSource, Tag: r.Tag, CLI: r.CLI, Where: r.Where, At: r.At, Wake: r.Wake, WakeHeld: r.WakeHeld, Why: r.Why, Session: r.Session, AlsoRegistered: r.AlsoRegistered}
 	if r.Source == "task-convention" {
 		out.Badge = r.Status
+		out.Finished = r.Tier == operator.TierFinished
 		out.Label = r.Addr
 	}
 	return out
@@ -124,15 +125,10 @@ func (b ServiceBackend) Recipients() []Recipient {
 	if err != nil {
 		return nil
 	}
-	now := svc.Now()
 	list, _ := svc.Recipients(b.Finder)
 	var out []Recipient
 	for _, r := range list {
-		t := toRecipient(r)
-		if r.Source == "task-convention" && r.Tier == operator.TierFinished {
-			t.Badge += " " + age(now.Sub(r.At))
-		}
-		out = append(out, t)
+		out = append(out, toRecipient(r))
 	}
 	return out
 }

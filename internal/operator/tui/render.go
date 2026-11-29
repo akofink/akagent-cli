@@ -193,12 +193,9 @@ func Render(m *Model, w, h int) []string {
 		footer = []string{m.Message, "Enter send all  Esc cancel"}
 	case m.Mode == ModePick:
 		body = m.pickBody(w, avail)
-		footer = []string{m.pickNote(), "j/k move  Enter or 1-9 select  t type address  Esc cancel"}
-		if w >= 100 {
-			footer[1] = "j/k move  Enter or 1-9 select  t type an address  Esc cancel  (listening agents first)"
-		}
-		if m.Message != "" {
-			footer[0] = clean(m.Message, 300)
+		footer = []string{m.pickNote(), "j/k PgUp/PgDn move  Enter/1-9 select  / filter  t address  Esc"}
+		if m.pickEditing {
+			footer[1] = "↑/↓ move  Enter select  Tab stop typing  Esc clear filter"
 		}
 	case m.Mode == ModeConfirm && m.confirmKind == "send":
 		body = m.composeBody(w, avail)
@@ -401,49 +398,78 @@ func (m *Model) listenerLines(addr string, w int) []string {
 	return lines
 }
 
-// pickNote is the picker footer note about how task addresses are chosen.
 func (m *Model) pickNote() string {
-	if m.Message != "" {
+	_, finished, other := m.pickerRows()
+	switch {
+	case m.pickAll:
+		return "Showing all recipients  (A show recent)"
+	case finished > 0:
+		return fmt.Sprintf("+%d older finished tasks hidden  (A show all)", finished)
+	case other > 0:
+		return fmt.Sprintf("+%d no-listener recipients hidden  (A show all)", other)
+	default:
 		return clean(m.Message, 300)
 	}
-	return ""
+}
+
+func (m *Model) pickDetail(c Recipient, w, avail int) []string {
+	if c.Addr == "" {
+		return nil
+	}
+	detail := append([]string{""}, wrap("address "+c.Addr, w, 7)...)
+	if c.Tag != TagListening {
+		why := c.Why
+		if why == "" {
+			why = "no registered receiver for this address"
+		}
+		return append(detail, preview("no listener: "+why, w-1), "a message will sit unread")
+	}
+	parts := []string{c.CLI}
+	if c.Session != "" {
+		parts = append(parts, "session "+clean(c.Session, 40))
+	}
+	if c.Where != "" {
+		parts = append(parts, c.Where)
+	}
+	detail = append(detail, preview("listening: "+strings.Join(nonEmpty(parts), ", "), w-1))
+	if c.WakeHeld {
+		detail = append(detail, "agent may not see this until its next turn")
+	}
+	if count := len(c.AlsoRegistered); count > 0 {
+		detail = append(detail, "also registered")
+		shown := min(count, max(avail-len(detail)-7, 0))
+		for _, addr := range c.AlsoRegistered[:shown] {
+			detail = append(detail, preview("  "+addr, w-1))
+		}
+		if shown < count {
+			detail = append(detail, fmt.Sprintf("+%d more in operator listeners --format json", count-shown))
+		}
+	}
+	return detail
+}
+
+// pickWindow is shared by rendering and numbered selection.
+func (m *Model) pickWindow(rows []Recipient, cur, w, avail int) (top, room int) {
+	room = max(avail-2-len(m.pickDetail(rows[cur], w, avail)), 1)
+	if len(rows) > room {
+		room = max(room-1, 1)
+	}
+	return max(cur-room+1, 0), room
 }
 
 // pickBody draws the recipient picker, scrolled to keep the cursor visible.
 func (m *Model) pickBody(w, avail int) []string {
-	cands := m.Candidates()
+	cands, _, _ := m.pickerRows()
 	cur := min(max(m.pickCur, 0), len(cands)-1)
-	lines := []string{"Message which recipient? (listening agents first; starts or continues a thread)", ""}
-	// The selected row's details stay below the list.
-	var detail []string
-	if c := cands[cur]; c.Addr != "" {
-		detail = append(detail, "")
-		detail = append(detail, preview("address "+c.Addr, w-1))
-		if c.Tag == TagListening {
-			parts := []string{c.CLI}
-			if c.Session != "" {
-				parts = append(parts, "session "+clean(c.Session, 40))
-			}
-			if c.Where != "" {
-				parts = append(parts, c.Where)
-			}
-			detail = append(detail, preview("listening: "+strings.Join(nonEmpty(parts), ", "), w-1))
-			if c.WakeHeld {
-				detail = append(detail, "agent may not see this until its next turn")
-			}
-		} else {
-			why := c.Why
-			if why == "" {
-				why = "no registered receiver for this address"
-			}
-			detail = append(detail, preview("no listener: "+why, w-1), "a message will sit unread")
+	filter := ""
+	if m.pickEditing || m.pickFilter != "" {
+		filter = "Filter: " + clean(m.pickFilter, 256)
+		if len(cands) == 1 {
+			filter += "  (no matching recipients)"
 		}
 	}
-	listRoom := max(avail-len(lines)-len(detail), 1)
-	top := 0
-	if cur >= listRoom {
-		top = cur - listRoom + 1
-	}
+	lines := []string{"Message which recipient?", filter}
+	top, listRoom := m.pickWindow(cands, cur, w, avail)
 	nameW := 24
 	if w >= 110 {
 		nameW = 34
@@ -455,8 +481,8 @@ func (m *Model) pickBody(w, avail int) []string {
 			mark = "> "
 		}
 		num := "  "
-		if i < 9 {
-			num = fmt.Sprintf("%d ", i+1)
+		if i-top < 9 {
+			num = fmt.Sprintf("%d ", i-top+1)
 		}
 		c := cands[i]
 		if c.Addr == "" {
@@ -468,17 +494,23 @@ func (m *Model) pickBody(w, avail int) []string {
 			name = operator.FallbackName(c.Addr)
 		}
 		var rest []string
-		if c.CLI != "" {
-			rest = append(rest, c.CLI)
-		}
 		if c.Badge != "" {
 			rest = append(rest, c.Badge)
 		}
-		if !c.At.IsZero() {
-			rest = append(rest, age(m.Now.Sub(c.At)))
+		switch {
+		case c.Tag == TagListening && !c.At.IsZero():
+			rest = append(rest, "seen "+age(m.Now.Sub(c.At)))
+		case c.Finished && !c.At.IsZero():
+			if c.Badge == "finished" {
+				rest = nil
+			}
+			rest = append(rest, "finished "+age(m.Now.Sub(c.At)))
 		}
 		if c.Where != "" {
 			rest = append(rest, c.Where)
+		}
+		if c.CLI != "" {
+			rest = append(rest, c.CLI)
 		}
 		restText := strings.Join(rest, " ")
 		if restText == "" {
@@ -489,9 +521,19 @@ func (m *Model) pickBody(w, avail int) []string {
 		}
 		tag := "[" + c.Tag + "]"
 		room := max(w-1-len(mark+num)-nameW-1-tagW-1, 1)
-		lines = append(lines, mark+num+fit(preview(name, nameW), nameW)+" "+fit(tag, tagW)+" "+preview(clean(restText, 120), room))
+		lines = append(lines, mark+num+fit(tag, tagW)+" "+fit(preview(name, nameW), nameW)+" "+preview(clean(restText, 120), room))
 	}
-	return append(lines, detail...)
+	var hints []string
+	if top > 0 {
+		hints = append(hints, fmt.Sprintf("↑ (%d more)", top))
+	}
+	if below := len(cands) - top - listRoom; below > 0 {
+		hints = append(hints, fmt.Sprintf("↓ (%d more)", below))
+	}
+	if len(hints) > 0 {
+		lines = append(lines, strings.Join(hints, "  "))
+	}
+	return append(lines, m.pickDetail(cands[cur], w, avail)...)
 }
 
 func nonEmpty(in []string) []string {
@@ -895,7 +937,7 @@ func (m *Model) helpBody() []string {
                blocking ask asks for Enter to confirm first)
  m             reply to the selected ask's sender ("Replying to <name>",
                Enter sends; the ask stays open); on a thread, reply in it
- M             picker: [listening] agents first, then [no listener] (a
+ M             picker: [listening] agents first, then recent finished tasks (a
                send to those asks you to confirm). Ctrl-J or a trailing \
                adds a newline
  T             threads view; title "withdrawn N" = asks agents took back

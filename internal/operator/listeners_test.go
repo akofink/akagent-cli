@@ -274,6 +274,34 @@ func TestRecipientsRankListeningFirstAndTagEverything(t *testing.T) {
 	}
 }
 
+func TestRecipientsGroupLiveProcessAndKeepOlderAddresses(t *testing.T) {
+	f := newFixture(t)
+	ad := newAdapter(t, f.now)
+	newest, older, expired := hashAddress("newest"), hashAddress("older"), hashAddress("expired")
+	ad.receiver(rcv{addr: newest, pid: 1, cliPID: 55})
+	ad.receiver(rcv{addr: older, pid: 2, cliPID: 55, age: time.Second})
+	ad.receiver(rcv{addr: expired, pid: 3, cliPID: 55, age: time.Minute, ttl: -time.Second})
+	ad.receiver(rcv{addr: hashAddress("remote"), host: "other", pid: 4, cliPID: 55})
+	ad.receiver(rcv{addr: hashAddress("unknown pid"), pid: 5})
+	fd := ad.finder(1, 2, 3, 4, 5)
+	rows, _ := f.svc.Recipients(fd)
+	if len(rows) != 2 {
+		t.Fatalf("grouped rows = %+v", rows)
+	}
+	var aliases []string
+	for _, row := range rows {
+		if row.Addr == newest {
+			aliases = row.AlsoRegistered
+		}
+	}
+	if len(aliases) != 2 || aliases[0] != older || aliases[1] != expired {
+		t.Fatalf("older registrations = %v", aliases)
+	}
+	if old := f.svc.RecipientIndex(fd)[expired]; old.Addr != expired || old.Listening {
+		t.Fatalf("expired address lookup = %+v", old)
+	}
+}
+
 func TestWhereComesFromHCAndIsCached(t *testing.T) {
 	f := newFixture(t)
 	ad := newAdapter(t, f.now)
@@ -287,7 +315,7 @@ func TestWhereComesFromHCAndIsCached(t *testing.T) {
 		case "ls":
 			return []byte(`{"terminals":[{"address":"t31","state":"live","where":"dev / inbox"},{"address":"akmac/t1","state":"live"},{"address":"t9","state":"finished"}]}`), nil
 		case "get":
-			return []byte(`{"foreground":{"pid":4242},"labels":{"where":"dev / inbox"}}`), nil
+			return []byte(`{"title":"Operator inbox UI for akagent","foreground":{"pid":4242},"labels":{"where":"dev / inbox","herdr.tab":"inbox"}}`), nil
 		}
 		return nil, os.ErrNotExist
 	}
@@ -295,6 +323,9 @@ func TestWhereComesFromHCAndIsCached(t *testing.T) {
 	wheres := map[string]string{}
 	for _, l := range ls {
 		wheres[l.Session] = l.Where
+		if l.Session == "a0000001" && (l.Name != "Operator inbox UI for akagent" || l.NameSource != "hc") {
+			t.Fatalf("hc title = %+v", l)
+		}
 	}
 	if wheres["a0000001"] != "hc t31 (dev / inbox)" || wheres["b0000001"] != "" {
 		t.Fatalf("where = %v", wheres)

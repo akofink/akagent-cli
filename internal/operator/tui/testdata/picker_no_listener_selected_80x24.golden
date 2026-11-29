@@ -1,11 +1,12 @@
  akagent operator @akwin | open 1 | blocking 1 | fyi 0 | 15:00:00
-Message which recipient? (listening agents first; starts or continues a thread)
+Message which recipient?
 
-  1 Release notes writer     [listening]   Claude Code 20s hc t31 (dev / inbox)
-  2 Codex 01a1bcda           [listening]   Codex 3m
-  3 Build pipeline worker    [no listener] active
-> 4 A finished job with a r… [no listener] finished 3h
-  5 agent:alpha              [no listener] asked 40m ago
+  1 [listening]   Release notes writer     seen 20s hc t31 (dev / inbox) Claud…
+  2 [listening]   Codex 01a1bcda           seen 3m Codex
+  3 [no listener] Build pipeline worker    active
+  4 [no listener] Release checklist        finished 5m
+> 5 [no listener] A finished job with a r… finished 3h
+  6 [no listener] agent:alpha              asked 40m ago
   t type an address...
 
 address task:old-job
@@ -19,6 +20,5 @@ a message will sit unread
 
 
 
-
-
-j/k move  Enter or 1-9 select  t type address  Esc cancel
+Showing all recipients  (A show recent)
+j/k PgUp/PgDn move  Enter/1-9 select  / filter  t address  Esc

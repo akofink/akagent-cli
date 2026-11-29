@@ -1,15 +1,15 @@
  akagent operator @akwin | open 1 | blocking 1 | fyi 0 | 15:00:00
-Message which recipient? (listening agents first; starts or continues a thread)
+Message which recipient?
 
-> 1 Release notes writer               [listening]   Claude Code 20s hc t31 (dev / inbox)
-  2 Codex 01a1bcda                     [listening]   Codex 3m
-  3 Build pipeline worker              [no listener] active
-  4 A finished job with a rather long… [no listener] finished 3h
-  5 agent:alpha                        [no listener] asked 40m ago
+> 1 [listening]   Release notes writer               seen 20s hc t31 (dev / inbox) Claude Code
+  2 [listening]   Codex 01a1bcda                     seen 3m Codex
+  3 [no listener] Release checklist                  finished 5m
   t type an address...
 
 address workflow:v1:1111111111111111111111111111111111111111111111111111111111111111
 listening: Claude Code, session 8c33ee08, hc t31 (dev / inbox)
+also registered
+workflow:v1:3333333333333333333333333333333333333333333333333333333333333333
 
 
 
@@ -36,5 +36,5 @@ listening: Claude Code, session 8c33ee08, hc t31 (dev / inbox)
 
 
 
-
-j/k move  Enter or 1-9 select  t type an address  Esc cancel  (listening agents first)
++1 older finished tasks hidden  (A show all)
+j/k PgUp/PgDn move  Enter/1-9 select  / filter  t address  Esc
