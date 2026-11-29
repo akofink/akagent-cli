@@ -1,0 +1,371 @@
+package operator
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/akofink/akagent-cli/internal/store"
+)
+
+// adapter builds a throwaway agent-workflow state directory.
+type adapter struct {
+	t    *testing.T
+	home string
+	now  time.Time
+}
+
+func newAdapter(t *testing.T, now time.Time) *adapter {
+	t.Helper()
+	return &adapter{t: t, home: filepath.Join(t.TempDir(), "agent-workflow"), now: now}
+}
+
+type rcv struct {
+	addr, cli, host, state, wake, session, domain, root string
+	pid, cliPID                                         int
+	age, ttl                                            time.Duration // age since updated; time until expiry
+	noWake                                              bool
+	mtimeAge                                            time.Duration
+}
+
+func (a *adapter) receiver(r rcv) string {
+	a.t.Helper()
+	if r.root == "" {
+		r.root = "root-" + r.addr[len(r.addr)-6:]
+	}
+	if r.state == "" {
+		r.state = "ready"
+	}
+	if r.host == "" {
+		r.host = "akwin"
+	}
+	if r.ttl == 0 {
+		r.ttl = time.Minute
+	}
+	sum := sha256.Sum256([]byte(r.addr))
+	root := filepath.Join(a.home, "v1", "inst", r.root)
+	dir := filepath.Join(root, "receivers", hex.EncodeToString(sum[:]))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		a.t.Fatal(err)
+	}
+	domain := r.domain
+	if domain == "" {
+		domain = "interactive:" + r.session
+	}
+	meta, _ := json.Marshal(map[string]any{"schema": 1, "store_schema": 2, "host": r.host, "domain": domain})
+	if err := os.WriteFile(filepath.Join(root, "workflow-root.json"), meta, 0o600); err != nil {
+		a.t.Fatal(err)
+	}
+	rec := map[string]any{"schema": 1, "adapter": "agent-inbox-mcp/1", "client": map[string]any{"name": "claude-code", "title": "Claude Code"}, "recipient": r.addr, "host": r.host, "pid": r.pid, "cli_pid": r.cliPID, "session": r.session, "mode": "unattended", "state": r.state,
+		"updated_at": a.now.Add(-r.age).UnixMilli(), "expires_at": a.now.Add(r.ttl).UnixMilli()}
+	if r.cli != "" {
+		rec["cli"] = r.cli
+	} else {
+		rec["pi_version"] = "1.0"
+	}
+	if !r.noWake {
+		w := r.wake
+		if w == "" {
+			w = "ready"
+		}
+		rec["wake"] = map[string]any{"state": w}
+	}
+	data, _ := json.Marshal(rec)
+	p := filepath.Join(dir, "gen-1.json")
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		a.t.Fatal(err)
+	}
+	mt := a.now.Add(-r.mtimeAge)
+	if err := os.Chtimes(p, mt, mt); err != nil {
+		a.t.Fatal(err)
+	}
+	return p
+}
+
+func (a *adapter) finder(alive ...int) *ListenerFinder {
+	set := map[int]bool{}
+	for _, p := range alive {
+		set[p] = true
+	}
+	return &ListenerFinder{Home: a.home, Now: func() time.Time { return a.now }, PIDAlive: func(p int) bool { return set[p] }, Host: "akwin", HC: func(args ...string) ([]byte, error) { return nil, os.ErrNotExist }}
+}
+
+func hashAddress(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return "workflow:v1:" + hex.EncodeToString(sum[:])
+}
+
+func TestListenersTagLiveReceiversAndExplainTheRest(t *testing.T) {
+	f := newFixture(t)
+	now := f.now
+	ad := newAdapter(t, now)
+	live := hashAddress("live")
+	ad.receiver(rcv{addr: live, cli: "claude", session: "8c33ee08-aaaa", pid: 100, cliPID: 90, age: 10 * time.Second})
+	ad.receiver(rcv{addr: hashAddress("dead"), cli: "codex", session: "dead0001", pid: 101, age: time.Minute})
+	ad.receiver(rcv{addr: hashAddress("expired"), cli: "claude", session: "exp00001", pid: 102, ttl: -time.Second})
+	ad.receiver(rcv{addr: hashAddress("unavail"), cli: "claude", session: "una00001", pid: 103, state: "unavailable"})
+	ad.receiver(rcv{addr: hashAddress("elsewhere"), cli: "claude", session: "else0001", pid: 104, host: "other"})
+	ad.receiver(rcv{addr: hashAddress("ancient"), cli: "claude", session: "anc00001", pid: 105, mtimeAge: 2 * time.Hour})
+	ls, rep := ad.finder(100, 102, 103, 104, 105).Find(f.svc.Store)
+	if rep.Absent || rep.Malformed != 0 {
+		t.Fatalf("report = %+v", rep)
+	}
+	got := map[string]Listener{}
+	for _, l := range ls {
+		got[l.Addr] = l
+	}
+	if _, ok := got[hashAddress("ancient")]; ok {
+		t.Fatal("a receiver file untouched for hours is not even read")
+	}
+	check := func(name string, listening bool, why string) {
+		t.Helper()
+		l, ok := got[hashAddress(name)]
+		if !ok || l.Listening != listening || (why != "" && !strings.Contains(l.Why, why)) {
+			t.Fatalf("%s = %+v", name, l)
+		}
+	}
+	check("live", true, "")
+	check("dead", false, "process is gone")
+	check("expired", false, "expired")
+	check("unavail", false, "unavailable")
+	check("elsewhere", false, "another host")
+	if ls[0].Addr != live {
+		t.Fatalf("the listening receiver sorts first: %+v", ls[0])
+	}
+	if l := got[live]; l.CLI != "Claude Code" || l.Name != "Claude Code 8c33ee08" || l.NameSource != "cli" || l.WakeHeld() {
+		t.Fatalf("live = %+v", l)
+	}
+}
+
+func TestListenersWakeHeldStatesAndPi(t *testing.T) {
+	f := newFixture(t)
+	ad := newAdapter(t, f.now)
+	for i, w := range []string{"ready", "woke", "busy_or_paused", "deferred", "unarmed", "unsupported", "gate_unavailable"} {
+		ad.receiver(rcv{addr: hashAddress(w), cli: "claude", session: "s" + w, pid: 200 + i, wake: w})
+	}
+	ad.receiver(rcv{addr: hashAddress("pi"), session: "pi-sess-1", pid: 300, noWake: true})
+	ls, _ := ad.finder(200, 201, 202, 203, 204, 205, 206, 300).Find(f.svc.Store)
+	held := map[string]bool{}
+	for _, l := range ls {
+		held[l.Wake] = l.WakeHeld()
+		if l.CLI == "Pi" && (l.Wake != "" || l.WakeHeld()) {
+			t.Fatalf("a receiver without a wake state must not claim one: %+v", l)
+		}
+	}
+	for w, want := range map[string]bool{"ready": false, "woke": false, "busy_or_paused": true, "deferred": true, "unarmed": true, "unsupported": true, "gate_unavailable": true, "": false} {
+		if held[w] != want {
+			t.Fatalf("wake %q held = %v, want %v", w, held[w], want)
+		}
+	}
+}
+
+func TestListenersAbsentRootAndMalformedFilesDegrade(t *testing.T) {
+	f := newFixture(t)
+	ad := newAdapter(t, f.now)
+	ls, rep := ad.finder().Find(f.svc.Store)
+	if len(ls) != 0 || !rep.Absent {
+		t.Fatalf("absent root = %+v %+v", ls, rep)
+	}
+	recs, rep := f.svc.Recipients(ad.finder())
+	if len(recs) != 0 || !rep.Absent {
+		t.Fatalf("recipients without adapter = %+v", recs)
+	}
+	good := ad.receiver(rcv{addr: hashAddress("good"), cli: "claude", session: "good0001", pid: 1})
+	_ = good
+	bad := ad.receiver(rcv{addr: hashAddress("bad"), cli: "claude", session: "bad00001", pid: 2})
+	if err := os.WriteFile(bad, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	empty := ad.receiver(rcv{addr: hashAddress("empty"), cli: "claude", session: "emp00001", pid: 3})
+	if err := os.WriteFile(empty, []byte(`{"recipient":"bad address"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ls, rep = ad.finder(1).Find(f.svc.Store)
+	if rep.Malformed != 2 || len(ls) != 1 || !ls[0].Listening {
+		t.Fatalf("malformed handling = %+v %+v", ls, rep)
+	}
+}
+
+func TestListenerNamesComeFromVerifiedTaskAndSessionRecordsOnly(t *testing.T) {
+	f := newFixture(t)
+	st := f.svc.Store
+	if err := st.WriteManifest("task-a", store.Manifest{Title: "Build pipeline worker", Lifecycle: "running", Condition: "active", HeartbeatAt: f.now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.CreateExecution("task-a", store.Execution{ID: "exec-a", TaskID: "task-a", Label: "external", Target: "external", Lifecycle: "created", Condition: "active", SessionReferences: []store.SessionReference{{Tool: "claude", SessionID: "sess-known"}}}); err != nil {
+		t.Fatal(err)
+	}
+	ad := newAdapter(t, f.now)
+	verified := AddressOf("akwin", "task-a", "exec-a")
+	ad.receiver(rcv{addr: verified, cli: "claude", session: "zzz", pid: 1, domain: "task-a"})
+	// Same domain, but an address that is not the hash of any known execution:
+	// the task title must NOT be borrowed.
+	ad.receiver(rcv{addr: hashAddress("forged"), cli: "codex", session: "forged01", pid: 2, domain: "task-a"})
+	// A session reference match.
+	ad.receiver(rcv{addr: hashAddress("by-session"), cli: "claude", session: "sess-known", pid: 3})
+	ls, _ := ad.finder(1, 2, 3).Find(st)
+	byAddr := map[string]Listener{}
+	for _, l := range ls {
+		byAddr[l.Addr] = l
+	}
+	if l := byAddr[verified]; l.Name != "Build pipeline worker" || l.NameSource != "task" || l.TaskID != "task-a" || l.ExecutionID != "exec-a" {
+		t.Fatalf("verified = %+v", l)
+	}
+	if l := byAddr[hashAddress("forged")]; l.TaskID != "" || l.Name != "Codex forged01" || l.NameSource != "cli" {
+		t.Fatalf("an unverifiable address must not be mapped: %+v", l)
+	}
+	if l := byAddr[hashAddress("by-session")]; l.TaskID != "task-a" || l.Name != "Build pipeline worker" {
+		t.Fatalf("session mapping = %+v", l)
+	}
+}
+
+func TestRecipientsRankListeningFirstAndTagEverything(t *testing.T) {
+	f := newFixture(t)
+	st := f.svc.Store
+	f.svc.Now = func() time.Time { return f.now }
+	for _, id := range []string{"t-active", "t-done", "t-mapped"} {
+		cond, life := "active", "running"
+		if id == "t-done" {
+			cond, life = "none", "finished"
+		}
+		if err := st.WriteManifest(id, store.Manifest{Title: "Job " + id, Lifecycle: life, Condition: cond, HeartbeatAt: f.now.Add(-time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := st.CreateExecution("t-mapped", store.Execution{ID: "e1", TaskID: "t-mapped", Label: "external", Target: "external", Lifecycle: "created", Condition: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	ad := newAdapter(t, f.now)
+	ad.receiver(rcv{addr: AddressOf("akwin", "t-mapped", "e1"), cli: "claude", session: "m1", pid: 1, domain: "t-mapped", age: time.Minute, wake: "unarmed"})
+	ad.receiver(rcv{addr: hashAddress("recent"), cli: "codex", session: "recent01", pid: 2, age: 5 * time.Second})
+	ad.receiver(rcv{addr: hashAddress("older"), cli: "claude", session: "older001", pid: 3, age: 20 * time.Second})
+	recs, _ := f.svc.Recipients(ad.finder(1, 2, 3))
+	var order []string
+	for _, r := range recs {
+		if (r.Tag == TagListening) != r.Listening {
+			t.Fatalf("tag and flag disagree: %+v", r)
+		}
+		order = append(order, r.Tag+":"+r.Name)
+	}
+	want := []string{"listening:Codex recent01", "listening:Claude Code older001", "listening:Job t-mapped"}
+	for i, w := range want {
+		if order[i] != w {
+			t.Fatalf("order = %v", order)
+		}
+	}
+	// Convention entries follow, all no listener; the mapped task has no
+	// convention duplicate, and the finished task still appears, last.
+	rest := order[3:]
+	if len(rest) != 2 || rest[0] != "no listener:Job t-active" || rest[1] != "no listener:Job t-done" {
+		t.Fatalf("rest = %v", rest)
+	}
+	if !recs[2].WakeHeld || recs[0].WakeHeld {
+		t.Fatalf("wake flags = %+v", recs)
+	}
+	for _, r := range recs[3:] {
+		if r.Addr != "task:"+r.Task || r.Source != "task-convention" {
+			t.Fatalf("convention entry = %+v", r)
+		}
+	}
+}
+
+func TestWhereComesFromHCAndIsCached(t *testing.T) {
+	f := newFixture(t)
+	ad := newAdapter(t, f.now)
+	ad.receiver(rcv{addr: hashAddress("a"), cli: "claude", session: "a0000001", pid: 1, cliPID: 4242})
+	ad.receiver(rcv{addr: hashAddress("b"), cli: "claude", session: "b0000001", pid: 2, cliPID: 9999})
+	calls := 0
+	fd := ad.finder(1, 2)
+	fd.HC = func(args ...string) ([]byte, error) {
+		calls++
+		switch args[0] {
+		case "ls":
+			return []byte(`{"terminals":[{"address":"t31","state":"live","where":"dev / inbox"},{"address":"akmac/t1","state":"live"},{"address":"t9","state":"finished"}]}`), nil
+		case "get":
+			return []byte(`{"foreground":{"pid":4242},"labels":{"where":"dev / inbox"}}`), nil
+		}
+		return nil, os.ErrNotExist
+	}
+	ls, _ := fd.Find(f.svc.Store)
+	wheres := map[string]string{}
+	for _, l := range ls {
+		wheres[l.Session] = l.Where
+	}
+	if wheres["a0000001"] != "hc t31 (dev / inbox)" || wheres["b0000001"] != "" {
+		t.Fatalf("where = %v", wheres)
+	}
+	first := calls
+	fd.Find(f.svc.Store)
+	if calls != first {
+		t.Fatalf("hc was spawned again within the cache window: %d -> %d", first, calls)
+	}
+	// hc missing: no Where, no failure.
+	fd2 := ad.finder(1, 2)
+	ls, _ = fd2.Find(f.svc.Store)
+	for _, l := range ls {
+		if l.Where != "" {
+			t.Fatalf("where without hc = %+v", l)
+		}
+	}
+}
+
+func TestDeliveryStateTransitions(t *testing.T) {
+	f := newFixture(t)
+	ad := newAdapter(t, f.now)
+	to := hashAddress("agent")
+	res, err := f.svc.Send(SendInput{To: to, Text: "hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fd := ad.finder()
+	st, err := f.svc.Delivery(fd, res.ID, to)
+	if err != nil || st.State != StateQueued {
+		t.Fatalf("queued = %+v %v", st, err)
+	}
+	// The adapter writes a consumed marker when the receiver reads the message.
+	idSum := sha256.Sum256([]byte(res.ID))
+	toSum := sha256.Sum256([]byte(to))
+	dir := filepath.Join(ad.home, "v1", "inst", "dom", "consumed", hex.EncodeToString(toSum[:]))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	at := f.now.Add(30 * time.Second)
+	marker := filepath.Join(dir, hex.EncodeToString(idSum[:])+".json")
+	if err := os.WriteFile(marker, []byte(`{"schema":1,"id":"`+res.ID+`","consumed_at":`+itoa(at.UnixMilli())+`}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err = f.svc.Delivery(fd, res.ID, to)
+	if err != nil || st.State != StateConsumed || !st.At.Equal(at) {
+		t.Fatalf("consumed = %+v %v", st, err)
+	}
+	// A garbled marker still means consumed-or-queued, never an error.
+	if err := os.WriteFile(marker, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st, err = f.svc.Delivery(fd, res.ID, to); err != nil || st.State != StateQueued {
+		t.Fatalf("garbled marker = %+v %v", st, err)
+	}
+	// The recipient acknowledges: handled.
+	if _, _, err := f.svc.Store.AcknowledgeMessage(to, res.ID, to, f.now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	st, err = f.svc.Delivery(fd, res.ID, to)
+	if err != nil || st.State != StateHandled {
+		t.Fatalf("handled = %+v %v", st, err)
+	}
+	// A task:<id> address has no consumed marker lookup and stays queued.
+	res2, _ := f.svc.Send(SendInput{To: "task:abc", Text: "anyone?"})
+	if st, err := f.svc.Delivery(fd, res2.ID, "task:abc"); err != nil || st.State != StateQueued {
+		t.Fatalf("task address = %+v %v", st, err)
+	}
+	if _, err := f.svc.Delivery(fd, "op-missing", to); err == nil {
+		t.Fatal("an unknown message must be an error")
+	}
+}
+
+func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }

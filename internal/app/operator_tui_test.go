@@ -179,7 +179,7 @@ func TestOperatorScriptedComposeAndDismiss(t *testing.T) {
 	setupOperatorTest(t)
 	one := opAskArgs(t, "agent:one", "confirm", "Merge?", "--dedupe", "m")
 	two := opAskArgs(t, "agent:two", "confirm", "Soft?", "--dedupe", "s")
-	r := runCommand(t, []string{"operator", "--keys", "mhello there<Enter>jx", "--size", "80x24"})
+	r := runCommand(t, []string{"operator", "--keys", "mhello there<Enter><Enter>jx", "--size", "80x24"})
 	if r.code != 0 || !strings.Contains(r.stdout, "m message") {
 		t.Fatalf("scripted = %d\n%s", r.code, r.stdout)
 	}

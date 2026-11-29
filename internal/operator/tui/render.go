@@ -32,7 +32,7 @@ func textWidth(s string) int {
 	return n
 }
 
-// fit truncates s to w cells, ending with "~" when cut, and pads to w.
+// fit truncates s to w cells, ending with an ellipsis when cut, and pads to w.
 func fit(s string, w int) string {
 	if w <= 0 {
 		return ""
@@ -50,7 +50,7 @@ func fit(s string, w int) string {
 		b.WriteRune(r)
 		n += rw
 	}
-	b.WriteString("~")
+	b.WriteString(Ellipsis)
 	n++
 	return b.String() + strings.Repeat(" ", w-n)
 }
@@ -92,7 +92,7 @@ func wrap(s string, w, limit int) []string {
 	if len(lines) > limit {
 		lines = lines[:limit]
 		lines[limit-1] = fit(lines[limit-1], w-1)
-		lines[limit-1] = trimR(lines[limit-1]) + "~"
+		lines[limit-1] = trimR(lines[limit-1]) + Ellipsis
 	}
 	return lines
 }
@@ -174,7 +174,7 @@ func Render(m *Model, w, h int) []string {
 	if h < 6 {
 		h = 6
 	}
-	head := []string{m.titleBar()}
+	head := []string{m.titleBarFor(w)}
 	if s := m.statusLine(); s != "" {
 		head = append(head, wrap(s, w, 2)...)
 	}
@@ -186,17 +186,23 @@ func Render(m *Model, w, h int) []string {
 		body = m.disabledBody(w)
 		footer = []string{"", "r recheck  q quit"}
 	case m.Mode == ModeHelp:
-		body = helpBody()
-		footer = []string{"", "any key returns"}
+		body = m.helpBody()
+		footer = []string{" build " + clean(shortRev(m.Build), 12), "any key returns"}
 	case m.Mode == ModeBatch:
 		body = m.batchBody(w)
 		footer = []string{m.Message, "Enter send all  Esc cancel"}
 	case m.Mode == ModePick:
 		body = m.pickBody(w, avail)
 		footer = []string{m.pickNote(), "j/k move  Enter or 1-9 select  t type address  Esc cancel"}
+		if w >= 100 {
+			footer[1] = "j/k move  Enter or 1-9 select  t type an address  Esc cancel  (listening agents first)"
+		}
 		if m.Message != "" {
 			footer[0] = clean(m.Message, 300)
 		}
+	case m.Mode == ModeConfirm && m.confirmKind == "send":
+		body = m.composeBody(w, avail)
+		footer = []string{"nobody is listening; it will not be read. Send it anyway?", "Enter send anyway  any other key returns to your draft"}
 	case m.Mode == ModeConfirm:
 		body = m.underlay(w, avail)
 		footer = []string{"dismiss BLOCKING ask? an agent is waiting; it gets a dismissed reply", "Enter confirm dismiss  any other key cancels"}
@@ -326,7 +332,18 @@ func (m *Model) composeBody(w, avail int) []string {
 	}
 	draft := indentLines(wrapFull(strings.ReplaceAll(m.input, "\r", "")+"_", w-2), "  ")
 	var info []string
-	info = append(info, wrapFull("Message to "+m.nameOf(m.msgTo)+" ("+m.msgTo+")", w-1)...)
+	name := m.nameOf(m.msgTo)
+	ask, isAsk := m.itemByID(m.msgReply)
+	switch {
+	case isAsk && m.msgThread == "":
+		info = append(info, preview("Replying to "+name+" about: "+ask.Title, w-1))
+	case m.msgReply != "":
+		info = append(info, preview("Replying to "+name, w-1))
+	default:
+		info = append(info, preview("Message to "+name, w-1))
+	}
+	info = append(info, preview("address "+m.msgTo, w-1))
+	info = append(info, m.listenerLines(m.msgTo, w)...)
 	if m.msgThread != "" {
 		_, existing := m.threadByID(m.msgThread)
 		label := "new thread " + m.msgThread
@@ -336,8 +353,10 @@ func (m *Model) composeBody(w, avail int) []string {
 		info = append(info, wrapFull(label+"; sent in an akagent.msg/v1 envelope carrying the thread id", w-1)...)
 		info = append(info, fmt.Sprintf("%d of %d bytes", len(m.input), MaxMessageBytes))
 	} else {
-		if m.msgReply != "" {
-			info = append(info, wrapFull("note on ask "+m.msgReply+" (sent with reply-to; the ask stays open)", w-1)...)
+		if isAsk {
+			info = append(info, wrapFull("this note does not answer the ask; the ask stays open until you answer it", w-1)...)
+		} else if m.msgReply != "" {
+			info = append(info, wrapFull("note on message "+m.msgReply+" (sent with reply-to)", w-1)...)
 		}
 		info = append(info, fmt.Sprintf("%d of %d bytes; sent as plain text", len(m.input), MaxMessageBytes))
 	}
@@ -361,12 +380,31 @@ func (m *Model) composeBody(w, avail int) []string {
 	return append(lines, draft...)
 }
 
+// listenerLines says whether anything is listening on addr, and when the
+// agent may not see a message at once.
+func (m *Model) listenerLines(addr string, w int) []string {
+	l, ok := m.live[addr]
+	if !ok {
+		return wrapFull("["+TagNoListener+"] nobody is listening; it will not be read (you will confirm)", w-1)
+	}
+	line := "[" + TagListening + "]"
+	if l.CLI != "" {
+		line += " " + l.CLI
+	}
+	if l.Where != "" {
+		line += ", " + l.Where
+	}
+	lines := wrapFull(line, w-1)
+	if l.WakeHeld {
+		lines = append(lines, wrapFull("agent may not see this until its next turn", w-1)...)
+	}
+	return lines
+}
+
 // pickNote is the picker footer note about how task addresses are chosen.
 func (m *Model) pickNote() string {
-	for _, d := range m.discovered {
-		if strings.HasPrefix(d.Addr, "task:") {
-			return "task rows use the task:<id> inbox address by convention; task records carry none"
-		}
+	if m.Message != "" {
+		return clean(m.Message, 300)
 	}
 	return ""
 }
@@ -375,24 +413,43 @@ func (m *Model) pickNote() string {
 func (m *Model) pickBody(w, avail int) []string {
 	cands := m.Candidates()
 	cur := min(max(m.pickCur, 0), len(cands)-1)
-	lines := []string{"Message which recipient? (starts or continues a thread)", ""}
-	room := max(avail-len(lines), 1)
-	top := 0
-	if cur >= room {
-		top = cur - room + 1
-	}
-	nameW, badgeW := 30, 0
-	if w >= 110 {
-		nameW = 40
-	}
-	for _, c := range cands {
-		if c.Badge != "" {
-			badgeW = 14
-			nameW -= 6
-			break
+	lines := []string{"Message which recipient? (listening agents first; starts or continues a thread)", ""}
+	// The selected row's details stay below the list.
+	var detail []string
+	if c := cands[cur]; c.Addr != "" {
+		detail = append(detail, "")
+		detail = append(detail, preview("address "+c.Addr, w-1))
+		if c.Tag == TagListening {
+			parts := []string{c.CLI}
+			if c.Session != "" {
+				parts = append(parts, "session "+clean(c.Session, 40))
+			}
+			if c.Where != "" {
+				parts = append(parts, c.Where)
+			}
+			detail = append(detail, preview("listening: "+strings.Join(nonEmpty(parts), ", "), w-1))
+			if c.WakeHeld {
+				detail = append(detail, "agent may not see this until its next turn")
+			}
+		} else {
+			why := c.Why
+			if why == "" {
+				why = "no registered receiver for this address"
+			}
+			detail = append(detail, preview("no listener: "+why, w-1), "a message will sit unread")
 		}
 	}
-	for i := top; i < len(cands) && len(lines) < avail; i++ {
+	listRoom := max(avail-len(lines)-len(detail), 1)
+	top := 0
+	if cur >= listRoom {
+		top = cur - listRoom + 1
+	}
+	nameW := 24
+	if w >= 110 {
+		nameW = 34
+	}
+	tagW := len("[no listener]")
+	for i := top; i < len(cands) && i < top+listRoom; i++ {
 		mark := "  "
 		if i == cur {
 			mark = "> "
@@ -408,47 +465,113 @@ func (m *Model) pickBody(w, avail int) []string {
 		}
 		name := c.Name
 		if name == "" {
-			name = c.Addr
+			name = operator.FallbackName(c.Addr)
 		}
-		badge := ""
+		var rest []string
+		if c.CLI != "" {
+			rest = append(rest, c.CLI)
+		}
 		if c.Badge != "" {
-			badge = "[" + c.Badge + "]"
+			rest = append(rest, c.Badge)
 		}
-		rest := c.Addr
-		if c.Label != "" && c.Label != c.Addr {
-			rest = c.Label
+		if !c.At.IsZero() {
+			rest = append(rest, age(m.Now.Sub(c.At)))
 		}
-		col := ""
-		if badgeW > 0 {
-			col = fit(clean(badge, badgeW), badgeW) + " "
+		if c.Where != "" {
+			rest = append(rest, c.Where)
 		}
-		lines = append(lines, fit(mark+num+fit(preview(name, nameW), nameW)+" "+col+clean(rest, 80), w-1))
+		restText := strings.Join(rest, " ")
+		if restText == "" {
+			restText = c.Label
+		}
+		if restText == "" {
+			restText = c.Addr
+		}
+		tag := "[" + c.Tag + "]"
+		room := max(w-1-len(mark+num)-nameW-1-tagW-1, 1)
+		lines = append(lines, mark+num+fit(preview(name, nameW), nameW)+" "+fit(tag, tagW)+" "+preview(clean(restText, 120), room))
 	}
-	return lines
+	return append(lines, detail...)
 }
 
-func (m *Model) titleBar() string {
+func nonEmpty(in []string) []string {
+	var out []string
+	for _, s := range in {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (m *Model) titleBarFor(w int) string {
 	open, blocking, fyi, snoozed := m.Counts()
-	title := fmt.Sprintf(" akagent operator @%s | open %d | blocking %d | fyi %d", clean(m.Machine, 30), open, blocking, fyi)
-	if snoozed > 0 {
-		title += fmt.Sprintf(" | snoozed %d", snoozed)
+	// Segments in drop order: when the bar is too wide the least important go
+	// first. The status segments (STALE, withdrawn, updated) are never dropped.
+	type seg struct {
+		text string
+		keep bool
 	}
-	if m.ThreadUnread > 0 {
-		title += fmt.Sprintf(" | unread %d", m.ThreadUnread)
-	}
+	head := fmt.Sprintf(" akagent operator @%s", clean(m.Machine, 30))
+	var segs []seg
 	switch m.Status {
 	case StatusDisabled:
-		title = fmt.Sprintf(" akagent operator @%s | DISABLED", clean(m.Machine, 30))
-	case StatusOffline:
-		title += " | STALE"
+		return head + " | DISABLED | " + clock(m.LastRefresh)
 	}
-	return title + " | " + clock(m.LastRefresh)
+	segs = append(segs, seg{fmt.Sprintf("open %d", open), true}, seg{fmt.Sprintf("blocking %d", blocking), true}, seg{fmt.Sprintf("fyi %d", fyi), false})
+	if snoozed > 0 {
+		segs = append(segs, seg{fmt.Sprintf("snoozed %d", snoozed), false})
+	}
+	if m.ThreadUnread > 0 {
+		segs = append(segs, seg{fmt.Sprintf("unread %d", m.ThreadUnread), true})
+	}
+	if m.ThreadWithdrawn > 0 {
+		segs = append(segs, seg{fmt.Sprintf("withdrawn %d", m.ThreadWithdrawn), true})
+	}
+	if m.Updated {
+		segs = append(segs, seg{"UPDATED: R restarts", true})
+	}
+	if m.Status == StatusOffline {
+		segs = append(segs, seg{"STALE", true})
+	}
+	clk := clock(m.LastRefresh)
+	build := func(withClock bool) string {
+		out := head
+		for _, sg := range segs {
+			out += " | " + sg.text
+		}
+		if withClock {
+			out += " | " + clk
+		}
+		return out
+	}
+	title := build(true)
+	if textWidth(title) > w {
+		title = build(false)
+	}
+	for textWidth(title) > w {
+		dropped := false
+		for j := len(segs) - 1; j >= 0; j-- {
+			if !segs[j].keep {
+				segs = append(segs[:j], segs[j+1:]...)
+				dropped = true
+				break
+			}
+		}
+		if !dropped {
+			break
+		}
+		title = build(false)
+	}
+	return title
 }
 
 func (m *Model) statusLine() string {
 	switch {
 	case m.Status == StatusOffline:
 		return "offline: " + clean(m.Reason, 160)
+	case m.Updated:
+		return "updated: press R to restart into the new akagent (running build " + clean(shortRev(m.Build), 12) + ")"
 	case m.Banner != "":
 		return "! " + clean(m.Banner, 200)
 	case m.Notice != "":
@@ -460,7 +583,44 @@ func (m *Model) statusLine() string {
 	case m.ThreadWarn != "":
 		return "threads: " + clean(m.ThreadWarn, 200)
 	}
-	return ""
+	return m.deliveryLine()
+}
+
+// shortRev abbreviates a build revision.
+func shortRev(rev string) string {
+	if len(rev) > 8 {
+		return rev[:8]
+	}
+	if rev == "" {
+		return "unknown"
+	}
+	return rev
+}
+
+// deliveryLine reports the newest sent message and where the store says it
+// stands. It shows for ten minutes after sending and updates on every refresh.
+func (m *Model) deliveryLine() string {
+	if len(m.sentLog) == 0 || m.Mode == ModeInput || m.Mode == ModePick || m.Mode == ModeConfirm {
+		return ""
+	}
+	e := m.sentLog[0]
+	if m.Now.Sub(e.At) > 10*time.Minute {
+		return ""
+	}
+	line := "sent to " + clean(e.Name, 40) + ": " + e.State
+	switch e.State {
+	case operator.StateConsumed:
+		line += " (the receiver read it " + age(m.Now.Sub(e.StateAt)) + " ago)"
+	case operator.StateHandled:
+		line += " (acknowledged " + age(m.Now.Sub(e.StateAt)) + " ago)"
+	default:
+		if !e.Live {
+			line += "; nobody is listening, it will not be read"
+		} else if e.Held {
+			line += "; agent may not see this until its next turn"
+		}
+	}
+	return line
 }
 
 func (m *Model) disabledBody(w int) []string {
@@ -502,7 +662,11 @@ func (m *Model) rowLine(r row, selected bool, w int) string {
 	}
 	if r.Thread != nil {
 		t := r.Thread
-		left := fmt.Sprintf("%s  %-4s %-7s %4s ", mark, "thr", fmt.Sprintf("%d new", t.Unread), age(m.Now.Sub(t.LastAt)))
+		badge := fmt.Sprintf("%d new", t.Unread)
+		if t.Unread == 0 {
+			badge = fmt.Sprintf("%d wd", t.Withdrawn)
+		}
+		left := fmt.Sprintf("%s  %-4s %-7s %4s ", mark, "thr", badge, age(m.Now.Sub(t.LastAt)))
 		if w < 60 {
 			return fit(left, 22) + preview(t.Name.Display+": "+t.LastText, max(w-23, 1))
 		}
@@ -519,7 +683,7 @@ func (m *Model) rowLine(r row, selected bool, w int) string {
 		if w < 60 {
 			return fit(left, 22) + text
 		}
-		return fit(left, 22) + fit(clean(m.nameOf(it.From), 12), 12) + " " + fmt.Sprintf("(%d) %s", len(r.Fyi), text)
+		return fit(left, 22) + fit(preview(m.nameOf(it.From), 12), 12) + " " + fmt.Sprintf("(%d) %s", len(r.Fyi), text)
 	}
 	flag := " "
 	if it.Blocking {
@@ -536,7 +700,7 @@ func (m *Model) rowLine(r row, selected bool, w int) string {
 	if w < 60 {
 		return fit(left, 22) + title
 	}
-	return fit(left, 22) + fit(clean(m.nameOf(it.From), 12), 12) + " " + title
+	return fit(left, 22) + fit(preview(m.nameOf(it.From), 12), 12) + " " + title
 }
 
 // choiceHint describes how to answer the item.
@@ -716,8 +880,8 @@ func (m *Model) batchBody(w int) []string {
 	return lines
 }
 
-func helpBody() []string {
-	return strings.Split(strings.TrimSpace(`
+func (m *Model) helpBody() []string {
+	lines := strings.Split(strings.TrimSpace(`
  Operator inbox keys
  j/k, Up/Down  move          Enter  open detail   Esc  back
  1-9 or key    answer confirm/poll with one key (blocking approvals:
@@ -729,13 +893,15 @@ func helpBody() []string {
  d             snooze a non-blocking ask 1h (local, no answer sent)
  x             dismiss an ask: the asker gets a dismissed reply (a
                blocking ask asks for Enter to confirm first)
- m             message the selected ask's sender (a plain note); on a
-               thread, reply in it; with nothing selected, the picker
- M             picker: tasks ranked by status, recent counterparties, or
-               type an address; starts a thread. Ctrl-J or a trailing \
+ m             reply to the selected ask's sender ("Replying to <name>",
+               Enter sends; the ask stays open); on a thread, reply in it
+ M             picker: [listening] agents first, then [no listener] (a
+               send to those asks you to confirm). Ctrl-J or a trailing \
                adds a newline
- T             threads view: Enter opens a conversation, m replies
+ T             threads view; title "withdrawn N" = asks agents took back
+ R             restart into a newer installed akagent (title: UPDATED)
  PgUp/PgDn g/G scroll a long detail or conversation (j/k when long)
  g (list)      group: flat, by sender, by task
  r refresh     q quit        ?  this help`), "\n")
+	return lines
 }

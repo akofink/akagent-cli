@@ -10,12 +10,13 @@ Operator inbox keys
  d             snooze a non-blocking ask 1h (local, no answer sent)
  x             dismiss an ask: the asker gets a dismissed reply (a
                blocking ask asks for Enter to confirm first)
- m             message the selected ask's sender (a plain note); on a
-               thread, reply in it; with nothing selected, the picker
- M             picker: tasks ranked by status, recent counterparties, or
-               type an address; starts a thread. Ctrl-J or a trailing \
+ m             reply to the selected ask's sender ("Replying to <name>",
+               Enter sends; the ask stays open); on a thread, reply in it
+ M             picker: [listening] agents first, then [no listener] (a
+               send to those asks you to confirm). Ctrl-J or a trailing \
                adds a newline
- T             threads view: Enter opens a conversation, m replies
+ T             threads view; title "withdrawn N" = asks agents took back
+ R             restart into a newer installed akagent (title: UPDATED)
  PgUp/PgDn g/G scroll a long detail or conversation (j/k when long)
  g (list)      group: flat, by sender, by task
  r refresh     q quit        ?  this help
@@ -35,6 +36,5 @@ Operator inbox keys
 
 
 
-
-
+ build unknown
 any key returns

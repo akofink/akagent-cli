@@ -15,16 +15,18 @@ import (
 )
 
 const (
-	operatorUsage        = "Usage: akagent operator [--once] [--refresh <1s..5m>] [--format <toon|json>] | <ask|list|answer|dismiss|send|ack-fyi|threads|thread|status> ..."
-	operatorAskUsage     = "Usage: akagent operator ask --from <sender-address> --type <confirm|poll|multi|text|provide|ack> --title <title> [--kind <decision|approval|blocked|fyi|review>] [--urgency <now|high|normal|low>] [--blocking] [--option <key=label>]... [--recommended <key[,key]>] [--min <n>] [--max <n>] [--task <task-id>] [--expires <absolute RFC3339>] [--default <key|none>] [--dedupe <key>] [--detail <text>] [--artifact <reference>] [--id <ask-id>] [--format <toon|json>]"
-	operatorListUsage    = "Usage: akagent operator list [--format <toon|json>]"
-	operatorAnswerUsage  = "Usage: akagent operator answer <ask-id> (--choice <key> | --choices <key,key> | --text <answer>) [--note <note>] [--format <toon|json>]"
-	operatorDismissUsage = "Usage: akagent operator dismiss <ask-id> [--note <note>] [--format <toon|json>]"
-	operatorSendUsage    = "Usage: akagent operator send --to <address> --text <message> [--reply-to <message-id>] [--id <message-id>] [--thread <thread-id> [--task <task-id>]] [--format <toon|json>]"
-	operatorThreadsUsage = "Usage: akagent operator threads [--format <toon|json>]"
-	operatorThreadUsage  = "Usage: akagent operator thread <thread-id|name> [--limit <1..500>] [--format <toon|json>]"
-	operatorAckUsage     = "Usage: akagent operator ack-fyi [--sender <address>] [--format <toon|json>]"
-	operatorStatusUsage  = "Usage: akagent operator status [--format <toon|json>]"
+	operatorUsage          = "Usage: akagent operator [--once] [--refresh <1s..5m>] [--format <toon|json>] | <ask|withdraw|list|answer|dismiss|send|ack-fyi|threads|thread|listeners|status> ..."
+	operatorAskUsage       = "Usage: akagent operator ask --from <sender-address> --type <confirm|poll|multi|text|provide|ack> --title <title> [--kind <decision|approval|blocked|fyi|review>] [--urgency <now|high|normal|low>] [--blocking] [--option <key=label>]... [--recommended <key[,key]>] [--min <n>] [--max <n>] [--task <task-id>] [--expires <absolute RFC3339>] [--default <key|none>] [--dedupe <key>] [--detail <text>] [--artifact <reference>] [--id <ask-id>] [--format <toon|json>]"
+	operatorWithdrawUsage  = "Usage: akagent operator withdraw <ask-id> --from <sender-address> [--reason <text>] [--format <toon|json>]"
+	operatorListenersUsage = "Usage: akagent operator listeners [--format <toon|json>]"
+	operatorListUsage      = "Usage: akagent operator list [--format <toon|json>]"
+	operatorAnswerUsage    = "Usage: akagent operator answer <ask-id> (--choice <key> | --choices <key,key> | --text <answer>) [--note <note>] [--format <toon|json>]"
+	operatorDismissUsage   = "Usage: akagent operator dismiss <ask-id> [--note <note>] [--format <toon|json>]"
+	operatorSendUsage      = "Usage: akagent operator send --to <address> --text <message> [--reply-to <message-id>] [--id <message-id>] [--thread <thread-id> [--task <task-id>]] [--format <toon|json>]"
+	operatorThreadsUsage   = "Usage: akagent operator threads [--format <toon|json>]"
+	operatorThreadUsage    = "Usage: akagent operator thread <thread-id|name> [--limit <1..500>] [--format <toon|json>]"
+	operatorAckUsage       = "Usage: akagent operator ack-fyi [--sender <address>] [--format <toon|json>]"
+	operatorStatusUsage    = "Usage: akagent operator status [--format <toon|json>]"
 )
 
 const disabledRecovery = "Fall back to your normal escalation path: report_up to your parent or orchestrator, or ask in your own pane. Nothing was read or written. Run `akagent operator status` to see why the feature is off"
@@ -177,7 +179,7 @@ type operatorAckView struct {
 func operatorCommand(args []string, stdout io.Writer) int {
 	if len(args) == 1 && args[0] == "--help" {
 		return write(stdout, helpView{Usage: operatorUsage, Commands: []string{
-			"operator ask --help", "operator list --help", "operator answer --help", "operator dismiss --help", "operator send --help", "operator ack-fyi --help", "operator threads --help", "operator thread --help", "operator status --help",
+			"operator ask --help", "operator withdraw --help", "operator listeners --help", "operator list --help", "operator answer --help", "operator dismiss --help", "operator send --help", "operator ack-fyi --help", "operator threads --help", "operator thread --help", "operator status --help",
 			"Bare `operator` on a terminal opens the interactive view; --once, --format, or a pipe prints the list (see docs/operator.md)",
 			"Kill switch: set AKAGENT_OPERATOR=off or create <state-root>/operator.disabled; `operator status` explains the state",
 		}})
@@ -208,6 +210,10 @@ func operatorCommand(args []string, stdout io.Writer) int {
 	switch sub {
 	case "ask":
 		return operatorAsk(rest, stdout)
+	case "withdraw":
+		return operatorWithdraw(rest, stdout)
+	case "listeners":
+		return operatorListeners(rest, stdout)
 	case "list":
 		return operatorList(rest, stdout)
 	case "answer":
@@ -227,23 +233,25 @@ func operatorCommand(args []string, stdout io.Writer) int {
 
 func knownOperatorSub(sub string) bool {
 	switch sub {
-	case "ask", "list", "answer", "dismiss", "send", "ack-fyi", "threads", "thread", "status":
+	case "ask", "withdraw", "list", "answer", "dismiss", "send", "ack-fyi", "threads", "thread", "listeners", "status":
 		return true
 	}
 	return false
 }
 
 func operatorSubHelp(sub string, stdout io.Writer) int {
-	usage := map[string]string{"ask": operatorAskUsage, "list": operatorListUsage, "answer": operatorAnswerUsage, "dismiss": operatorDismissUsage, "send": operatorSendUsage, "ack-fyi": operatorAckUsage, "threads": operatorThreadsUsage, "thread": operatorThreadUsage}[sub]
+	usage := map[string]string{"ask": operatorAskUsage, "withdraw": operatorWithdrawUsage, "listeners": operatorListenersUsage, "list": operatorListUsage, "answer": operatorAnswerUsage, "dismiss": operatorDismissUsage, "send": operatorSendUsage, "ack-fyi": operatorAckUsage, "threads": operatorThreadsUsage, "thread": operatorThreadUsage}[sub]
 	examples := map[string][]string{
-		"ask":     {"akagent operator ask --from agent:one --type confirm --title \"Merge PR 123?\" --blocking --recommended n --dedupe pr123-merge"},
-		"list":    {"akagent operator list --format json"},
-		"answer":  {"akagent operator answer ask-agent-one-pr123-merge --choice y --note \"go\""},
-		"dismiss": {"akagent operator dismiss ask-agent-one-pr123-merge --note \"no longer needed\""},
-		"send":    {"akagent operator send --to task:my-task --text \"please pause and report status\"", "akagent operator send --to task:my-task --thread t-1 --text \"continue the thread\""},
-		"ack-fyi": {"akagent operator ack-fyi --sender agent:one"},
-		"threads": {"akagent operator threads --format json"},
-		"thread":  {"akagent operator thread \"Build pipeline\" --limit 20"},
+		"withdraw":  {"akagent operator withdraw ask-agent-one-pr123-merge --from agent:one --reason \"the blocker is gone\""},
+		"listeners": {"akagent operator listeners --format json"},
+		"ask":       {"akagent operator ask --from agent:one --type confirm --title \"Merge PR 123?\" --blocking --recommended n --dedupe pr123-merge"},
+		"list":      {"akagent operator list --format json"},
+		"answer":    {"akagent operator answer ask-agent-one-pr123-merge --choice y --note \"go\""},
+		"dismiss":   {"akagent operator dismiss ask-agent-one-pr123-merge --note \"no longer needed\""},
+		"send":      {"akagent operator send --to <address from `akagent operator listeners`> --text \"hello\"", "akagent operator send --to task:my-task --text \"please pause and report status\"", "akagent operator send --to task:my-task --thread t-1 --text \"continue the thread\""},
+		"ack-fyi":   {"akagent operator ack-fyi --sender agent:one"},
+		"threads":   {"akagent operator threads --format json"},
+		"thread":    {"akagent operator thread \"Build pipeline\" --limit 20"},
 	}[sub]
 	return write(stdout, helpView{Usage: usage, Commands: examples})
 }
@@ -673,7 +681,8 @@ func operatorTUICommand(args []string, stdout io.Writer) (int, bool) {
 		}
 		refresh = d
 	}
-	session := tui.NewSession(tui.ServiceBackend{Open: openOperator}, refresh)
+	session := tui.NewSession(tui.ServiceBackend{Open: openOperator, Finder: operator.NewListenerFinder()}, refresh)
+	session.M.Build = buildRevision
 	if scripted {
 		w, h := 80, 24
 		if raw := flags.one("--size"); raw != "" {
@@ -688,8 +697,116 @@ func operatorTUICommand(args []string, stdout io.Writer) (int, bool) {
 		_, _ = io.WriteString(stdout, session.RunScript(keys, w, h))
 		return 0, true
 	}
-	if err := tui.Run(session, os.Stdin, out); err != nil {
+	session.Watch = tui.NewBinaryWatch()
+	if err := tui.Run(session, os.Stdin, out); errors.Is(err, tui.ErrRestart) {
+		return restartOperator(stdout, session), true
+	} else if err != nil {
 		return writeError(stdout, "internal", "The interactive view failed: "+err.Error(), false, "Use `akagent operator --once` for the plain list"), true
 	}
 	return 0, true
+}
+
+type operatorWithdrawView struct {
+	Status     string `json:"status"`
+	ID         string `json:"id"`
+	WithdrawID string `json:"withdraw_id,omitempty"`
+	Operator   string `json:"operator"`
+	Help       string `json:"help"`
+}
+
+// operatorWithdraw lets an agent clear an ask that is no longer relevant. It is
+// allowed in dispatched-agent environments; the kill switch was already checked.
+func operatorWithdraw(args []string, stdout io.Writer) int {
+	flags, ok := parseOperatorFlags(args, newSpec(1, []string{"--from", "--reason"}, nil, nil))
+	if !ok || len(flags.args) != 1 || flags.one("--from") == "" {
+		return writeError(stdout, "usage", operatorWithdrawUsage, false, "Provide the ask id and --from <the sender address the ask was opened with>; --reason is optional")
+	}
+	svc, err := openOperator()
+	if err != nil {
+		return operatorError(stdout, err)
+	}
+	res, err := svc.Withdraw(operator.WithdrawInput{From: flags.one("--from"), AskID: flags.args[0], Reason: flags.one("--reason")})
+	if err != nil {
+		return operatorError(stdout, err)
+	}
+	help := "The operator view closes the ask as withdrawn at its next refresh; nothing is sent to you. Retrying is safe"
+	switch res.Status {
+	case "already_closed":
+		help = "The ask was already answered, dismissed, or expired; nothing was sent"
+	case "already_withdrawn":
+		help = "The ask was already withdrawn; nothing more was sent"
+	}
+	return writeMessageFormat(stdout, operatorWithdrawView{Status: res.Status, ID: res.ID, WithdrawID: res.WithdrawID, Operator: res.Operator, Help: help}, flags.format)
+}
+
+type operatorListenerRow struct {
+	Rank     int    `json:"rank"`
+	Name     string `json:"name"`
+	Tag      string `json:"tag"`
+	CLI      string `json:"cli"`
+	Age      string `json:"age"`
+	Where    string `json:"where"`
+	Address  string `json:"address"`
+	Source   string `json:"source"`
+	Task     string `json:"task"`
+	Status   string `json:"status"`
+	Wake     string `json:"wake"`
+	WakeHeld bool   `json:"wake_held"`
+	Session  string `json:"session"`
+	Mode     string `json:"mode"`
+	Why      string `json:"why"`
+}
+
+type operatorListenersView struct {
+	Listening     int                   `json:"listening"`
+	NoListener    int                   `json:"no_listener"`
+	AdapterRoot   string                `json:"adapter_root"`
+	AdapterAbsent bool                  `json:"adapter_absent"`
+	Malformed     int                   `json:"malformed_receiver_files"`
+	Rows          []operatorListenerRow `json:"rows"`
+	Help          []string              `json:"help"`
+}
+
+// operatorListeners prints the message picker's candidates: who can hear a
+// message, tagged listening or no listener, with full addresses.
+func operatorListeners(args []string, stdout io.Writer) int {
+	flags, ok := parseOperatorFlags(args, newSpec(0, nil, nil, nil))
+	if !ok {
+		return writeError(stdout, "usage", operatorListenersUsage, false, "Use only --format")
+	}
+	svc, err := openOperator()
+	if err != nil {
+		return operatorError(stdout, err)
+	}
+	list, rep := svc.Recipients(operator.NewListenerFinder())
+	now := svc.Now()
+	view := operatorListenersView{AdapterRoot: rep.Root, AdapterAbsent: rep.Absent, Malformed: rep.Malformed, Rows: []operatorListenerRow{}}
+	for i, r := range list {
+		row := operatorListenerRow{Rank: i + 1, Name: operator.Neutralize(r.Name, 64), Tag: r.Tag, CLI: operator.Neutralize(r.CLI, 24), Where: operator.Neutralize(r.Where, 64), Address: operator.Neutralize(r.Addr, 128),
+			Source: r.Source, Task: operator.Neutralize(r.Task, 64), Status: operator.Neutralize(r.Status, 16), Wake: operator.Neutralize(r.Wake, 24), WakeHeld: r.WakeHeld, Session: operator.Neutralize(r.Session, 64), Mode: operator.Neutralize(r.Mode, 16), Why: operator.Neutralize(r.Why, 120)}
+		if !r.At.IsZero() {
+			row.Age = formatAge(now.Sub(r.At))
+		}
+		if r.Listening {
+			view.Listening++
+		} else {
+			view.NoListener++
+		}
+		view.Rows = append(view.Rows, row)
+	}
+	view.Help = []string{"akagent operator send --to <address> --text <message>", "listening means a live inbox receiver is registered on that address; a no-listener message is stored but nothing reads it"}
+	return writeMessageFormat(stdout, view, flags.format)
+}
+
+// restartOperator re-execs the updated binary with the same arguments. The
+// terminal was restored before Run returned. It returns only on failure.
+func restartOperator(stdout io.Writer, session *tui.Session) int {
+	w, _ := session.Watch.(*tui.BinaryWatch)
+	if w == nil {
+		return writeError(stdout, "internal", "The operator view could not restart itself", false, "Quit and rerun `akagent operator`")
+	}
+	if err := w.Exec(os.Args, os.Environ()); err != nil {
+		return writeError(stdout, "internal", "The updated akagent could not be started: "+err.Error(), false, "Quit and rerun `akagent operator`")
+	}
+	return 0
 }

@@ -44,6 +44,7 @@ func (f *fixture) conversations() {
 	f.deliver(40*time.Minute, hashAddr, "m-h2", msgText(f.t, operator.MsgEnvelope{Thread: "rel-42", Text: "Also: CI is green on the draft."}), "")
 	f.deliver(12*time.Minute, "task:build-ci", "m-b1", "Build 41 is flaky on the arm runner; retrying once more before I escalate.", "")
 	f.deliver(3*time.Minute, "agent:two", "m-t1", "plain reply from agent two", "")
+	f.listen("agent:two", "task:build-ci", hashAddr)
 }
 
 func (f *fixture) threadByPeer(peer string) operator.ThreadSummary {
@@ -487,6 +488,7 @@ func TestPickerRankingWithStatusBadges(t *testing.T) {
 		{Addr: "task:wait", Name: "Waiting job", Badge: "waiting", Label: "task:wait"},
 		{Addr: "task:done", Name: "Done job", Badge: "finished 3h", Label: "task:done"},
 	}
+	f.listen("task:act")
 	s := f.session()
 	s.keys("M")
 	var order []string
@@ -498,7 +500,10 @@ func TestPickerRankingWithStatusBadges(t *testing.T) {
 		t.Fatalf("order = %v", order)
 	}
 	screen := render(s, 80, 24)
-	mustContain(t, screen, "[active]", "[waiting]", "[finished 3h]", "Active job", "task:<id> inbox address by convention")
+	mustContain(t, screen, "[listening]", "[no listener]", "Active job", "waiting", "finished 3h", "Waiting job")
+	if strings.Index(screen, "Active job") > strings.Index(screen, "Waiting job") {
+		t.Fatal("the listening entry must come first")
+	}
 	// Selecting a task starts a thread: the first message carries the thread id.
 	s.keys("1hello there<Enter>")
 	msgs, _ := f.st.PendingMessages("task:act", 10)
@@ -518,6 +523,7 @@ func TestPickerRankingWithStatusBadges(t *testing.T) {
 func TestNewThreadViaPickerKeystrokes(t *testing.T) {
 	f := newFixture(t)
 	f.recips = []Recipient{{Addr: "task:act", Name: "Active job", Badge: "active", Label: "task:act"}}
+	f.listen("task:act")
 	s := f.session()
 	n := 0
 	for _, script := range []string{"M", "<Enter>", "hi", "<Enter>"} {
@@ -536,6 +542,7 @@ func TestNewThreadViaPickerKeystrokes(t *testing.T) {
 func TestPickerContinuesExistingThreadForSamePeer(t *testing.T) {
 	f := newFixture(t)
 	f.deliver(time.Minute, "agent:two", "x1", msgText(t, operator.MsgEnvelope{Thread: "their-thread", Text: "hello"}), "")
+	f.listen("agent:two")
 	s := f.session()
 	s.keys("Mt")
 	s.keys("agent:two<Enter>yo<Enter>")

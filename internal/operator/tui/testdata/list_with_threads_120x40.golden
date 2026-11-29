@@ -6,7 +6,7 @@
     norm poll     25m agent:gamma  Which region for the canary?
     norm multi    20m agent:delta  Which test suites should run?
     norm text     15m agent:delta  What should the release be called?
-    norm confirm  10m agent:epsil~ [exp 7m] Rotate the staging logs now?
+    norm confirm  10m agent:epsil… [exp 7m] Rotate the staging logs now?
     fyi  notices   8m agent:zeta   (2) build 41 finished; tests are green
     thr  1 new     3m agent:two    plain reply from agent two
     thr  1 new    12m Build pipel… Build 41 is flaky on the arm runner; retrying once more before I escalate.

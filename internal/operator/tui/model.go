@@ -71,6 +71,7 @@ const (
 	EffSend
 	EffDiscover
 	EffThreadOpen // load a conversation and clear its unread marker
+	EffRestart    // re-exec the updated akagent binary
 )
 
 // MaxMessageBytes is the compose limit, the message store text limit.
@@ -83,7 +84,29 @@ type Recipient struct {
 	Label string
 	Name  string // readable name; empty shows the address
 	Badge string // status badge such as active, waiting, finished 3h
+	// Tag is "listening" when a live receiver is registered on Addr, else
+	// "no listener". Empty means unknown and is resolved from what the model
+	// has seen listening.
+	Tag string
+	CLI string // Claude Code, Codex, Pi
+	// NameSource is "task" or "session" when Name came from an akagent record,
+	// "cli" when it is only the CLI and a session id.
+	NameSource string
+	Where      string // terminal or tab, when known
+	At         time.Time
+	// Wake is the receiver's wake state; WakeHeld is true when a message may
+	// wait until the agent's next turn.
+	Wake     string
+	WakeHeld bool
+	Why      string
+	Session  string
 }
+
+// Recipient tags.
+const (
+	TagListening  = "listening"
+	TagNoListener = "no listener"
+)
 
 // AddressHint explains the address format in the typed-address prompt.
 const AddressHint = "letters, digits and . _ : @ + - only, up to 128 characters, for example task:my-task"
@@ -97,6 +120,18 @@ type Effect struct {
 	ID      string
 	Summary string
 	Send    operator.SendInput
+}
+
+// sentEntry is a message the operator sent this session and where it stands.
+type sentEntry struct {
+	ID      string
+	To      string
+	Name    string
+	Live    bool // a receiver was listening when it was sent
+	Held    bool // its wake was not armed
+	At      time.Time
+	State   string
+	StateAt time.Time
 }
 
 type row struct {
@@ -169,6 +204,23 @@ type Model struct {
 	composeBack  Mode
 	picked       bool // the open compose started from the picker
 
+	// Live receivers by address, refreshed each poll.
+	live map[string]Recipient
+	// confirmKind is "send" for the no-listener confirm; empty is a dismiss.
+	confirmKind string
+	pendingSend operator.SendInput
+	sentLog     []sentEntry
+	// ThreadWithdrawn counts withdrawal notes not yet viewed.
+	ThreadWithdrawn int
+	thrNewW         int
+
+	// Build is the build revision the TUI started with. Updated is set when the
+	// installed binary on disk changed since start; Restart is set when the
+	// operator asked to re-exec it.
+	Build   string
+	Updated bool
+	Restart bool
+
 	// Scrolling of the detail and conversation views.
 	scroll int
 	stick  bool // conversation follows its newest message
@@ -209,7 +261,8 @@ func (m *Model) SetDisabled(reason string, now time.Time) {
 	m.Items, m.Banner, m.Notice, m.Warning = nil, "", "", ""
 	m.Mode = ModeList
 	m.input, m.draft, m.inputErr, m.msgTo, m.msgReply, m.confirmID = "", "", "", "", "", ""
-	m.discovered = nil
+	m.discovered, m.live, m.sentLog, m.confirmKind = nil, nil, nil, ""
+	m.ThreadWithdrawn = 0
 	m.Threads, m.ThreadUnread, m.ThreadWarn, m.thr, m.thrID, m.msgThread, m.msgTask = nil, 0, "", nil, "", "", ""
 }
 
@@ -336,7 +389,7 @@ func (m *Model) rows() []row {
 		rows = append(rows, row{Key: "fyi:" + s, Item: bySender[s][0], Fyi: bySender[s]})
 	}
 	for i := range m.Threads {
-		if t := m.Threads[i]; t.Unread > 0 {
+		if t := m.Threads[i]; t.Unread > 0 || t.Withdrawn > 0 {
 			rows = append(rows, row{Key: "th:" + t.ID, Thread: &m.Threads[i]})
 		}
 	}
@@ -530,6 +583,8 @@ func (m *Model) keyList(k Key) {
 		m.quit()
 	case k.Rune == 'T':
 		m.toggleThreads()
+	case k.Rune == 'R':
+		m.restart()
 	case k.Rune == 'r':
 		m.emit(Effect{Kind: EffRefresh})
 		m.Message = "refreshing"
@@ -656,6 +711,8 @@ func (m *Model) keyDetail(k Key) {
 		m.resetScroll()
 	case k.Rune == 'q':
 		m.quit()
+	case k.Rune == 'R':
+		m.restart()
 	case k.Rune == 'r':
 		m.emit(Effect{Kind: EffRefresh})
 	case k.Rune == '?':
@@ -919,6 +976,17 @@ func (m *Model) dismiss(r row, have bool) {
 }
 
 func (m *Model) keyConfirm(k Key) {
+	if m.confirmKind == "send" {
+		in := m.pendingSend
+		m.confirmKind, m.pendingSend = "", operator.SendInput{}
+		if k.Special == KeyEnter {
+			m.dispatchSend(in, in.Text)
+			return
+		}
+		m.Mode, m.inputKind = ModeInput, "message"
+		m.Message = "not sent; your draft is kept"
+		return
+	}
 	id := m.confirmID
 	m.confirmID = ""
 	m.Mode = m.prevMode
@@ -948,6 +1016,32 @@ func (m *Model) message(r row, have, forcePicker bool) {
 	m.emit(Effect{Kind: EffDiscover})
 }
 
+func (m *Model) itemByID(id string) (operator.Item, bool) {
+	for _, it := range m.Items {
+		if it.ID == id {
+			return it, true
+		}
+	}
+	return operator.Item{}, false
+}
+
+// isListening reports whether a live receiver is registered on addr.
+func (m *Model) isListening(addr string) bool {
+	_, ok := m.live[addr]
+	return ok
+}
+
+// SetListening installs the live receivers seen on this poll.
+func (m *Model) SetListening(list []Recipient) {
+	m.live = map[string]Recipient{}
+	for _, r := range list {
+		if r.Addr != "" {
+			r.Tag = TagListening
+			m.live[r.Addr] = r
+		}
+	}
+}
+
 func (m *Model) beginMessage(to, replyTo string) {
 	if m.Mode != ModePick && !(m.Mode == ModeInput && m.inputKind == "address") {
 		m.pickBack = m.Mode
@@ -959,7 +1053,36 @@ func (m *Model) beginMessage(to, replyTo string) {
 }
 
 // AddRecipients installs best-effort discovered addresses for the picker.
-func (m *Model) AddRecipients(list []Recipient) { m.discovered = list }
+func (m *Model) AddRecipients(list []Recipient) {
+	m.discovered = list
+	if m.live == nil {
+		m.live = map[string]Recipient{}
+	}
+	for _, r := range list {
+		if r.Tag == TagListening && r.Addr != "" {
+			m.live[r.Addr] = r
+		}
+	}
+}
+
+// tagged returns r with its tag resolved against the live receivers.
+func (m *Model) tagged(r Recipient) Recipient {
+	if l, ok := m.live[r.Addr]; ok {
+		if r.CLI == "" {
+			r.CLI, r.Where, r.Wake, r.WakeHeld, r.Session = l.CLI, l.Where, l.Wake, l.WakeHeld, l.Session
+		}
+		if r.At.IsZero() {
+			r.At = l.At
+		}
+		if l.Name != "" && (r.Name == "" || l.NameSource == "task" || (r.Name == operator.FallbackName(r.Addr) && strings.HasPrefix(r.Name, "agent "))) {
+			r.Name = l.Name
+		}
+		r.Tag = TagListening
+		return r
+	}
+	r.Tag = TagNoListener
+	return r
+}
 
 // Candidates lists the picker entries: discovered akagent tasks ranked by
 // status (active, then waiting or blocked, then recently finished), then recent
@@ -973,10 +1096,24 @@ func (m *Model) Candidates() []Recipient {
 			return
 		}
 		seen[r.Addr] = true
-		out = append(out, r)
+		out = append(out, m.tagged(r))
 	}
 	for _, d := range m.discovered {
 		add(d)
+	}
+	// A live receiver gets a row even when discovery has not listed it.
+	var extra []Recipient
+	for _, l := range m.live {
+		extra = append(extra, l)
+	}
+	sort.Slice(extra, func(i, j int) bool {
+		if !extra[i].At.Equal(extra[j].At) {
+			return extra[i].At.After(extra[j].At)
+		}
+		return extra[i].Addr < extra[j].Addr
+	})
+	for _, l := range extra {
+		add(l)
 	}
 	for _, t := range m.Threads {
 		add(Recipient{Addr: t.Peer, Name: t.Name.Display, Badge: "thread", Label: "thread, last " + age(m.Now.Sub(t.LastAt)) + " ago"})
@@ -989,6 +1126,11 @@ func (m *Model) Candidates() []Recipient {
 	for _, a := range m.sent {
 		add(Recipient{Addr: a, Label: "messaged this session"})
 	}
+	// Listening agents first, then everything nobody is listening on. The sort
+	// is stable, so each group keeps its discovery order.
+	sort.SliceStable(out, func(i, j int) bool {
+		return (out[i].Tag == TagListening) && (out[j].Tag != TagListening)
+	})
 	return append(out, Recipient{Label: "type an address"})
 }
 
@@ -1084,10 +1226,22 @@ func (m *Model) finishCompose() {
 		m.inputErr = "type a message first, or Esc to cancel"
 		return
 	}
+	in := operator.SendInput{To: m.msgTo, Text: text, ReplyTo: m.msgReply, Thread: m.msgThread, Task: m.msgTask}
+	if !m.isListening(m.msgTo) {
+		// Nobody is registered to read this address: the operator must say so.
+		// The draft stays in the prompt if they back out.
+		m.confirmKind, m.pendingSend, m.inputErr = "send", in, ""
+		m.Mode = ModeConfirm
+		return
+	}
+	m.dispatchSend(in, text)
+}
+
+func (m *Model) dispatchSend(in operator.SendInput, text string) {
 	m.composeBack = m.prevMode
 	m.Mode = m.prevMode
 	m.draft, m.input, m.inputErr = text, "", ""
-	m.emit(Effect{Kind: EffSend, Send: operator.SendInput{To: m.msgTo, Text: text, ReplyTo: m.msgReply, Thread: m.msgThread, Task: m.msgTask}})
+	m.emit(Effect{Kind: EffSend, Send: in})
 }
 
 // SendFailed returns to the compose prompt with the draft kept.
@@ -1099,11 +1253,63 @@ func (m *Model) SendFailed(reason string) {
 // Sent records a delivered message and shows the confirmation line.
 func (m *Model) Sent(to string) { m.SentIn(to, "") }
 
+// SentResult records a delivered message: the confirmation line, and an entry
+// whose delivery state the next refreshes keep up to date from the store.
+func (m *Model) SentResult(res operator.SendResult, thread string, now time.Time) {
+	m.SentIn(res.To, thread)
+	l, live := m.live[res.To]
+	e := sentEntry{ID: res.ID, To: res.To, Name: m.nameOf(res.To), Live: live, Held: live && l.WakeHeld, At: now, State: operator.StateQueued, StateAt: now}
+	// The delivery line in the header carries the state from here on, so no
+	// separate (and soon stale) confirmation is kept in the footer.
+	m.Message = ""
+	m.sentLog = append([]sentEntry{e}, m.sentLog...)
+	if len(m.sentLog) > 5 {
+		m.sentLog = m.sentLog[:5]
+	}
+}
+
+// PendingDeliveries returns the sent messages whose state may still change.
+func (m *Model) PendingDeliveries() []sentEntry {
+	var out []sentEntry
+	for _, e := range m.sentLog {
+		if e.State != operator.StateHandled {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// SetDelivery records the store's current state of a sent message.
+func (m *Model) SetDelivery(id string, st operator.DeliveryState) {
+	for i := range m.sentLog {
+		if m.sentLog[i].ID == id {
+			m.sentLog[i].State = st.State
+			if !st.At.IsZero() {
+				m.sentLog[i].StateAt = st.At
+			}
+		}
+	}
+}
+
+// SetUpdated records whether the installed binary changed since start.
+func (m *Model) SetUpdated(changed bool) { m.Updated = changed }
+
+func (m *Model) restart() {
+	if !m.Updated {
+		m.Message = "no update found: the installed akagent has not changed since this view started"
+		return
+	}
+	m.emit(Effect{Kind: EffRestart})
+}
+
 // SentIn is Sent for a message that went into a thread: the conversation opens
 // so the operator sees the message in place.
 func (m *Model) SentIn(to, thread string) {
 	m.draft, m.inputErr = "", ""
 	m.Message = "sent to " + m.nameOf(to)
+	if !m.isListening(to) {
+		m.Message += " (nobody is listening; it will not be read)"
+	}
 	if thread != "" && m.Mode != ModeThread {
 		back := m.composeBack
 		if back != ModeThreads {

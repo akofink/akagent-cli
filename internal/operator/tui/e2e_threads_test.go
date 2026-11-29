@@ -83,6 +83,7 @@ func TestStoreRoundTripPlainEnvelopedAndOperatorReply(t *testing.T) {
 
 func TestPtyThreadsOpenScrollReplyEsc(t *testing.T) {
 	sb := newSandbox(t)
+	sb.listen("workflow:v1:9f3ac1e2d4b5a6978877665544332211ffeeddccbbaa00112233445566778899")
 	sb.seedThreads()
 	pty := openPty(t, 80, 24)
 	cmd := pty.start(t, sb, "operator", "--refresh", "1s")
@@ -133,6 +134,7 @@ func TestPtyThreadsOpenScrollReplyEsc(t *testing.T) {
 
 func TestPtyPickerStartsThreadAndKillSwitchMidConversation(t *testing.T) {
 	sb := newSandbox(t)
+	sb.listen("task:fresh")
 	sb.seedThreads()
 	pty := openPty(t, 80, 24)
 	cmd := pty.start(t, sb, "operator", "--refresh", "1s")
@@ -165,6 +167,7 @@ func TestPtyPickerStartsThreadAndKillSwitchMidConversation(t *testing.T) {
 func TestTmuxThreadsEndToEnd(t *testing.T) {
 	tmuxPath(t)
 	sb := newSandbox(t)
+	sb.listen("agent:two")
 	sb.seedThreads()
 	tm := newTmux(t, sb, 80, 24, sb.bin+" operator --refresh 1s")
 	tm.waitFor("unread 2")

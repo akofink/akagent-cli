@@ -23,25 +23,31 @@ type ThreadMessage struct {
 	Text    string
 	Task    string
 	ReplyTo string
+	// Sys is set for a note the operator side wrote, such as "withdrawn".
+	Sys string
 }
 
 // ThreadSummary is one conversation as listed.
 type ThreadSummary struct {
-	ID       string
-	Peer     string
-	Name     Name
-	Task     string
-	Count    int
-	Unread   int
-	LastAt   time.Time
-	LastDir  string
-	LastText string
+	ID     string
+	Peer   string
+	Name   Name
+	Task   string
+	Count  int
+	Unread int
+	// Withdrawn counts withdrawal notes not yet viewed.
+	Withdrawn int
+	LastAt    time.Time
+	LastDir   string
+	LastText  string
 }
 
 // ThreadList is the conversation list.
 type ThreadList struct {
 	Threads []ThreadSummary
 	Unread  int // total unread messages
+	// Withdrawn is the total of withdrawal notes not yet viewed.
+	Withdrawn int
 	// UnreadThreads is the number of threads with unread messages.
 	UnreadThreads int
 	// Pending counts incoming messages not yet indexed (read-only views cannot
@@ -87,8 +93,10 @@ func threadFor(st *State, m store.Message, env MsgEnvelope) string {
 
 // IngestResult reports an ingest pass.
 type IngestResult struct {
-	Indexed  int
-	Warnings []string
+	Indexed int
+	// Withdrawn counts asks closed because their sender withdrew them.
+	Withdrawn int
+	Warnings  []string
 }
 
 // Ingest moves incoming non-ask messages from the operator inbox into the
@@ -105,6 +113,7 @@ func (s *Service) Ingest() (IngestResult, error) {
 		return res, err
 	}
 	ix := s.index()
+	res.Withdrawn, res.Warnings = s.processWithdrawals()
 	for pass := 0; pass < 5; pass++ {
 		pending, total, err := s.Store.PendingMessageBatch(s.Address, MaxVisible)
 		if err != nil {
@@ -112,7 +121,7 @@ func (s *Service) Ingest() (IngestResult, error) {
 		}
 		var batch []store.Message
 		for _, m := range pending {
-			if !isAskText(m.Text) {
+			if !isAskText(m.Text) && !isWithdrawText(m.Text) {
 				batch = append(batch, m)
 			}
 		}
@@ -207,6 +216,7 @@ func (s *Service) summaries(st *State) []ThreadSummary {
 			a.sum.Peer = a.any
 		}
 		a.sum.Unread = st.unread(id)
+		a.sum.Withdrawn = st.withdrawn(id)
 		a.sum.Name = namer.Resolve(a.sum.Peer, a.hint, a.sum.Task)
 		out = append(out, a.sum)
 		if len(out) >= MaxThreadsListed {
@@ -239,6 +249,7 @@ func (s *Service) Threads() (ThreadList, error) {
 	res.Threads = s.summaries(st)
 	for _, t := range res.Threads {
 		res.Unread += t.Unread
+		res.Withdrawn += t.Withdrawn
 		if t.Unread > 0 {
 			res.UnreadThreads++
 		}
@@ -246,7 +257,7 @@ func (s *Service) Threads() (ThreadList, error) {
 	if s.ReadOnly {
 		if pending, _, perr := s.Store.PendingMessageBatch(s.Address, MaxVisible); perr == nil {
 			for _, m := range pending {
-				if !isAskText(m.Text) {
+				if !isAskText(m.Text) && !isWithdrawText(m.Text) {
 					res.Pending++
 				}
 			}
@@ -323,7 +334,7 @@ func (s *Service) Thread(ref string, limit int, markRead bool) (ThreadView, erro
 		if r.Thread != sum.ID || !visible(r, now) {
 			continue
 		}
-		msg := ThreadMessage{ID: r.ID, Dir: r.Dir, At: r.At, Text: r.Text, Task: r.Task, ReplyTo: r.ReplyTo}
+		msg := ThreadMessage{ID: r.ID, Dir: r.Dir, At: r.At, Text: r.Text, Task: r.Task, ReplyTo: r.ReplyTo, Sys: r.Sys}
 		if r.Dir == "in" {
 			msg.From, msg.To = r.Peer, s.Address
 		} else {
@@ -335,7 +346,7 @@ func (s *Service) Thread(ref string, limit int, markRead bool) (ThreadView, erro
 		view.Truncated = len(view.Messages) - limit
 		view.Messages = view.Messages[len(view.Messages)-limit:]
 	}
-	if markRead && !s.ReadOnly && sum.Unread > 0 {
+	if markRead && !s.ReadOnly && (sum.Unread > 0 || sum.Withdrawn > 0) {
 		if _, err := s.index().Append(Record{Kind: "read", Thread: sum.ID}); err != nil {
 			return view, err
 		}

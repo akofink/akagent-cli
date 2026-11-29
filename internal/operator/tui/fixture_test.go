@@ -1,8 +1,13 @@
 package tui
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +28,8 @@ type fixture struct {
 	err     error // returned by List when set
 	lists   int
 	recips  []Recipient
+	live    []Recipient
+	finder  *operator.ListenerFinder
 	sendErr error
 }
 
@@ -34,6 +41,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, st: st, at: fixtureNow, sw: operator.SwitchState{Enabled: true, Reason: "enabled"}}
+	f.finder = &operator.ListenerFinder{Home: t.TempDir() + "/aw", Now: func() time.Time { return f.at }}
 	f.svc = &operator.Service{Store: st, Now: func() time.Time { return f.at }, Address: "operator:akwin", Switch: func() operator.SwitchState { return f.sw }}
 	return f
 }
@@ -73,6 +81,17 @@ func (f *fixture) Send(in operator.SendInput) (operator.SendResult, error) {
 	return f.svc.Send(in)
 }
 func (f *fixture) Recipients() []Recipient { return f.recips }
+func (f *fixture) Listening() []Recipient  { return f.live }
+
+// listen registers live receivers by address; call it before session().
+func (f *fixture) listen(addrs ...string) {
+	for _, a := range addrs {
+		f.live = append(f.live, Recipient{Addr: a, CLI: "Claude Code", At: fixtureNow.Add(-time.Minute)})
+	}
+}
+func (f *fixture) Delivery(id, to string) (operator.DeliveryState, error) {
+	return f.svc.Delivery(f.finder, id, to)
+}
 func (f *fixture) Threads() (operator.ThreadList, error) {
 	return f.svc.Threads()
 }
@@ -157,3 +176,33 @@ func mustContain(t *testing.T, screen string, parts ...string) {
 }
 
 var _ = fmt.Sprintf
+
+// writeReceiver registers a live receiver for addr in the sandbox's isolated
+// agent-workflow state, as the agent inbox adapter would. The pid is the test
+// process, so the receiver counts as alive for the duration of the test.
+func (s *sandbox) listen(addr string, extra ...string) {
+	s.t.Helper()
+	wake, session := "ready", ""
+	if len(extra) > 0 {
+		wake = extra[0]
+	}
+	if len(extra) > 1 {
+		session = extra[1]
+	}
+	now := time.Now()
+	sum := sha256.Sum256([]byte(addr))
+	root := filepath.Join(s.root, "state", "agent-workflow", "v1", "inst", "dom-"+hex.EncodeToString(sum[:4]))
+	dir := filepath.Join(root, "receivers", hex.EncodeToString(sum[:]))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		s.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "workflow-root.json"), []byte(`{"schema":1,"host":"x","domain":"dom"}`), 0o600); err != nil {
+		s.t.Fatal(err)
+	}
+	rec := map[string]any{"schema": 1, "adapter": "agent-inbox-mcp/1", "cli": "claude", "client": map[string]any{"name": "claude-code", "title": "Claude Code"}, "recipient": addr, "host": "", "pid": os.Getpid(), "cli_pid": 0, "session": session, "mode": "unattended", "state": "ready",
+		"updated_at": now.UnixMilli(), "expires_at": now.Add(time.Hour).UnixMilli(), "wake": map[string]any{"state": wake}}
+	data, _ := json.Marshal(rec)
+	if err := os.WriteFile(filepath.Join(dir, "gen-1.json"), data, 0o600); err != nil {
+		s.t.Fatal(err)
+	}
+}

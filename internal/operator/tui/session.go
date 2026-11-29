@@ -22,8 +22,13 @@ type Backend interface {
 	Threads() (operator.ThreadList, error)
 	// Thread loads one conversation; markRead clears its unread marker.
 	Thread(id string, markRead bool) (operator.ThreadView, error)
-	// Recipients returns best-effort discovered addresses; it never fails the UI.
+	// Recipients returns best-effort discovered addresses, listening agents
+	// first; it never fails the UI.
 	Recipients() []Recipient
+	// Listening returns the live receivers. It is cheap enough for every poll.
+	Listening() []Recipient
+	// Delivery reads where a sent message stands in the store.
+	Delivery(id, to string) (operator.DeliveryState, error)
 	Now() time.Time
 }
 
@@ -32,6 +37,9 @@ type Backend interface {
 // never touches it.
 type ServiceBackend struct {
 	Open func() (*operator.Service, error)
+	// Finder discovers receivers and keeps a short cache. Nil discovers afresh
+	// each call.
+	Finder *operator.ListenerFinder
 }
 
 func (b ServiceBackend) Switch() operator.SwitchState { return operator.CheckSwitch() }
@@ -97,31 +105,91 @@ func (b ServiceBackend) Thread(id string, markRead bool) (operator.ThreadView, e
 	return svc.Thread(id, 0, markRead)
 }
 
-// Recipients lists akagent tasks ranked by status as task:<id> addresses.
-// Task and execution records carry no inbox address, so task:<id> is a
-// convention, not a guarantee; the picker always offers typing an address.
+func toRecipient(r operator.Recipient) Recipient {
+	out := Recipient{Addr: r.Addr, Name: r.Name, NameSource: r.NameSource, Tag: r.Tag, CLI: r.CLI, Where: r.Where, At: r.At, Wake: r.Wake, WakeHeld: r.WakeHeld, Why: r.Why, Session: r.Session}
+	if r.Source == "task-convention" {
+		out.Badge = r.Status
+		out.Label = r.Addr
+	}
+	return out
+}
+
+// Recipients lists who a message can go to: agents with a live registered
+// receiver first, tagged listening, then the task:<id> convention entries
+// ranked by task status, tagged no listener (task records carry no inbox
+// address, so task:<id> is a convention nobody necessarily reads). The picker
+// always offers typing an address too.
 func (b ServiceBackend) Recipients() []Recipient {
 	svc, err := b.Open()
 	if err != nil {
 		return nil
 	}
 	now := svc.Now()
+	list, _ := svc.Recipients(b.Finder)
 	var out []Recipient
-	for _, sg := range svc.Suggest() {
-		badge := sg.Status
-		if sg.Tier == operator.TierFinished {
-			badge += " " + age(now.Sub(sg.At))
+	for _, r := range list {
+		t := toRecipient(r)
+		if r.Source == "task-convention" && r.Tier == operator.TierFinished {
+			t.Badge += " " + age(now.Sub(r.At))
 		}
-		out = append(out, Recipient{Addr: sg.Addr, Name: sg.Title, Badge: badge, Label: sg.Addr})
+		out = append(out, t)
 	}
 	return out
+}
+
+// Listening lists the agents with a live registered receiver.
+func (b ServiceBackend) Listening() []Recipient {
+	svc, err := b.Open()
+	if err != nil {
+		return nil
+	}
+	f := b.Finder
+	if f == nil {
+		f = &operator.ListenerFinder{}
+	}
+	idx := svc.RecipientIndex(f)
+	var out []Recipient
+	for _, l := range idx {
+		if !l.Listening {
+			continue
+		}
+		out = append(out, Recipient{Addr: l.Addr, Name: l.Name, NameSource: l.NameSource, Tag: TagListening, CLI: l.CLI, Where: l.Where, At: l.UpdatedAt, Wake: l.Wake, WakeHeld: l.WakeHeld(), Session: l.Session})
+	}
+	return out
+}
+
+// Delivery reads the state of a sent message from the store.
+func (b ServiceBackend) Delivery(id, to string) (operator.DeliveryState, error) {
+	svc, err := b.Open()
+	if err != nil {
+		return operator.DeliveryState{}, err
+	}
+	f := b.Finder
+	if f == nil {
+		f = &operator.ListenerFinder{}
+	}
+	return svc.Delivery(f, id, to)
 }
 
 // Session joins a model to a backend.
 type Session struct {
 	M *Model
 	B Backend
+	// Watch notices when the installed binary changes. Nil (scripted runs and
+	// tests) turns update detection off, so --keys output stays deterministic.
+	Watch Watcher
 }
+
+// Watcher reports whether the installed akagent changed, and can say whether
+// it can be started now.
+type Watcher interface {
+	Changed() bool
+	Runnable() error
+}
+
+// ErrRestart is returned by Run after the terminal is restored when the
+// operator asked to restart into the updated binary.
+var ErrRestart = errors.New("restart requested")
 
 // NewSession builds a session for the local machine.
 func NewSession(b Backend, refresh time.Duration) *Session {
@@ -154,6 +222,15 @@ func (s *Session) Refresh() {
 		return
 	}
 	s.M.SetData(res, now)
+	s.M.SetListening(s.B.Listening())
+	for _, e := range s.M.PendingDeliveries() {
+		if st, derr := s.B.Delivery(e.ID, e.To); derr == nil {
+			s.M.SetDelivery(e.ID, st)
+		}
+	}
+	if s.Watch != nil {
+		s.M.SetUpdated(s.Watch.Changed())
+	}
 	if tl, terr := s.B.Threads(); terr != nil {
 		s.M.SetThreadError(errText(terr))
 	} else {
@@ -182,6 +259,14 @@ func (s *Session) RunEffects() {
 			s.M.Quit = true
 		case EffRefresh:
 			s.Refresh()
+		case EffRestart:
+			if s.Watch == nil {
+				s.M.Message = "restart is not available here; quit and rerun akagent operator"
+			} else if err := s.Watch.Runnable(); err != nil {
+				s.M.Message = "cannot restart (" + errText(err) + "); quit and rerun akagent operator"
+			} else {
+				s.M.Restart, s.M.Quit = true, true
+			}
 		case EffDiscover:
 			if sw := s.B.Switch(); sw.Enabled {
 				s.mutate(e)
@@ -243,7 +328,7 @@ func (s *Session) mutate(e Effect) {
 			s.M.SendFailed(errText(err))
 			return
 		}
-		s.M.SentIn(res.To, e.Send.Thread)
+		s.M.SentResult(res, e.Send.Thread, s.B.Now())
 	case EffThreadOpen:
 		v, err := s.B.Thread(e.ID, true)
 		if err != nil {

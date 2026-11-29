@@ -131,6 +131,7 @@ A missing process, terminal, provider session, checkout, or credential never pro
 Ask with `akagent operator ask --from <own-address> --type confirm|poll|multi|text|provide|ack --title <title> [--blocking] [--dedupe <key>] [--expires <absolute RFC3339>]`, then listen on your own inbox and accept only a `--reply-to` reply to your ask id.
 Use at most five open asks, an absolute `--expires`, and never send secrets.
 Never run `operator answer`; it is operator-only.
+Once the blocker is gone or the question no longer matters, withdraw the ask instead of leaving it for the operator: `akagent operator withdraw <ask-id> --from <own-address> --reason "<why>"` (the same `--from` as the ask; allowed in agent environments, safe to retry). Do not wait for a reply to a withdrawal; nothing is sent back, and an answer already sent still stands (`already_closed`).
 If it exits with category `disabled`, the feature is switched off: use your normal escalation path (report_up to your parent, or ask in your pane).
 
 ## Replying to the operator

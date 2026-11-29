@@ -94,6 +94,11 @@ func Run(s *Session, in, out *os.File) (err error) {
 		_, _ = io.WriteString(out, frame(Render(s.M, w, h), w))
 	}
 	draw()
+	defer func() {
+		if err == nil && s.M.Restart {
+			err = ErrRestart
+		}
+	}()
 	for !s.M.Quit {
 		select {
 		case ks, ok := <-keys:

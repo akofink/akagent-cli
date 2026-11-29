@@ -1,0 +1,40 @@
+ akagent operator @akwin | open 1 | blocking 0 | fyi 0 | 15:00:00
+agent:alpha
+address agent:alpha  thread agent:alpha
+name: derived from the address (no record names it)
+
+-- withdrawn by agent:alpha: the PR was closed  0s ago  [new]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Esc back  j/k PgUp/PgDn scroll  g/G top/bottom  m reply  ? help  q quit
