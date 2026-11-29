@@ -158,7 +158,11 @@ func Check(snapshot Snapshot, runner Runner, options Options) Report {
 		result := checkExecution(execution, terminal)
 		if !terminal && !ExecutionClosed(execution) && !options.Offline {
 			ctx, cancel := context.WithTimeout(context.Background(), resourceTimeout)
-			result = checkTmux(ctx, runner, execution)
+			if execution.HC != nil && execution.TmuxPane == "" {
+				result = checkHC(ctx, runner, execution)
+			} else {
+				result = checkTmux(ctx, runner, execution)
+			}
 			cancel()
 		}
 		if !terminal && !ExecutionClosed(execution) && result.Code == "live" {

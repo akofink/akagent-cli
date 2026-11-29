@@ -231,6 +231,22 @@ Offline checks do not contact tmux; terminal executions retain the offline consi
 Closed executions remain `current` `closed`, and terminal tasks retain `stale` `task_terminal` for open executions regardless of pane state.
 No adapter ever closes a record.
 
+### Terminal: hc
+
+An execution begun in an hc terminal without a tmux pane has no pane to read.
+When `$HC_TERMINAL_ID` is set and `$TMUX_PANE` is not, `task begin` reads `hc get --json <terminal>` on the owning host and records an `hc` binding: the terminal address, its `created_ms`, and the foreground program name.
+It records nothing unless hc answers with a well-formed record naming that address in state `live` with a foreground program, so an unobserved terminal stays `unknown` `pane_unbound`.
+A check re-reads `hc get --json <terminal>` for an open execution on this host and reports:
+
+- `current` `live` only when the address still has the recorded `created_ms`, hc reports it `live`, and the foreground name equals the recorded one.
+- `unknown` `foreground_changed` when the terminal is live but the bound program is no longer in the foreground, for example a shell after the agent exited.
+- `missing` `hc_terminal_reused` when the address now names a terminal with a different `created_ms`.
+- `missing` `hc_terminal_ended` when hc reports the terminal `finished`, `exited` or `dead`.
+- `unknown` `hc_unavailable` when hc is missing, times out, exits non-zero (including an unknown address) or returns anything other than one record for that address; `unknown` `state_unavailable` for any other state; `unknown` `remote_host` for another host without contacting it.
+
+An unreachable hc is therefore never live, and `task repair superseded-execution` keeps its guard unchanged: it requires the successor's finding to be `live` and still needs the operator's `--verified-ended` attestation for the predecessor.
+Records created before this binding, or in a terminal hc could not read, keep `pane_unbound`.
+
 ### Lifecycle shortcuts and explicit repair
 
 `task begin <task-id> --title <title> --execution-id <id> --command <label>` creates or adopts a managed task and execution, sets both conditions active, and captures tmux binding at execution creation.

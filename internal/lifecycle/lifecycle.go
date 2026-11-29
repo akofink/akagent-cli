@@ -129,6 +129,7 @@ type ExecutionRequest struct {
 	Host             string
 	TmuxPane         string
 	TmuxServer       string
+	HC               *store.HCBinding
 	PredecessorID    string
 	PromptReference  string
 	WorkingContext   string

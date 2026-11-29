@@ -137,3 +137,64 @@ func TestLegacyExecutionWithoutServerIdentityKeepsPaneOnlyBehavior(t *testing.T)
 		t.Fatalf("legacy binding: %s", check.stdout)
 	}
 }
+
+type hcRunner struct {
+	output string
+	err    error
+}
+
+func (r hcRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+	if name != "hc" || strings.Join(args, " ") != "get --json t9" {
+		return nil, errors.New("unexpected command")
+	}
+	return []byte(r.output), r.err
+}
+
+const hcLive = `{"address":"t9","created_ms":1000,"state":"live","foreground":{"name":"claude"}}`
+
+func TestRepairSupersededObservesHCSuccessor(t *testing.T) {
+	setupTaskCommandTest(t)
+	t.Setenv("TMUX_PANE", "")
+	t.Setenv("HC_TERMINAL_ID", "t9")
+	host, _ := os.Hostname()
+	previous := checkRunner
+	checkRunner = hcRunner{output: hcLive}
+	t.Cleanup(func() { checkRunner = previous })
+	mustRun(t, []string{"task", "create", "--title", "takeover", "--task-id", "hc-task"},
+		[]string{"task", "execution", "create", "hc-task", "--execution-id", "old", "--target", "external", "--host", host},
+		[]string{"task", "begin", "hc-task", "--title", "takeover", "--execution-id", "new", "--command", "claude"})
+	if result := runCommand(t, []string{"task", "inspect", "hc-task"}); !strings.Contains(result.stdout, "t9") {
+		t.Fatalf("hc binding not recorded: %+v", result)
+	}
+	// A repeated begin from the same terminal stays idempotent.
+	mustRun(t, []string{"task", "begin", "hc-task", "--title", "takeover", "--execution-id", "new", "--command", "claude"})
+	base := []string{"task", "repair", "superseded-execution", "--task-id", "hc-task", "--execution-id", "old", "--successor-id", "new"}
+	if result := runCommand(t, base); result.code != 0 || !strings.Contains(result.stdout, "old,0,") {
+		t.Fatalf("live hc successor refused: %+v", result)
+	}
+	for name, runner := range map[string]hcRunner{
+		"unreachable": {err: errors.New("hc down")},
+		"malformed":   {output: "{"},
+		"reused":      {output: strings.Replace(hcLive, "1000", "2000", 1)},
+		"shell":       {output: strings.Replace(hcLive, `"claude"`, `"zsh"`, 1)},
+		"finished":    {output: strings.Replace(hcLive, `"live"`, `"finished"`, 1)},
+	} {
+		checkRunner = runner
+		if result := runCommand(t, base); result.code == 0 || !strings.Contains(result.stdout, "Successor is not observed live") {
+			t.Fatalf("%s: accepted unverifiable successor: %+v", name, result)
+		}
+	}
+}
+
+func TestBeginInHCTerminalNotLiveStaysUnbound(t *testing.T) {
+	setupTaskCommandTest(t)
+	t.Setenv("TMUX_PANE", "")
+	t.Setenv("HC_TERMINAL_ID", "t9")
+	previous := checkRunner
+	checkRunner = hcRunner{err: errors.New("hc down")}
+	t.Cleanup(func() { checkRunner = previous })
+	mustRun(t, []string{"task", "begin", "hc-task", "--title", "x", "--execution-id", "new", "--command", "claude"})
+	if result := runCommand(t, []string{"task", "inspect", "hc-task"}); strings.Contains(result.stdout, "t9") {
+		t.Fatalf("bound without evidence: %+v", result)
+	}
+}
