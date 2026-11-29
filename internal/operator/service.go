@@ -1,0 +1,476 @@
+package operator
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/akofink/akagent-cli/internal/store"
+	"github.com/google/uuid"
+)
+
+// Service reads and writes operator asks through the message store.
+type Service struct {
+	Store   *store.Store
+	Now     func() time.Time
+	Address string
+}
+
+// NewService returns a service for the local operator address.
+func NewService(s *store.Store) *Service {
+	return &Service{Store: s, Now: func() time.Time { return time.Now().UTC() }, Address: Address()}
+}
+
+func (s *Service) now() time.Time { return s.Now().UTC() }
+
+// AskInput is a validated request to open an ask.
+type AskInput struct {
+	From     string
+	ID       string
+	Artifact string
+	Envelope Envelope
+}
+
+// AskResult reports the outcome of Ask. Status is created, already_open, or
+// already_closed.
+type AskResult struct {
+	Status   string `json:"status"`
+	ID       string `json:"id"`
+	Operator string `json:"operator"`
+	Open     int    `json:"open"`
+	Cap      int    `json:"cap"`
+}
+
+var idUnsafe = nonIDChars()
+
+func slug(s string) string { return idUnsafe.ReplaceAllString(s, "-") }
+
+// Ask opens an ask, or reports the existing one for the same id.
+func (s *Service) Ask(in AskInput) (AskResult, error) {
+	env := in.Envelope
+	text, err := env.Validate()
+	if err != nil {
+		return AskResult{}, err
+	}
+	id := in.ID
+	if id == "" {
+		suffix := env.Dedupe
+		if suffix == "" {
+			u, uerr := uuid.NewV7()
+			if uerr != nil {
+				return AskResult{}, &Error{Category: "internal", Message: "Failed to generate an ask id", Recovery: "Retry the ask"}
+			}
+			suffix = strings.ReplaceAll(u.String(), "-", "")
+		}
+		id = "ask-" + slug(in.From) + "-" + suffix
+	}
+	if !strings.HasPrefix(id, "ask-") || len(id) > maxIDLen {
+		return AskResult{}, usageErr("The ask id must start with ask- and stay within 120 characters", "Omit --id or use a shorter one, or use a shorter --from or --dedupe")
+	}
+	result := AskResult{ID: id, Operator: s.Address, Cap: MaxOpenPerSender}
+	existing, readErr := s.Store.ReadMessage(s.Address, id)
+	if readErr == nil {
+		return s.existingAsk(existing, in, text, result)
+	}
+	var storeErr *store.Error
+	if !errors.As(readErr, &storeErr) || storeErr.Kind != store.KindNotFound {
+		return AskResult{}, readErr
+	}
+	if env.Expires != "" {
+		if at, perr := time.Parse(time.RFC3339, env.Expires); perr == nil && !at.After(s.now()) {
+			return AskResult{}, usageErr("--expires is already in the past", "Choose a future absolute time")
+		}
+	}
+	pending, _, err := s.Store.PendingMessageBatch(s.Address, MaxVisible)
+	if err != nil {
+		return AskResult{}, err
+	}
+	var open []string
+	for _, m := range pending {
+		if m.From != in.From {
+			continue
+		}
+		if e, ok := DecodeEnvelope(m.Text); ok && expired(e, s.now()) {
+			continue
+		}
+		open = append(open, m.ID)
+	}
+	result.Open = len(open)
+	if len(open) >= MaxOpenPerSender {
+		return AskResult{}, &Error{Category: "ask_cap_reached", Message: fmt.Sprintf("%s already has %d open asks, the per-sender cap of %d: %s", in.From, len(open), MaxOpenPerSender, strings.Join(open, ", ")), Recovery: "Do not retry. Wait for the operator to answer an open ask, fold this question into one, or fall back to your normal escalation path such as report_up"}
+	}
+	created, _, err := s.Store.CreateMessage(store.Message{ID: id, To: s.Address, From: in.From, Text: text, Artifact: in.Artifact, CreatedAt: s.now()})
+	if err != nil {
+		if errors.As(err, &storeErr) && storeErr.Kind == store.KindConflict {
+			result.Status = "already_open"
+			return result, nil
+		}
+		return AskResult{}, err
+	}
+	if created {
+		result.Status = "created"
+		result.Open++
+	} else {
+		result.Status = "already_open"
+	}
+	return result, nil
+}
+
+func (s *Service) existingAsk(existing store.Message, in AskInput, text string, result AskResult) (AskResult, error) {
+	same := existing.From == in.From && existing.Text == text && existing.Artifact == in.Artifact
+	switch {
+	case existing.AckedAt == nil:
+		result.Status = "already_open"
+	case same:
+		result.Status = "already_closed"
+	default:
+		return AskResult{}, &Error{Category: "conflict", Message: "That ask id was already answered or expired and the new content differs", Recovery: "Use a new --dedupe key or --id for a new ask"}
+	}
+	return result, nil
+}
+
+func expired(e Envelope, now time.Time) bool {
+	if e.Expires == "" {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339, e.Expires)
+	return err == nil && !at.After(now)
+}
+
+// Item is one pending ask as presented to the operator.
+type Item struct {
+	ID          string
+	From        string
+	Type        string
+	Kind        string
+	Urgency     string
+	Blocking    bool
+	Malformed   bool
+	Title       string
+	Detail      string
+	Task        string
+	Expires     string
+	Default     string
+	Artifact    string
+	Options     []Option
+	Recommended []string
+	CreatedAt   time.Time
+	Secret      bool
+	Envelope    Envelope
+}
+
+// ListResult is the ranked operator queue.
+type ListResult struct {
+	Operator     string
+	Open         int
+	Blocking     int
+	FYI          int
+	Malformed    int
+	Expired      int
+	TotalPending int
+	Notice       string
+	Banner       string
+	Items        []Item
+	Warnings     []string
+}
+
+func urgencyRank(u string) int {
+	for i, v := range Urgencies {
+		if v == u {
+			return i
+		}
+	}
+	return 2
+}
+
+// Rank sorts items: blocking first, then urgency, oldest, and id.
+func Rank(items []Item) {
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		if a.Blocking != b.Blocking {
+			return a.Blocking
+		}
+		if ra, rb := urgencyRank(a.Urgency), urgencyRank(b.Urgency); ra != rb {
+			return ra < rb
+		}
+		if !a.CreatedAt.Equal(b.CreatedAt) {
+			return a.CreatedAt.Before(b.CreatedAt)
+		}
+		return a.ID < b.ID
+	})
+}
+
+func toItem(m store.Message) Item {
+	env, ok := DecodeEnvelope(m.Text)
+	it := Item{ID: m.ID, From: m.From, Artifact: m.Artifact, CreatedAt: m.CreatedAt.UTC(), Envelope: env, Malformed: !ok}
+	if !ok {
+		it.Type, it.Kind, it.Urgency = "text", "unknown", "normal"
+		it.Title = m.Text
+		return it
+	}
+	it.Type, it.Kind, it.Urgency, it.Blocking = env.Type, env.Kind, env.Urgency, env.Blocking
+	it.Title, it.Detail, it.Task, it.Expires, it.Default = env.Title, env.Detail, env.Task, env.Expires, env.Default
+	it.Options, it.Recommended, it.Secret = env.Options, env.Recommended, env.Secret
+	return it
+}
+
+// List returns the ranked open asks. As a deliberate side effect it records an
+// expired reply for each expired ask and acknowledges it, so an expired
+// blocking ask is never silently dropped. The message store lists only the
+// oldest 100 pending messages; Banner says so when more exist.
+func (s *Service) List() (ListResult, error) {
+	res := ListResult{Operator: s.Address}
+	now := s.now()
+	var pending []store.Message
+	total := 0
+	for pass := 0; pass < 5; pass++ {
+		var err error
+		pending, total, err = s.Store.PendingMessageBatch(s.Address, MaxVisible)
+		if err != nil {
+			return ListResult{}, err
+		}
+		reaped := 0
+		var live []store.Message
+		for _, m := range pending {
+			env, ok := DecodeEnvelope(m.Text)
+			if ok && expired(env, now) {
+				if rerr := s.reap(m, env); rerr != nil {
+					res.Warnings = append(res.Warnings, Neutralize(m.ID, 128)+": "+Neutralize(rerr.Error(), 160))
+					live = append(live, m)
+					continue
+				}
+				reaped++
+				res.Expired++
+				continue
+			}
+			live = append(live, m)
+		}
+		pending = live
+		total -= reaped
+		if reaped == 0 || total <= len(pending) {
+			break
+		}
+	}
+	for _, m := range pending {
+		it := toItem(m)
+		res.Items = append(res.Items, it)
+		res.Open++
+		switch {
+		case it.Malformed:
+			res.Malformed++
+		case it.Type == "ack":
+			res.FYI++
+		}
+		if it.Blocking {
+			res.Blocking++
+		}
+	}
+	Rank(res.Items)
+	res.TotalPending = total
+	if total > WarnPending {
+		res.Notice = fmt.Sprintf("%d asks are pending; answer or expire stale asks before the queue passes %d", total, MaxVisible)
+	}
+	if total > MaxVisible {
+		res.Banner = fmt.Sprintf("showing oldest %d of %d pending asks; newer asks are hidden until older ones are handled", MaxVisible, total)
+	}
+	return res, nil
+}
+
+type answerBody struct {
+	Ask     string   `json:"ask"`
+	Choice  string   `json:"choice,omitempty"`
+	Choices []string `json:"choices,omitempty"`
+	Text    string   `json:"text,omitempty"`
+	Note    string   `json:"note,omitempty"`
+	Expired bool     `json:"expired,omitempty"`
+	Default string   `json:"default,omitempty"`
+}
+
+func answerText(b answerBody) (string, error) {
+	data, err := json.Marshal(b)
+	if err != nil {
+		return "", &Error{Category: "internal", Message: "Failed to encode the answer", Recovery: "Retry the command"}
+	}
+	return AnswerTag + string(data), nil
+}
+
+// reap sends the expired reply when anyone could be waiting, then acks the ask.
+func (s *Service) reap(m store.Message, env Envelope) error {
+	if env.Blocking || env.Default != "" {
+		text, err := answerText(answerBody{Ask: m.ID, Expired: true, Default: env.Default})
+		if err != nil {
+			return err
+		}
+		if _, _, err := s.Store.CreateMessage(store.Message{ID: "exp-" + m.ID, To: m.From, From: s.Address, Text: text, ReplyTo: m.ID, CreatedAt: s.now()}); err != nil {
+			return err
+		}
+	}
+	_, _, err := s.Store.AcknowledgeMessage(s.Address, m.ID, s.Address, s.now())
+	return err
+}
+
+// AnswerInput is the operator's reply to one ask.
+type AnswerInput struct {
+	ID      string
+	Choice  string
+	Choices []string
+	Text    string
+	Note    string
+}
+
+// AnswerResult reports a sent answer.
+type AnswerResult struct {
+	ID       string `json:"id"`
+	AnswerID string `json:"answer_id"`
+	To       string `json:"to"`
+	Created  bool   `json:"created"`
+}
+
+// Answer validates the reply against the ask, sends it to the asker with
+// reply-to, and acknowledges the ask. Callers enforce the operator-only guard.
+func (s *Service) Answer(in AnswerInput) (AnswerResult, error) {
+	m, err := s.Store.ReadMessage(s.Address, in.ID)
+	if err != nil {
+		return AnswerResult{}, err
+	}
+	if m.AckedAt != nil {
+		return AnswerResult{}, &Error{Category: "already_closed", Message: "That ask is already answered or expired", Recovery: "Run `akagent operator list` for open asks"}
+	}
+	it := toItem(m)
+	if !it.Malformed && expired(it.Envelope, s.now()) {
+		if rerr := s.reap(m, it.Envelope); rerr != nil {
+			return AnswerResult{}, rerr
+		}
+		return AnswerResult{}, &Error{Category: "expired", Message: "That ask expired and was closed with an expired reply to the asker", Recovery: "Run `akagent operator list` for open asks"}
+	}
+	if it.Secret {
+		return AnswerResult{}, secretErr()
+	}
+	body := answerBody{Ask: m.ID}
+	if len(in.Note) > MaxNoteBytes {
+		return AnswerResult{}, usageErr("--note is limited to 1024 bytes", "Shorten the note")
+	}
+	body.Note = in.Note
+	if err := validateAnswer(it, in, &body); err != nil {
+		return AnswerResult{}, err
+	}
+	text, err := answerText(body)
+	if err != nil {
+		return AnswerResult{}, err
+	}
+	created, _, err := s.Store.CreateMessage(store.Message{ID: "ans-" + m.ID, To: m.From, From: s.Address, Text: text, ReplyTo: m.ID, CreatedAt: s.now()})
+	if err != nil {
+		var storeErr *store.Error
+		if errors.As(err, &storeErr) && storeErr.Kind == store.KindConflict {
+			return AnswerResult{}, &Error{Category: "conflict", Message: "A different answer was already sent for this ask", Recovery: "Run `akagent operator list`; the earlier answer stands"}
+		}
+		return AnswerResult{}, err
+	}
+	if _, _, err := s.Store.AcknowledgeMessage(s.Address, m.ID, s.Address, s.now()); err != nil {
+		return AnswerResult{}, err
+	}
+	return AnswerResult{ID: m.ID, AnswerID: "ans-" + m.ID, To: m.From, Created: created}, nil
+}
+
+func validateAnswer(it Item, in AnswerInput, body *answerBody) error {
+	if it.Malformed {
+		if in.Choice != "" || len(in.Choices) > 0 || in.Text == "" {
+			return usageErr("This ask has a malformed envelope; answer it with --text only", "Use --text <answer>")
+		}
+		body.Text = in.Text
+		return textLimit(in.Text)
+	}
+	keys := map[string]bool{}
+	for _, o := range it.Options {
+		keys[o.Key] = true
+	}
+	switch it.Type {
+	case "confirm", "poll":
+		if in.Choice == "" || len(in.Choices) > 0 || in.Text != "" {
+			return usageErr("This ask needs exactly --choice <key>", "Use --choice with one of: "+keyList(it.Options))
+		}
+		if !keys[in.Choice] {
+			return usageErr("--choice is not an option of this ask", "Use one of: "+keyList(it.Options))
+		}
+		body.Choice = in.Choice
+	case "multi":
+		if len(in.Choices) == 0 || in.Choice != "" || in.Text != "" {
+			return usageErr("This ask needs --choices <key,key>", "Use --choices with keys from: "+keyList(it.Options))
+		}
+		seen := map[string]bool{}
+		for _, c := range in.Choices {
+			if !keys[c] || seen[c] {
+				return usageErr("--choices must be distinct option keys of this ask", "Use keys from: "+keyList(it.Options))
+			}
+			seen[c] = true
+		}
+		if min := it.Envelope.Min; len(in.Choices) < min || (it.Envelope.Max != 0 && len(in.Choices) > it.Envelope.Max) {
+			return usageErr(fmt.Sprintf("This ask accepts %d through %d choices", it.Envelope.Min, effectiveMax(it)), "Adjust --choices")
+		}
+		body.Choices = in.Choices
+	case "text", "provide":
+		if in.Text == "" || in.Choice != "" || len(in.Choices) > 0 {
+			return usageErr("This ask needs --text <answer>", "Use --text")
+		}
+		body.Text = in.Text
+		return textLimit(in.Text)
+	default:
+		return usageErr("An ack ask takes no answer", "Use `akagent operator ack-fyi`")
+	}
+	return nil
+}
+
+func effectiveMax(it Item) int {
+	if it.Envelope.Max != 0 {
+		return it.Envelope.Max
+	}
+	return len(it.Options)
+}
+
+func textLimit(text string) error {
+	if len(text) > MaxAnswerTextByte {
+		return usageErr("--text is limited to 4096 bytes", "Shorten the answer or point to an artifact")
+	}
+	return nil
+}
+
+func keyList(opts []Option) string {
+	keys := make([]string, 0, len(opts))
+	for _, o := range opts {
+		keys = append(keys, o.Key)
+	}
+	return strings.Join(keys, ", ")
+}
+
+// AckResult reports an fyi bulk acknowledgement.
+type AckResult struct {
+	Acked     int      `json:"acked"`
+	IDs       []string `json:"ids"`
+	Remaining int      `json:"remaining"`
+}
+
+// AckFYI acknowledges pending ack-type asks, optionally from one sender.
+func (s *Service) AckFYI(sender string) (AckResult, error) {
+	pending, total, err := s.Store.PendingMessageBatch(s.Address, MaxVisible)
+	if err != nil {
+		return AckResult{}, err
+	}
+	res := AckResult{IDs: []string{}}
+	for _, m := range pending {
+		env, ok := DecodeEnvelope(m.Text)
+		if !ok || env.Type != "ack" || env.Blocking || (sender != "" && m.From != sender) {
+			continue
+		}
+		if _, changed, aerr := s.Store.AcknowledgeMessage(s.Address, m.ID, s.Address, s.now()); aerr != nil {
+			return res, aerr
+		} else if changed {
+			res.Acked++
+			res.IDs = append(res.IDs, m.ID)
+		}
+	}
+	res.Remaining = total - res.Acked
+	return res, nil
+}

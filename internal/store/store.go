@@ -84,6 +84,9 @@ func OpenAt(root string) (*Store, error) {
 func (s *Store) Root() string { return s.root }
 
 // stateRoot resolves the XDG state root for the akagent application.
+// StateRoot resolves the state root path without creating or opening it.
+func StateRoot() (string, error) { return stateRoot() }
+
 func stateRoot() (string, error) {
 	if dir := os.Getenv("XDG_STATE_HOME"); dir != "" {
 		if !filepath.IsAbs(dir) {

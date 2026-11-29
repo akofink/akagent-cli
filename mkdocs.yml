@@ -28,6 +28,7 @@ nav:
       - Session retrospection: session-retrospection.md
   - Reference:
       - Task CLI contract: task-cli.md
+      - Operator inbox: operator.md
       - TOON output contract: toon.md
   - Project status:
       - Roadmap: roadmap.md

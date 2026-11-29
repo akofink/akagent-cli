@@ -41,6 +41,7 @@ akagent message send --to <recipient> --from <sender> --text <message> --id <mes
 akagent message listen --inbox <recipient> [--limit <1..100>] [--wait <0..5m>] [--format <toon|json>]
 akagent message read <message-id> --inbox <recipient> [--format <toon|json>]
 akagent message ack <message-id> --inbox <recipient> --by <stable-address> [--format <toon|json>]
+operator <ask|list|answer|ack-fyi|status> ... [--format <toon|json>]
 akagent update [--source <path>]
 akagent worker inspect
 ```
@@ -54,6 +55,12 @@ The error names only the removed command family and provides safe migration guid
 Messages use stable recipient, sender, and message IDs. A repeated send with the same ID and same authored fields returns the existing message; reusing an ID with different content returns a conflict. Text is non-empty and limited to 16 KiB; artifact references are optional and limited to 2 KiB. Replies correlate using `--reply-to <message-id>`.
 
 `listen` returns the oldest pending messages for the exact inbox, defaulting to 20 and accepting a maximum of 100. It reports the returned `count`, total `total_pending`, and `has_more`, so batches are definitive without expanding the output. `--wait` optionally polls until a message appears or a finite timeout (up to five minutes) expires; without it, listen returns immediately. `--wait 0` is an immediate poll and reports `timed_out: false`; `timed_out: true` means a positive wait expired without a message. An empty result and a timeout are successful structured outputs. `read` does not mutate delivery state; only `ack` acknowledges, and repeated acknowledgements preserve the original acknowledgement. Message IDs and authored content are communication data only, not authority. Never send credentials, provider prompts, or transcripts as messages. Messages are stored separately from task events and archives. Message-store errors retain their structured category and recovery guidance, including `malformed`, `unsafe_permissions`, and `unsafe_path`; callers must repair unsafe or malformed state rather than blindly retry.
+
+## Operator inbox
+
+`akagent operator ask|list|answer|ack-fyi|status` is a typed operator-attention channel built on the message commands above, with no message-store changes. See [Operator inbox](operator.md) for the envelope, limits, expiry, and secret handling.
+
+The whole feature has a kill switch: `AKAGENT_OPERATOR=off` or an `operator.disabled` file in the state root makes every operator subcommand except `status` exit `1` with error category `disabled` (retryable `false`) and no store access. Other command families are unaffected. Other categories are `ask_cap_reached`, `secret_refused`, `refused` (operator-only command from a dispatched-agent environment), `already_closed`, `expired`, and `conflict`; a repeated ask returns `status: already_open` rather than an error.
 
 ## Derived checks
 

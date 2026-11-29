@@ -28,6 +28,7 @@ akagent task external <create|finish|resource|execution|archive>
 akagent task resource <create|list|inspect|update|archive>
 akagent task execution <create|observe|finish|list|inspect|session|evidence|publish|archive|reconcile>
 akagent message <send|listen|read|ack>
+akagent operator <ask|list|answer|ack-fyi|status>
 akagent update [--source <path>]
 akagent worker inspect
 ```
