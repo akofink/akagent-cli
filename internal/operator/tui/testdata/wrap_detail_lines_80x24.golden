@@ -1,0 +1,24 @@
+ akagent operator @akwin | open 1 | blocking 0 | fyi 0 | 15:00:00
+Runbook review
+kind decision  type text  urgency normal
+from agent:a  age 1h
+
+Step Bb: drain queue consumers
+Step Cc: drain queue consumers
+Step Dd: drain queue consumers
+Step Ee: drain queue consumers
+Step Ff: drain queue consumers
+Step Gg: drain queue consumers
+Step Hh: drain queue consumers
+Step Ii: drain queue consumers
+Step Jj: drain queue consumers
+Step Kk: drain queue consumers
+Step Ll: drain queue consumers
+Step Mm: drain queue consumers
+Step Nn: drain queue consumers
+Step Oo: drain queue consumers
+Step Pp: drain queue consumers
+Step Qq: drain queue consumers
+Step Rr: drain queue consumers
+i types an answer  [lines 1-21 of 39]
+Esc back  j/k PgUp/PgDn scroll  g/G ends  n note  d snooze  x dismiss  m message

@@ -1,7 +1,7 @@
  akagent operator @akwin | open 0 | blocking 0 | fyi 0 | 15:00:00
 
   No open asks.
-  m to message an agent.
+  m to message an agent, T for threads.
   Polling every 5s. Last refresh 15:00:00.
 
 
@@ -37,4 +37,4 @@
 
 
 
-j/k move  Enter open  a batch  A ack fyi  d snooze  x dismiss  m message  g group  r refresh  ? help
+j/k move  Enter open  a batch  A ack fyi  d snooze  x dismiss  m message  T threads  g group  r refresh  ? help

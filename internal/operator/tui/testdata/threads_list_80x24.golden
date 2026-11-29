@@ -1,0 +1,24 @@
+ akagent operator @akwin | open 0 | blocking 0 | fyi 0 | unread 4 | 15:00:00
+Threads: 3, unread messages: 4
+
+> 1 new  agent:two          plain reply from agent two                       3m
+  1 new  Build pipeline     Build 41 is flaky on the arm runner; retrying…  12m
+  2 new  agent 9f3ac1e2     Also: CI is green on the draft.                 40m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+address agent:two
+j/k move  Enter open  m reply  M new  Esc back  r refresh  ? help

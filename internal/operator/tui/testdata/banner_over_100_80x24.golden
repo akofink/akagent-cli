@@ -21,4 +21,4 @@ are handled
     norm confirm   1h agent:sr     Question rc
     norm confirm   1h agent:sr     Question rb
 1 y=yes  2 n=no
-j/k move  Enter open  a batch  A ack  d snooze  x dismiss  m message  ? help
+j/k move  Enter open  a batch  d snooze  x dismiss  m message  T threads  ? help

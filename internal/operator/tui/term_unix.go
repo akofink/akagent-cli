@@ -81,11 +81,16 @@ func Run(s *Session, in, out *os.File) (err error) {
 		}
 	}()
 
+	{
+		w, h := Size(out)
+		s.M.SetSize(w, h)
+	}
 	s.Refresh()
 	tick := time.NewTicker(s.M.Refresh)
 	defer tick.Stop()
 	draw := func() {
 		w, h := Size(out)
+		s.M.SetSize(w, h)
 		_, _ = io.WriteString(out, frame(Render(s.M, w, h), w))
 	}
 	draw()

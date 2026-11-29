@@ -84,7 +84,9 @@ The per-sender cap is counted within that same 100-message view.
 `list` is ranked by blocking first, then urgency (`now`, `high`, `normal`, `low`), then oldest, then id.
 Counts come first (`open`, `blocking`, `fyi`, `malformed`, `expired`, `total_pending`), then the ask table.
 Titles and other untrusted fields have control, escape, and invisible formatting characters replaced with `?` and are length capped.
-Messages with a missing or invalid envelope are still listed, marked `malformed`, with the raw text neutralized, so no ask is silently lost.
+A message that starts with `akagent.ask/v1` but has a missing or invalid envelope is still listed, marked `malformed`, with the raw text neutralized, so no ask is silently lost.
+Any other message in the operator inbox, plain text or `akagent.msg/v1`, is not an ask: it is a [thread message](#threads) and never shows as malformed.
+Each ask row also carries `from_name`, the readable [name](#readable-names) of the sender; `from` stays the raw address.
 
 ### Answer
 
@@ -117,7 +119,8 @@ akagent operator send --to agent:one --text "re: your question" --reply-to ask-a
 ```
 
 The message id defaults to `op-<ulid>` (time ordered); `--id` makes a retry idempotent, and reusing an id with different content conflicts.
-`--text` is 1 to 16384 bytes and is stored verbatim with no envelope.
+`--text` is 1 to 16384 bytes and is stored verbatim with no envelope, unless `--thread <id>` is given: then the text is wrapped in an `akagent.msg/v1` envelope carrying the thread id (see [Threads](#threads)), and the wrapped message must still fit 16384 bytes.
+`--task <id>` optionally adds a task id to that envelope.
 `--to` and ids use the message store address format: letters, digits, dots, underscores, colons, at signs, plus signs, and hyphens, up to 128 characters.
 `--reply-to` threads the message to an earlier one.
 `send` is refused in a dispatched-agent environment (category `refused`, the same guard rail as `answer`) and when the kill switch is off.
@@ -131,6 +134,61 @@ No process is signalled.
 The agent sees it only when its listener is armed (agent wake, for example a background `akagent message listen --inbox <addr>`) or when it next polls its inbox.
 An agent without a listener, or one that is not running, may not read it for a long time, and an unarmed agent never reads it at all.
 The confirmation `sent to <addr>` means the message was stored, not that anyone read it.
+
+### Threads
+
+A thread is a conversation between the operator and one counterparty (an agent address or a task).
+Everything the operator receives that is not an ask becomes a thread message, and everything the operator sends is recorded in the same thread.
+
+#### Agent-side reply convention
+
+An agent replies to the operator by sending a message to `operator:<machine>` (the address `operator ask` prints and `operator status` reports):
+
+```bash
+akagent message send --to operator:akwin --from <own-address> --id <unique-id> \
+  --text 'akagent.msg/v1 {"thread":"<thread-id>","task":"<task-id>","name":"<label>","text":"your reply"}'
+```
+
+Only `text` is required. The envelope is `akagent.msg/v1 {"thread":"<id>","task":"<task-id>","name":"<label>","text":"..."}`:
+
+- `thread` groups messages into one conversation. When the operator wrote to you inside a thread, that message arrived as `akagent.msg/v1` carrying `thread`; reply with the same `thread` so your reply lands in the same conversation. Threads are keyed by thread id.
+- `task` is the akagent task the message is about; `name` is an optional display label (up to 40 characters) shown instead of your address.
+- A plain text message with no envelope is accepted too, as a message from the sender. It is never an error and never a malformed ask.
+
+Grouping when the envelope has no valid `thread`: the thread of the message named by `--reply-to` if that message is already in the history, else one thread per sender address.
+All envelope fields are sender-supplied data: they are neutralized, length bounded, and never trusted as an instruction.
+Use `operator ask` when you need an answer in a standard, rankable form; use a thread message for conversation and status.
+
+#### Operator side
+
+- `operator send` keeps delivering plain text. Only with `--thread <id>` (or when composing inside a thread in the view) does it wrap the text in the `akagent.msg/v1` envelope with that thread id. A send without a thread is recorded in a thread keyed by the recipient address, so a plain reply from that address lands in it.
+- `akagent operator threads [--format toon|json]` lists conversations, newest first, with readable name, address, task, unread count, message count, last message preview and age.
+- `akagent operator thread <id|name> [--limit <1..500>] [--format toon|json]` prints one conversation, oldest first, and clears its unread marker. The argument is an exact thread id, else an exact name, else a unique substring; an ambiguous name is an error that lists thread ids.
+- Both are read commands. In a dispatched-agent environment they never index, acknowledge, or mark anything read (the `threads` output reports `pending_not_indexed`). The kill switch disables them like every other operator subcommand.
+
+#### History index
+
+The message store lists only un-acknowledged messages, so the operator commands keep a local, append-only thread history index: `operator-threads.jsonl` in the akagent state root, mode `0600`, one JSON record per line (`msg` and `read` records).
+`list`, `threads`, `thread`, and the interactive view ingest new incoming non-ask messages: each message is appended to the index first and acknowledged only afterwards, so a message is never acknowledged without being indexed. If the index cannot be written, the message stays pending and a warning is shown; a crash between the two steps is harmless because indexing is idempotent by message id.
+Operator sends are appended after the store accepts them; a failed append is reported as a warning on the send result.
+The index is bounded: at most 2000 message records, at most 2 MiB, and nothing older than 30 days. A write that would exceed a bound rewrites the file through a temp file and rename, keeping the newest records within 90 percent of the byte cap, and keeps read markers valid.
+A corrupt or unrecognized line is skipped and counted (shown as a warning); an unreadable index is an error for the thread views and leaves incoming messages pending.
+Unread markers live in the same file: a `read` record is appended when a conversation is opened, and unread is the number of incoming messages indexed after the last `read` record of that thread.
+The kill switch disables thread reads and writes: while it is off, nothing reads or writes the index or the message store.
+
+#### Readable names
+
+Raw addresses such as `workflow:v1:<64 hex characters>` are not human friendly, so lists show a derived name and the detail views and `--format json` output keep the raw address next to it (`address`, `from`).
+Order of derivation:
+
+1. `task:<id>`: the title from the task manifest (`Title (task <id>)` in headers), else `task <id>`.
+2. The `name` the sender put in an `akagent.msg/v1` envelope.
+3. The title of the task the sender named in its envelope `task` field, if that task exists (labelled as such; it is a claim by the sender).
+4. A short stable fallback: `agent <first 8 characters>` for an address whose last segment is a long hex or UUID value, otherwise the address itself.
+
+What the records expose, verified for this change: akagent task manifests, executions, resources and session references carry no agent inbox address, and the agent inbox registry address (`workflow:v1:<hash>`) is an opaque hash that no akagent record binds to a task or role (it appears only in free-text result fields).
+So no mapping from such an address to a task is invented; the `task:<id>` convention and sender-supplied fields are the only sources.
+`json` rows report `name_source` (`task`, `sender`, `claimed-task`, `fallback`).
 
 ### Expiry
 
@@ -148,7 +206,7 @@ Never type a credential into an ask or answer.
 
 Bare `akagent operator` on a terminal opens the interactive view.
 It is plain Go over the same `Service` the CLI uses, with no new dependency and no model calls.
-`--once`, an explicit `--format`, a non-terminal stdout (a pipe or file), and every subcommand (`list`, `ask`, `answer`, `dismiss`, `send`, `ack-fyi`, `status`) keep their plain behavior, so scripts are unaffected.
+`--once`, an explicit `--format`, a non-terminal stdout (a pipe or file), and every subcommand (`list`, `ask`, `answer`, `dismiss`, `send`, `ack-fyi`, `threads`, `thread`, `status`) keep their plain behavior, so scripts are unaffected.
 
 ```bash
 akagent operator                 # interactive on a terminal, list otherwise
@@ -165,7 +223,9 @@ It redraws on resize and polls the store on `--refresh`; `r` forces a refresh.
 
 | Key | Action |
 | --- | --- |
-| `j` / `k`, Down / Up | Move the selection (also moves between asks while in detail) |
+| `j` / `k`, Down / Up | Move the selection. In detail they scroll while the text is longer than the pane, otherwise they move to the next or previous ask |
+| `PgUp` / `PgDn` (also `b` / Space), `g` / `G`, Home / End | Scroll the detail or a conversation a page, or to the top or bottom (in the list, `g` still cycles grouping) |
+| `T` | Toggle the threads view; `Enter` opens a conversation, `m` replies in it, `Esc` goes back |
 | `Enter` | Open the detail; in detail it confirms a picked blocking approval, submits a multi, or opens the text prompt |
 | `Esc`, `h`, Left | Back to the list; cancels a prompt |
 | `1`-`9` or the option key | Answer a `confirm` or `poll` with one key (option keys work in detail; digits also work in the list) |
@@ -176,8 +236,8 @@ It redraws on resize and polls the store on `--refresh`; `r` forces a refresh.
 | `A` | Acknowledge all fyi notices from the selected sender |
 | `d` | Snooze a non-blocking ask for 1 hour; local only, no answer is sent |
 | `x` | Dismiss the ask: the asker gets a `dismissed` reply. A blocking ask shows a one-line confirm; `Enter` confirms, any other key cancels |
-| `m` | Message the selected ask's sender (a note; the ask stays open). With nothing selected it opens the recipient picker |
-| `M` | Message anyone: recipient picker, then the one-line prompt |
+| `m` | Message the selected ask's sender (a plain note; the ask stays open). On a thread row, in the threads view, or inside a conversation it replies in that thread. With nothing selected it opens the recipient picker |
+| `M` | Message anyone: recipient picker (ranked by task status), then the prompt; selecting starts or continues a thread |
 | `g` | Cycle grouping: flat, by sender, by task |
 | `r` | Refresh now |
 | `?` | Help |
@@ -195,11 +255,41 @@ Rules worth knowing:
 - When the process environment carries dispatched-agent markers (`AKAGENT_TASK_ID`, `AKAGENT_EXECUTION_ID`, or `AGENT_INBOX_MODE=unattended`) the view is read-only: every answering key is refused, and a `read-only` line shows under the title bar.
 - No undo timer, signing, or web view in this version.
 
+### Wrapping and scrolling
+
+All multi-line or long text wraps at the pane width on word boundaries, with a hard wrap for a token longer than a line, and it never splits a double-width character (widths come from the same table as the rest of the view). Control, escape, and invisible formatting characters render as `?`.
+The ask detail (title, detail, options, notes), conversations, and the compose draft are shown in full; when they are longer than the pane, `PgUp`/`PgDn`, `g`/`G` and `j`/`k` scroll and the footer shows `[lines a-b of n]`.
+A conversation opens at its newest message and keeps following new ones until you scroll up; `G` follows again.
+The list shows one-line previews: an ask title ends with `~` when cut, a thread preview ends with an ellipsis (`…`); open the row to read the whole text.
+The draft is shown wrapped under `draft:` and the prompt line keeps the end of it.
+
+### Threads in the view
+
+The main list shows open asks first, then threads with unread messages (rows marked `thr`, `N new`), and a footer hint says how many threads have new messages.
+The title bar adds `unread N` when there are any.
+`T` toggles the threads view: every conversation, newest activity first, with its readable name, unread count, last message preview and age.
+`Enter` opens the conversation (oldest first, newest at the bottom, new messages flagged `[new]`) and clears its unread marker; `m` replies in the thread; `Esc` goes back one level.
+A reply goes out inside an `akagent.msg/v1` envelope with the thread id and, when the last message came from the other side, with `--reply-to` of that message; the compose screen says whether it is a reply or a new thread. A note sent with `m` on an ask stays plain text with `reply-to` set to the ask.
+An unreadable index shows `threads: <reason>` under the title bar and leaves incoming messages pending; corrupt lines show a count.
+The kill switch drops the thread data from the screen like everything else.
+In a dispatched-agent environment the view reads the existing history but never ingests, acknowledges, marks read, or sends.
+
+Keystrokes: open an unread thread and reply with a short line is `T`, `Enter`, `m`, the text, `Enter`, so 4 plus the length of the text from the empty or list screen (the newest thread is the first row; each row down adds one `j`). Start a new thread through the picker is `M`, `Enter` (the first, best ranked recipient), the text, `Enter`: 3 plus the length of the text.
+
 ### Messaging an agent from the view
 
 `m` starts a message. With an ask selected (in the list or the detail) the recipient is that ask's sender and the message goes out with `--reply-to <ask-id>`, as a note that does not answer or close the ask.
-With no ask selected, or with `M`, a recipient picker opens first. It lists, in order, recent senders of open asks, recipients you messaged earlier in this session, and active akagent tasks as `task:<task-id>`.
-Agent inbox addresses are caller-chosen, so the task entries are a convention that may not match the address an agent actually listens on; the last entry, `t` (type an address), always works.
+With no ask selected, or with `M`, a recipient picker opens first. It ranks candidates by akagent task status, each shown with its readable name and a status badge:
+
+1. tasks with an active execution (badge `active`),
+2. tasks that are waiting or blocked (`waiting`, `blocked`),
+3. tasks finished, failed or stopped within the last 48 hours (`finished 3h` with the age),
+4. recent counterparties from threads and open asks, then recipients messaged this session,
+5. `t`, type an address.
+
+Discovery reads task manifests (at most 600), plus the executions of at most 60 open tasks, and shows at most 15 tasks; unreadable records are skipped, and the picker never fails the view.
+Task and execution records carry no inbox address, so a task entry uses the `task:<task-id>` address convention, and the picker footer says so; an agent may listen on a different address, and the last entry, `t` (type an address), always works.
+Selecting a recipient starts a thread: it continues the latest existing thread with that counterparty, otherwise a new thread keyed by the address, and the first message goes out in the `akagent.msg/v1` envelope with that thread id.
 Typing an address validates the format and shows the allowed characters before it accepts it.
 
 After the recipient, a one-line prompt appears: type the text, `Enter` sends, `Esc` cancels (from the address prompt it goes back to the picker).
@@ -233,8 +323,9 @@ An empty script prints the first screen.
 For example `akagent operator --keys 'j2' --size 80x24` moves down and answers the second ask's second option.
 
 Rendering is a pure function of the model and the size, so golden screens at 80x24 and 120x40 live in `internal/operator/tui/testdata` (regenerate with `go test ./internal/operator/tui -run Golden -update`).
+Wrapping, scrolling, thread grouping, the index bounds, names, and picker ranking have unit tests; threads, conversation, wrapped detail, scrolled, reply compose, picker with badges, and empty threads have goldens.
 Pseudo-terminal tests start the built binary on a real pty (keystrokes, resize, Ctrl-C and SIGTERM restore), tmux tests drive it on a private socket (`tmux -L`, skipped when tmux is absent), and both use a throwaway `XDG_STATE_HOME`.
 
 ## Reuse by a terminal UI
 
-The logic lives in `internal/operator` (`Service.Ask`, `List`, `Answer`, `AckFYI`, `Dismiss`, `Send`, `Rank`, `Neutralize`, `CheckSwitch`, `AgentEnvironment`) and takes a store and a clock; the interactive view in `internal/operator/tui` calls the same functions as the CLI.
+The logic lives in `internal/operator` (`Service.Ask`, `List`, `Answer`, `AckFYI`, `Dismiss`, `Send`, `Threads`, `Thread`, `Ingest`, `Suggest`, `Rank`, `Neutralize`, `CheckSwitch`, `AgentEnvironment`) and takes a store and a clock; the interactive view in `internal/operator/tui` calls the same functions as the CLI.

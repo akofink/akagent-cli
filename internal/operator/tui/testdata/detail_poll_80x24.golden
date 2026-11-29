@@ -1,7 +1,7 @@
  akagent operator @akwin | open 10 | blocking 3 | fyi 2 | 15:00:00
 Which database migration path?
 kind decision  type poll  urgency normal  BLOCKING
-from agent:alpha age 1h task task-pr-123
+from agent:alpha  age 1h  task task-pr-123
 
     1  a  in-place
     2  b  blue-green  <- recommended

@@ -128,7 +128,8 @@ func TestListMalformedAndNeutralized(t *testing.T) {
 		}
 	}
 	res, err := f.svc.List()
-	if err != nil || res.Open != 3 || res.Malformed != 3 {
+	// Plain words are a thread message now, not a malformed ask.
+	if err != nil || res.Open != 2 || res.Malformed != 2 || res.Indexed != 1 {
 		t.Fatalf("malformed list = %+v, %v", res, err)
 	}
 	if got := Neutralize("a\x1b[31mred\x07\u202ez\nq", 100); strings.ContainsAny(got, "\x1b\x07\n\u202e") {
@@ -142,7 +143,7 @@ func TestListMalformedAndNeutralized(t *testing.T) {
 func TestNoticeAndBanner(t *testing.T) {
 	f := newFixture(t)
 	for i := 0; i < 105; i++ {
-		if _, _, err := f.svc.Store.CreateMessage(store.Message{ID: fmt.Sprintf("raw-%03d", i), To: "operator:test", From: "agent:raw", Text: "x", CreatedAt: f.now.Add(time.Duration(i) * time.Second)}); err != nil {
+		if _, _, err := f.svc.Store.CreateMessage(store.Message{ID: fmt.Sprintf("raw-%03d", i), To: "operator:test", From: "agent:raw", Text: AskTag + "{bad", CreatedAt: f.now.Add(time.Duration(i) * time.Second)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -152,7 +153,7 @@ func TestNoticeAndBanner(t *testing.T) {
 	}
 	g := newFixture(t)
 	for i := 0; i < 81; i++ {
-		if _, _, err := g.svc.Store.CreateMessage(store.Message{ID: fmt.Sprintf("raw-%03d", i), To: "operator:test", From: "agent:raw", Text: "x", CreatedAt: g.now}); err != nil {
+		if _, _, err := g.svc.Store.CreateMessage(store.Message{ID: fmt.Sprintf("raw-%03d", i), To: "operator:test", From: "agent:raw", Text: AskTag + "{bad", CreatedAt: g.now}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -2,7 +2,7 @@
 offline: boom
 
   No open asks.
-  m to message an agent.
+  m to message an agent, T for threads.
   Polling every 5s. Last refresh never.
 
 
@@ -37,4 +37,4 @@ offline: boom
 
 
 
-j/k move  Enter open  a batch  A ack fyi  d snooze  x dismiss  m message  g group  r refresh  ? help
+j/k move  Enter open  a batch  A ack fyi  d snooze  x dismiss  m message  T threads  g group  r refresh  ? help

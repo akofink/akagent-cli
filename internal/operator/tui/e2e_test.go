@@ -405,10 +405,12 @@ func TestTmuxMessageAndDismissRoundTrip(t *testing.T) {
 	tm.literal("status please")
 	tm.keys("Enter")
 	waitUntil(t, "typed address message", 5*time.Second, func() bool { return len(sb.inbox("task:throwaway")) == 1 })
-	if got := sb.inbox("task:throwaway")[0]; got.ReplyTo != "" || got.Text != "status please" || got.From != opAddr {
+	if got := sb.inbox("task:throwaway")[0]; got.ReplyTo != "" || got.Text != `akagent.msg/v1 {"thread":"task:throwaway","task":"throwaway","text":"status please"}` || got.From != opAddr {
 		t.Fatalf("typed message = %+v", got)
 	}
 
+	// The send opened the new thread; Esc returns to the list.
+	tm.keys("Escape")
 	// x dismisses the selected non-blocking ask with one key and the asker is told.
 	tm.keys("x")
 	waitUntil(t, "dismiss reply", 5*time.Second, func() bool { return sb.askAcked(ids["region"]) })

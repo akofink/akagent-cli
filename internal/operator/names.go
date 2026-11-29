@@ -1,0 +1,118 @@
+package operator
+
+import (
+	"regexp"
+	"strings"
+
+	"github.com/akofink/akagent-cli/internal/store"
+)
+
+// Name is a human-friendly label for an address. Raw is always the address
+// itself and is shown in detail views and --format json output.
+type Name struct {
+	// Display is the short label used in lists.
+	Display string
+	// Full adds the task id when the name came from a task record.
+	Full   string
+	Raw    string
+	Source string // task, sender, claimed-task, fallback
+	TaskID string
+}
+
+// Name sources, strongest first.
+const (
+	SourceTask        = "task"         // a task:<id> address resolved through the task manifest title
+	SourceSender      = "sender"       // the sender supplied name in an akagent.msg/v1 envelope
+	SourceClaimedTask = "claimed-task" // the sender named a task in its envelope and that task exists
+	SourceFallback    = "fallback"     // derived from the address text only
+)
+
+const maxTitleDisplay = 48
+
+// Namer resolves display names. It reads task manifests only for task:<id>
+// addresses and for task ids a sender named in an envelope, and caches the
+// result for its lifetime. It never invents an address to task mapping:
+// akagent task and execution records carry no inbox address, so
+// workflow:v1:<hash> addresses are not resolved to a task unless the sender
+// says so itself.
+type Namer struct {
+	Store *store.Store
+	cache map[string]string // task id -> title, "" when unknown
+}
+
+// NewNamer returns a namer reading from s (which may be nil).
+func NewNamer(s *store.Store) *Namer { return &Namer{Store: s, cache: map[string]string{}} }
+
+func (n *Namer) title(taskID string) string {
+	if n == nil || n.Store == nil || taskID == "" {
+		return ""
+	}
+	if t, ok := n.cache[taskID]; ok {
+		return t
+	}
+	title := ""
+	if env, err := n.Store.ReadManifest(taskID); err == nil {
+		if man, derr := env.DecodeManifest(); derr == nil {
+			title = strings.TrimSpace(Neutralize(oneLine(man.Title), maxTitleDisplay))
+		}
+	}
+	n.cache[taskID] = title
+	return title
+}
+
+func oneLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == '\t' {
+			return ' '
+		}
+		return r
+	}, s)
+}
+
+// FallbackName derives a short stable label from the address text alone. An
+// address whose last segment is a long opaque value, such as
+// workflow:v1:<64 hex characters> or a UUID, becomes "agent <first 8 characters>".
+func FallbackName(addr string) string {
+	seg := addr
+	if i := strings.LastIndexByte(addr, ':'); i >= 0 {
+		seg = addr[i+1:]
+	}
+	if opaqueSegment.MatchString(seg) {
+		return "agent " + seg[:8]
+	}
+	return Neutralize(addr, 64)
+}
+
+// opaqueSegment matches a long hash or id with no readable content, such as the
+// 64 hex characters of a workflow:v1:<hash> address or a UUID.
+var opaqueSegment = regexp.MustCompile(`^[0-9A-Fa-f][0-9A-Fa-f-]{15,}$`)
+
+// Resolve names addr. senderName is the display name the sender supplied (an
+// already sanitized envelope field) and claimedTask the task id the sender
+// said the conversation is about; both may be empty.
+func (n *Namer) Resolve(addr, senderName, claimedTask string) Name {
+	out := Name{Raw: addr, Display: FallbackName(addr), Source: SourceFallback}
+	out.Full = out.Display
+	if id, ok := strings.CutPrefix(addr, "task:"); ok && id != "" {
+		out.TaskID = id
+		if t := n.title(id); t != "" {
+			out.Display, out.Source = t, SourceTask
+			out.Full = t + " (task " + id + ")"
+			return out
+		}
+		out.Display = "task " + id
+		out.Full = out.Display
+		return out
+	}
+	if senderName != "" {
+		out.Display, out.Full, out.Source = senderName, senderName, SourceSender
+		return out
+	}
+	if claimedTask != "" {
+		if t := n.title(claimedTask); t != "" {
+			out.Display, out.Source, out.TaskID = t, SourceClaimedTask, claimedTask
+			out.Full = t + " (task " + claimedTask + ")"
+		}
+	}
+	return out
+}

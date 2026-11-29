@@ -19,11 +19,18 @@ type Service struct {
 	Store   *store.Store
 	Now     func() time.Time
 	Address string
+	// ReadOnly is set for dispatched-agent environments: operator views never
+	// index, acknowledge, or mark anything there.
+	ReadOnly bool
+	// Switch reports the kill switch. Thread reads and writes consult it before
+	// touching the store or the index. Nil means enabled (callers gate).
+	Switch func() SwitchState
 }
 
 // NewService returns a service for the local operator address.
 func NewService(s *store.Store) *Service {
-	return &Service{Store: s, Now: func() time.Time { return time.Now().UTC() }, Address: Address()}
+	agent, _ := AgentEnvironment()
+	return &Service{Store: s, Now: func() time.Time { return time.Now().UTC() }, Address: Address(), ReadOnly: agent, Switch: CheckSwitch}
 }
 
 func (s *Service) now() time.Time { return s.Now().UTC() }
@@ -146,6 +153,7 @@ func expired(e Envelope, now time.Time) bool {
 type Item struct {
 	ID          string
 	From        string
+	FromName    string // readable name for From; From stays the raw address
 	Type        string
 	Kind        string
 	Urgency     string
@@ -177,6 +185,8 @@ type ListResult struct {
 	Banner       string
 	Items        []Item
 	Warnings     []string
+	// Indexed counts thread messages moved into the thread index by this list.
+	Indexed int
 }
 
 func urgencyRank(u string) int {
@@ -226,6 +236,10 @@ func toItem(m store.Message) Item {
 func (s *Service) List() (ListResult, error) {
 	res := ListResult{Operator: s.Address}
 	now := s.now()
+	if ing, ierr := s.Ingest(); ierr == nil {
+		res.Indexed = ing.Indexed
+		res.Warnings = append(res.Warnings, ing.Warnings...)
+	}
 	var pending []store.Message
 	total := 0
 	for pass := 0; pass < 5; pass++ {
@@ -237,6 +251,12 @@ func (s *Service) List() (ListResult, error) {
 		reaped := 0
 		var live []store.Message
 		for _, m := range pending {
+			if !isAskText(m.Text) {
+				// A thread message the index could not take (read-only view
+				// or an unwritable index): not an ask, never malformed.
+				total--
+				continue
+			}
 			env, ok := DecodeEnvelope(m.Text)
 			if ok && expired(env, now) {
 				if rerr := s.reap(m, env); rerr != nil {
@@ -256,8 +276,10 @@ func (s *Service) List() (ListResult, error) {
 			break
 		}
 	}
+	namer := NewNamer(s.Store)
 	for _, m := range pending {
 		it := toItem(m)
+		it.FromName = namer.Resolve(it.From, "", it.Task).Display
 		res.Items = append(res.Items, it)
 		res.Open++
 		switch {
@@ -548,6 +570,11 @@ type SendInput struct {
 	Text    string
 	ReplyTo string
 	ID      string
+	// Thread, when set, sends the text inside an akagent.msg/v1 envelope that
+	// carries this thread id. Empty keeps plain text delivery.
+	Thread string
+	// Task is an optional akagent task id carried in the thread envelope.
+	Task string
 }
 
 // SendResult reports a sent message.
@@ -557,6 +584,10 @@ type SendResult struct {
 	From    string `json:"from"`
 	ReplyTo string `json:"reply_to,omitempty"`
 	Created bool   `json:"created"`
+	Thread  string `json:"thread,omitempty"`
+	// Warning is set when the message was delivered but could not be recorded in
+	// the thread index.
+	Warning string `json:"warning,omitempty"`
 }
 
 // Send writes a plain message from the operator address to any inbox. The text
@@ -579,7 +610,27 @@ func (s *Service) Send(in SendInput) (SendResult, error) {
 	if !ValidAddress(id) {
 		return SendResult{}, usageErr("--id is not a valid message id", "Omit --id or use letters, digits, dots, underscores, colons, at signs, plus signs, or hyphens")
 	}
-	created, _, err := s.Store.CreateMessage(store.Message{ID: id, To: in.To, From: s.Address, Text: in.Text, ReplyTo: in.ReplyTo, CreatedAt: s.now()})
+	if err := s.guard(); err != nil {
+		return SendResult{}, err
+	}
+	wire := in.Text
+	if in.Thread != "" {
+		if !ValidAddress(in.Thread) {
+			return SendResult{}, usageErr("--thread is not a valid thread id", "Use letters, digits, dots, underscores, colons, at signs, plus signs, or hyphens, up to 128 characters")
+		}
+		if in.Task != "" && !ValidAddress(in.Task) {
+			return SendResult{}, usageErr("The task id is not valid", "Use an akagent task id")
+		}
+		enc, err := EncodeMsg(MsgEnvelope{Thread: in.Thread, Task: in.Task, Text: in.Text})
+		if err != nil {
+			return SendResult{}, err
+		}
+		if len(enc) > MaxSendTextBytes {
+			return SendResult{}, usageErr(fmt.Sprintf("The text is too long for a thread message: %d bytes after wrapping, limit %d", len(enc), MaxSendTextBytes), "Shorten the message or point to an artifact")
+		}
+		wire = enc
+	}
+	created, _, err := s.Store.CreateMessage(store.Message{ID: id, To: in.To, From: s.Address, Text: wire, ReplyTo: in.ReplyTo, CreatedAt: s.now()})
 	if err != nil {
 		var storeErr *store.Error
 		if errors.As(err, &storeErr) && storeErr.Kind == store.KindConflict {
@@ -587,7 +638,26 @@ func (s *Service) Send(in SendInput) (SendResult, error) {
 		}
 		return SendResult{}, err
 	}
-	return SendResult{ID: id, To: in.To, From: s.Address, ReplyTo: in.ReplyTo, Created: created}, nil
+	res := SendResult{ID: id, To: in.To, From: s.Address, ReplyTo: in.ReplyTo, Created: created, Thread: in.Thread}
+	// Record the sent message in its thread: the given thread, the thread of
+	// the message it replies to, else a thread keyed by the recipient address.
+	ix := s.index()
+	thread := in.Thread
+	if thread == "" {
+		thread = in.To
+		if in.ReplyTo != "" {
+			if st, lerr := ix.Load(); lerr == nil {
+				if t, ok := st.ThreadOf(in.ReplyTo); ok {
+					thread = t
+				}
+			}
+		}
+	}
+	res.Thread = thread
+	if _, ierr := ix.Append(Record{Kind: "msg", ID: id, Thread: thread, Peer: in.To, Dir: "out", At: s.now(), Text: in.Text, Task: in.Task, ReplyTo: in.ReplyTo}); ierr != nil {
+		res.Warning = "delivered, but not recorded in the thread history: " + errText(ierr)
+	}
+	return res, nil
 }
 
 const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"

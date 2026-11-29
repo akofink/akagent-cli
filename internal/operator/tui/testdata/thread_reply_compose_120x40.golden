@@ -1,0 +1,40 @@
+ akagent operator @akwin | open 0 | blocking 0 | fyi 0 | unread 2 | 15:00:00
+agent 9f3ac1e2
+address workflow:v1:9f3ac1e2d4b5a6978877665544332211ffeeddccbbaa00112233445566778899  thread rel-42
+name: derived from the address (no record names it)
+
+agent 9f3ac1e2  50m ago  [new]
+  I finished the release notes draft. Should I open the PR against main or against the release branch? The diff is
+  small but touches the changelog.
+
+agent 9f3ac1e2  40m ago  [new]
+  Also: CI is green on the draft.
+Message to agent 9f3ac1e2 (workflow:v1:9f3ac1e2d4b5a6978877665544332211ffeeddccbbaa00112233445566778899)
+reply in thread rel-42; sent in an akagent.msg/v1 envelope carrying the thread id
+95 of 16384 bytes
+draft:
+  Release branch, please. Keep the changelog entry in the same commit so the notes ship together._
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+message> Release branch, please. Keep the changelog entry in the same commit so the notes ship together._
+Enter send  Ctrl-J or trailing \ newline  Esc cancel

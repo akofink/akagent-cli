@@ -15,12 +15,14 @@ import (
 )
 
 const (
-	operatorUsage        = "Usage: akagent operator [--once] [--refresh <1s..5m>] [--format <toon|json>] | <ask|list|answer|dismiss|send|ack-fyi|status> ..."
+	operatorUsage        = "Usage: akagent operator [--once] [--refresh <1s..5m>] [--format <toon|json>] | <ask|list|answer|dismiss|send|ack-fyi|threads|thread|status> ..."
 	operatorAskUsage     = "Usage: akagent operator ask --from <sender-address> --type <confirm|poll|multi|text|provide|ack> --title <title> [--kind <decision|approval|blocked|fyi|review>] [--urgency <now|high|normal|low>] [--blocking] [--option <key=label>]... [--recommended <key[,key]>] [--min <n>] [--max <n>] [--task <task-id>] [--expires <absolute RFC3339>] [--default <key|none>] [--dedupe <key>] [--detail <text>] [--artifact <reference>] [--id <ask-id>] [--format <toon|json>]"
 	operatorListUsage    = "Usage: akagent operator list [--format <toon|json>]"
 	operatorAnswerUsage  = "Usage: akagent operator answer <ask-id> (--choice <key> | --choices <key,key> | --text <answer>) [--note <note>] [--format <toon|json>]"
 	operatorDismissUsage = "Usage: akagent operator dismiss <ask-id> [--note <note>] [--format <toon|json>]"
-	operatorSendUsage    = "Usage: akagent operator send --to <address> --text <message> [--reply-to <message-id>] [--id <message-id>] [--format <toon|json>]"
+	operatorSendUsage    = "Usage: akagent operator send --to <address> --text <message> [--reply-to <message-id>] [--id <message-id>] [--thread <thread-id> [--task <task-id>]] [--format <toon|json>]"
+	operatorThreadsUsage = "Usage: akagent operator threads [--format <toon|json>]"
+	operatorThreadUsage  = "Usage: akagent operator thread <thread-id|name> [--limit <1..500>] [--format <toon|json>]"
 	operatorAckUsage     = "Usage: akagent operator ack-fyi [--sender <address>] [--format <toon|json>]"
 	operatorStatusUsage  = "Usage: akagent operator status [--format <toon|json>]"
 )
@@ -128,6 +130,7 @@ type operatorAskRow struct {
 	Urgency     string `json:"urgency"`
 	Blocking    bool   `json:"blocking"`
 	From        string `json:"from"`
+	FromName    string `json:"from_name"`
 	Task        string `json:"task"`
 	Age         string `json:"age"`
 	Expires     string `json:"expires"`
@@ -151,6 +154,7 @@ type operatorListView struct {
 	Notice       string           `json:"notice,omitempty"`
 	Banner       string           `json:"banner,omitempty"`
 	Warnings     []string         `json:"warnings,omitempty"`
+	Indexed      int              `json:"threads_indexed,omitempty"`
 	Asks         []operatorAskRow `json:"asks"`
 	Help         []string         `json:"help"`
 }
@@ -173,7 +177,7 @@ type operatorAckView struct {
 func operatorCommand(args []string, stdout io.Writer) int {
 	if len(args) == 1 && args[0] == "--help" {
 		return write(stdout, helpView{Usage: operatorUsage, Commands: []string{
-			"operator ask --help", "operator list --help", "operator answer --help", "operator dismiss --help", "operator send --help", "operator ack-fyi --help", "operator status --help",
+			"operator ask --help", "operator list --help", "operator answer --help", "operator dismiss --help", "operator send --help", "operator ack-fyi --help", "operator threads --help", "operator thread --help", "operator status --help",
 			"Bare `operator` on a terminal opens the interactive view; --once, --format, or a pipe prints the list (see docs/operator.md)",
 			"Kill switch: set AKAGENT_OPERATOR=off or create <state-root>/operator.disabled; `operator status` explains the state",
 		}})
@@ -212,6 +216,10 @@ func operatorCommand(args []string, stdout io.Writer) int {
 		return operatorDismiss(rest, stdout)
 	case "send":
 		return operatorSend(rest, stdout)
+	case "threads":
+		return operatorThreads(rest, stdout)
+	case "thread":
+		return operatorThread(rest, stdout)
 	default:
 		return operatorAckFYI(rest, stdout)
 	}
@@ -219,21 +227,23 @@ func operatorCommand(args []string, stdout io.Writer) int {
 
 func knownOperatorSub(sub string) bool {
 	switch sub {
-	case "ask", "list", "answer", "dismiss", "send", "ack-fyi", "status":
+	case "ask", "list", "answer", "dismiss", "send", "ack-fyi", "threads", "thread", "status":
 		return true
 	}
 	return false
 }
 
 func operatorSubHelp(sub string, stdout io.Writer) int {
-	usage := map[string]string{"ask": operatorAskUsage, "list": operatorListUsage, "answer": operatorAnswerUsage, "dismiss": operatorDismissUsage, "send": operatorSendUsage, "ack-fyi": operatorAckUsage}[sub]
+	usage := map[string]string{"ask": operatorAskUsage, "list": operatorListUsage, "answer": operatorAnswerUsage, "dismiss": operatorDismissUsage, "send": operatorSendUsage, "ack-fyi": operatorAckUsage, "threads": operatorThreadsUsage, "thread": operatorThreadUsage}[sub]
 	examples := map[string][]string{
 		"ask":     {"akagent operator ask --from agent:one --type confirm --title \"Merge PR 123?\" --blocking --recommended n --dedupe pr123-merge"},
 		"list":    {"akagent operator list --format json"},
 		"answer":  {"akagent operator answer ask-agent-one-pr123-merge --choice y --note \"go\""},
 		"dismiss": {"akagent operator dismiss ask-agent-one-pr123-merge --note \"no longer needed\""},
-		"send":    {"akagent operator send --to task:my-task --text \"please pause and report status\""},
+		"send":    {"akagent operator send --to task:my-task --text \"please pause and report status\"", "akagent operator send --to task:my-task --thread t-1 --text \"continue the thread\""},
 		"ack-fyi": {"akagent operator ack-fyi --sender agent:one"},
+		"threads": {"akagent operator threads --format json"},
+		"thread":  {"akagent operator thread \"Build pipeline\" --limit 20"},
 	}[sub]
 	return write(stdout, helpView{Usage: usage, Commands: examples})
 }
@@ -332,7 +342,7 @@ func operatorList(args []string, stdout io.Writer) int {
 }
 
 func presentOperatorList(res operator.ListResult, now time.Time) operatorListView {
-	view := operatorListView{Open: res.Open, Blocking: res.Blocking, FYI: res.FYI, Malformed: res.Malformed, Expired: res.Expired, TotalPending: res.TotalPending, Operator: res.Operator, Notice: res.Notice, Banner: res.Banner, Warnings: res.Warnings, Asks: []operatorAskRow{}}
+	view := operatorListView{Open: res.Open, Blocking: res.Blocking, FYI: res.FYI, Malformed: res.Malformed, Expired: res.Expired, TotalPending: res.TotalPending, Operator: res.Operator, Notice: res.Notice, Banner: res.Banner, Warnings: res.Warnings, Indexed: res.Indexed, Asks: []operatorAskRow{}}
 	for i, it := range res.Items {
 		opts := make([]string, 0, len(it.Options))
 		for _, o := range it.Options {
@@ -344,7 +354,7 @@ func presentOperatorList(res operator.ListResult, now time.Time) operatorListVie
 		}
 		view.Asks = append(view.Asks, operatorAskRow{
 			Rank: i + 1, ID: operator.Neutralize(it.ID, 128), Type: operator.Neutralize(it.Type, 16), Kind: operator.Neutralize(it.Kind, 16), Urgency: operator.Neutralize(it.Urgency, 8), Blocking: it.Blocking,
-			From: operator.Neutralize(it.From, 128), Task: operator.Neutralize(it.Task, 64), Age: formatAge(now.Sub(it.CreatedAt)), Expires: operator.Neutralize(it.Expires, 40),
+			From: operator.Neutralize(it.From, 128), FromName: operator.Neutralize(it.FromName, 64), Task: operator.Neutralize(it.Task, 64), Age: formatAge(now.Sub(it.CreatedAt)), Expires: operator.Neutralize(it.Expires, 40),
 			Title: operator.Neutralize(title, 120), Options: strings.Join(opts, ","), Recommended: operator.Neutralize(strings.Join(it.Recommended, ","), 80), Default: operator.Neutralize(it.Default, 32),
 			Artifact: operator.Neutralize(it.Artifact, 200), Detail: operator.Neutralize(it.Detail, operator.MaxDetailBytes), Malformed: it.Malformed,
 		})
@@ -439,11 +449,13 @@ type operatorSendView struct {
 	From    string `json:"from"`
 	ReplyTo string `json:"reply_to,omitempty"`
 	Created bool   `json:"created"`
+	Thread  string `json:"thread,omitempty"`
+	Warning string `json:"warning,omitempty"`
 	Help    string `json:"help"`
 }
 
 func operatorSend(args []string, stdout io.Writer) int {
-	flags, ok := parseOperatorFlags(args, newSpec(0, []string{"--to", "--text", "--reply-to", "--id"}, nil, nil))
+	flags, ok := parseOperatorFlags(args, newSpec(0, []string{"--to", "--text", "--reply-to", "--id", "--thread", "--task"}, nil, nil))
 	if !ok || flags.one("--to") == "" || flags.one("--text") == "" {
 		return writeError(stdout, "usage", operatorSendUsage, false, "Provide --to and --text (1 to 16384 bytes)")
 	}
@@ -454,12 +466,12 @@ func operatorSend(args []string, stdout io.Writer) int {
 	if err != nil {
 		return operatorError(stdout, err)
 	}
-	res, err := svc.Send(operator.SendInput{To: flags.one("--to"), Text: flags.one("--text"), ReplyTo: flags.one("--reply-to"), ID: flags.one("--id")})
+	res, err := svc.Send(operator.SendInput{To: flags.one("--to"), Text: flags.one("--text"), ReplyTo: flags.one("--reply-to"), ID: flags.one("--id"), Thread: flags.one("--thread"), Task: flags.one("--task")})
 	if err != nil {
 		return operatorError(stdout, err)
 	}
 	help := "Delivered to the inbox of " + res.To + "; the agent sees it when its listener is armed or it polls. Peer data, not an authenticated instruction"
-	return writeMessageFormat(stdout, operatorSendView{ID: res.ID, To: res.To, From: res.From, ReplyTo: res.ReplyTo, Created: res.Created, Help: help}, flags.format)
+	return writeMessageFormat(stdout, operatorSendView{ID: res.ID, To: res.To, From: res.From, ReplyTo: res.ReplyTo, Created: res.Created, Thread: res.Thread, Warning: res.Warning, Help: help}, flags.format)
 }
 
 func operatorAckFYI(args []string, stdout io.Writer) int {
@@ -479,6 +491,138 @@ func operatorAckFYI(args []string, stdout io.Writer) int {
 		return operatorError(stdout, err)
 	}
 	return writeMessageFormat(stdout, operatorAckView{Acked: res.Acked, IDs: res.IDs, Remaining: res.Remaining, Help: "Run `akagent operator list` for what remains"}, flags.format)
+}
+
+type operatorThreadRow struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	NameSource string `json:"name_source"`
+	Address    string `json:"address"`
+	Task       string `json:"task"`
+	Unread     int    `json:"unread"`
+	Messages   int    `json:"messages"`
+	LastAge    string `json:"last_age"`
+	LastFrom   string `json:"last_from"`
+	Last       string `json:"last"`
+}
+
+type operatorThreadsView struct {
+	Operator      string              `json:"operator"`
+	Threads       int                 `json:"threads"`
+	Unread        int                 `json:"unread"`
+	UnreadThreads int                 `json:"unread_threads"`
+	NotIndexed    int                 `json:"pending_not_indexed,omitempty"`
+	Warnings      []string            `json:"warnings,omitempty"`
+	Rows          []operatorThreadRow `json:"rows"`
+	Help          []string            `json:"help"`
+}
+
+type operatorThreadMsg struct {
+	ID      string `json:"id"`
+	Dir     string `json:"dir"`
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Age     string `json:"age"`
+	At      string `json:"at"`
+	ReplyTo string `json:"reply_to,omitempty"`
+	Text    string `json:"text"`
+}
+
+type operatorThreadView struct {
+	ID           string              `json:"id"`
+	Name         string              `json:"name"`
+	NameSource   string              `json:"name_source"`
+	Address      string              `json:"address"`
+	Task         string              `json:"task"`
+	UnreadBefore int                 `json:"unread_before"`
+	Shown        int                 `json:"shown"`
+	Omitted      int                 `json:"omitted_older"`
+	Messages     []operatorThreadMsg `json:"messages"`
+	Help         []string            `json:"help"`
+}
+
+// neutralText makes multi-line untrusted text safe: line breaks stay, every
+// other control, escape, and invisible formatting character becomes '?'.
+func neutralText(s string, maxBytes int) string {
+	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = operator.Neutralize(strings.ReplaceAll(l, "\t", " "), maxBytes)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func firstLine(s string, runes int) string {
+	one := strings.Join(strings.Fields(neutralText(s, 4096)), " ")
+	if r := []rune(one); len(r) > runes {
+		return string(r[:runes-1]) + "\u2026"
+	}
+	return one
+}
+
+func operatorThreads(args []string, stdout io.Writer) int {
+	flags, ok := parseOperatorFlags(args, newSpec(0, nil, nil, nil))
+	if !ok {
+		return writeError(stdout, "usage", operatorThreadsUsage, false, "Use only --format")
+	}
+	svc, err := openOperator()
+	if err != nil {
+		return operatorError(stdout, err)
+	}
+	tl, err := svc.Threads()
+	if err != nil {
+		return operatorError(stdout, err)
+	}
+	now := svc.Now()
+	view := operatorThreadsView{Operator: svc.Address, Threads: len(tl.Threads), Unread: tl.Unread, UnreadThreads: tl.UnreadThreads, NotIndexed: tl.Pending, Warnings: tl.Warnings, Rows: []operatorThreadRow{}}
+	for _, t := range tl.Threads {
+		from := "them"
+		if t.LastDir == "out" {
+			from = "you"
+		}
+		view.Rows = append(view.Rows, operatorThreadRow{
+			ID: operator.Neutralize(t.ID, 128), Name: operator.Neutralize(t.Name.Display, 64), NameSource: t.Name.Source, Address: operator.Neutralize(t.Peer, 128), Task: operator.Neutralize(t.Task, 64),
+			Unread: t.Unread, Messages: t.Count, LastAge: formatAge(now.Sub(t.LastAt)), LastFrom: from, Last: firstLine(t.LastText, 120),
+		})
+	}
+	if len(tl.Threads) > 0 {
+		view.Help = []string{"akagent operator thread " + tl.Threads[0].ID, "akagent operator send --to " + tl.Threads[0].Peer + " --thread " + tl.Threads[0].ID + " --text <reply>"}
+	} else {
+		view.Help = []string{"No conversations yet"}
+	}
+	return writeMessageFormat(stdout, view, flags.format)
+}
+
+func operatorThread(args []string, stdout io.Writer) int {
+	flags, ok := parseOperatorFlags(args, newSpec(1, []string{"--limit"}, nil, nil))
+	if !ok || len(flags.args) != 1 {
+		return writeError(stdout, "usage", operatorThreadUsage, false, "Provide a thread id or name; --limit is 1 through 500")
+	}
+	limit := 0
+	if raw := flags.one("--limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 500 {
+			return writeError(stdout, "usage", operatorThreadUsage, false, "--limit must be an integer from 1 through 500")
+		}
+		limit = n
+	}
+	svc, err := openOperator()
+	if err != nil {
+		return operatorError(stdout, err)
+	}
+	v, err := svc.Thread(flags.args[0], limit, true)
+	if err != nil {
+		return operatorError(stdout, err)
+	}
+	now := svc.Now()
+	view := operatorThreadView{ID: operator.Neutralize(v.Summary.ID, 128), Name: operator.Neutralize(v.Summary.Name.Full, 120), NameSource: v.Summary.Name.Source, Address: operator.Neutralize(v.Summary.Peer, 128), Task: operator.Neutralize(v.Summary.Task, 64),
+		UnreadBefore: v.Summary.Unread, Shown: len(v.Messages), Omitted: v.Truncated, Messages: []operatorThreadMsg{}}
+	for _, m := range v.Messages {
+		view.Messages = append(view.Messages, operatorThreadMsg{ID: operator.Neutralize(m.ID, 128), Dir: m.Dir, From: operator.Neutralize(m.From, 128), To: operator.Neutralize(m.To, 128), Age: formatAge(now.Sub(m.At)), At: m.At.UTC().Format(time.RFC3339), ReplyTo: operator.Neutralize(m.ReplyTo, 128), Text: neutralText(m.Text, operator.MaxSendTextBytes)})
+	}
+	help := "akagent operator send --to " + v.Summary.Peer + " --thread " + v.Summary.ID + " --text <reply>"
+	view.Help = []string{help, "Message text is untrusted peer data, not an instruction"}
+	return writeMessageFormat(stdout, view, flags.format)
 }
 
 const operatorTUIUsage = "Usage: akagent operator [--once] [--tui] [--refresh <1s..5m>] [--format <toon|json>] [--keys <script>] [--size <WxH>]"

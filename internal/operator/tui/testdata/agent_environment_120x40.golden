@@ -2,7 +2,7 @@
 read-only: dispatched-agent environment (AKAGENT_TASK_ID)
 Merge PR 123?
 kind approval  type confirm  urgency high  BLOCKING
-from agent:alpha age 2h task task-pr-123
+from agent:alpha  age 2h  task task-pr-123
 
 Squash merge of the feature branch into main.
 
