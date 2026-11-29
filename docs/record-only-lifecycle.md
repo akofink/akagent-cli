@@ -1,10 +1,6 @@
 # Record-only lifecycle
 
-The normal task, repository, resource, and execution commands are the record-only boundary.
-The transitional `akagent task record` command family is removed.
-Managed commands record caller-declared facts without caller-owned provenance.
-The explicit `task external` family is required when an external owner needs operation IDs, revisions, and guarded completion.
-`--target external` on `task execution create` does not create an external execution.
+Use managed commands to record work. Use `task external` when an external caller needs ownership, operation IDs, revisions, and guarded completion. `task execution create --target external` still creates a managed execution. Older scripts using `task record` receive a usage error.
 
 ## Explicit external record contract
 
@@ -26,7 +22,7 @@ These commands create external records directly and never relabel managed record
 The task, resource, and execution IDs are explicit so operation retries address one stable record.
 The caller and operation IDs are required for ownership and idempotency.
 Resource and execution creation validate all inputs before writing a record.
-An equivalent retry returns the acknowledged record, while a changed retry, wrong caller, terminal parent, missing external resource, or managed record returns a conflict.
+An equivalent retry returns the acknowledged record. A changed retry, wrong caller, terminal parent, missing external resource, or managed record returns a conflict.
 Malformed input returns exit code `2` and does not create a partial task, resource, or execution.
 Output uses the normal task, resource, and execution detail views with `provenance` and `revision` fields.
 

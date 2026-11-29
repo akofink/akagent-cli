@@ -1,10 +1,6 @@
 # Worker-local state store
 
-## Purpose
-
-`internal/store` provides secure worker-local durable storage primitives for record-only task lifecycle operations.
-It stores typed versioned manifests, append-only events, checkpoints, archives, locks, and recovery facts.
-It is independent of tmux, Git, worktrees, credentials, providers, and CLI parsing.
+`internal/store` keeps versioned manifests, append-only events, checkpoints, archives, locks, and recovery facts on the local worker. The lifecycle layer applies transitions and inventory rules.
 
 ## Layout
 
@@ -32,7 +28,9 @@ Checkpoints and archives are durable snapshots.
 Events are immutable, append-only records.
 Resource and execution archives are independently recoverable.
 Session references contain metadata only and never provider content.
-Messages use a separate `messages/` namespace and are not task events or lifecycle records. Their envelope has `schema_version`, `kind: message`, `observed_at`, and a typed message payload. A global message lock serializes send/read/list/ack operations across processes; message files use the same restrictive permissions, descriptor-safe reads, and atomic replacement as other records. Temporary files from interrupted atomic writes are ignored during message listing.
+The `messages/` namespace is separate from task events and archives. A message envelope includes `schema_version`, `kind: message`, `observed_at`, and a typed payload.
+
+A global message lock serializes send, read, list, and ack across processes. Message files use restrictive permissions, descriptor-safe reads, and atomic replacement. Listing ignores temporary files from interrupted writes.
 
 ## Permissions and safety
 
@@ -59,7 +57,6 @@ Every record uses a typed JSON envelope:
 Readers reject unsupported versions and malformed envelopes rather than guessing field meanings.
 Optional fields may be added without a version bump.
 Removing fields, changing meanings, or changing record kinds requires a storage version change.
-Legacy schema version `1` remains readable after protocol version `2` orchestration removal.
 
 ## Record semantics
 

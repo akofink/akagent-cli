@@ -1,10 +1,6 @@
 # TOON output contract
 
-This document pins the TOON output contract that guards every agent-facing
-CLI response.
-It records the supported specification version, the encoder decision made for
-this issue, the supported output subset, known deviations, and the token
-measurement methodology and results.
+The CLI emits a subset of TOON 4.1. Use the table below to see which forms to expect.
 
 ## Pinned specification version
 
@@ -28,24 +24,7 @@ Run the conformance suite with:
 go test ./internal/output -run TestConformanceOfficialFixtures -v
 ```
 
-## Encoder decision
-
-The previous encoder (`github.com/alpkeskin/gotoon` v0.1.1) was evaluated
-against the pinned specification and found non-conforming:
-
-- Empty arrays were emitted as `field[0]:` instead of the required `field: []`
-  (section 9.1).
-- Strings equal to or starting with `#` (the v4 comment marker, section 5.1)
-  and numeric-like strings such as `+1` were left unquoted, so output could be
-  misread by a conforming decoder.
-- Object key order was re-sorted alphabetically rather than preserved in
-  encounter order (section 2).
-
-Because the CLI protocol is the stable product boundary and later commands
-build on this contract, the encoder was **replaced** with a small,
-self-contained encoder in `internal/output` that emits only the supported
-subset and is validated against the official fixtures.
-No external TOON encoder dependency remains.
+The encoder lives in `internal/output` and has no external TOON encoder dependency.
 
 ## Supported output subset
 
@@ -91,7 +70,6 @@ Documented deviations and boundaries:
 - Map values sort their keys alphabetically instead of preserving encounter
   order (section 2), because Go maps are unordered.
   Struct-based schemas, which are the norm, preserve declaration order.
-- Only the comma delimiter is supported, matching all current schemas.
 
 The encoder normalizes `NaN` and infinities to `null` and returns an error for
 strings that are not valid UTF-8, per section 3.

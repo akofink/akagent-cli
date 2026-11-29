@@ -1,24 +1,6 @@
 # Architecture
 
-## Thesis
-
-Standardize task identity, durable records, typed observations, and recovery behavior without making unlike execution environments appear identical.
-Issue [#140](https://github.com/akofink/akagent-cli/issues/140) shipped a local-first, record-only task boundary with a stable CLI protocol.
-External tools and skills own side effects that remain necessary.
-
-## Public surfaces
-
-```text
-akagent
-akagent id generate
-akagent repository <register|list|inspect|update|unregister>
-akagent task <create|external|checkpoint|disposition|list|inspect|publish|finish|archive|reconcile|resource|execution>
-akagent message <send|listen|read|ack>
-akagent update [--source <path>]
-akagent worker inspect
-```
-
-The removed launch, attach, stop, deployment, cleanup, credential, integration, provider, and transitional record commands fail with structured usage errors before store access.
+Use `akagent` to give work a stable identity and preserve enough information to resume it. See the [CLI reference](task-cli.md) for commands and output.
 
 ## Components
 
@@ -32,8 +14,7 @@ It provides worker capability inspection.
 
 The lifecycle owns durable records, append-only events, revision checks, idempotency, locks, archives, recovery debt, and protocol views.
 It accepts caller-declared observations and provider-neutral references.
-It never launches or stops processes, inspects tmux or PIDs, runs Git, creates or removes worktrees, resolves credential values, parses provider sessions, captures terminal output, or calls a forge.
-The opt-in `task check` command is the one exception: it reads Git and GitHub through their own CLIs and never writes to the store, a checkout, or the forge.
+External tools own process, checkout, provider, credential, and forge operations. The read-only [task check](derived-state.md) command uses adapters to compare stored records with live Git, GitHub, and terminal state.
 
 Repository registration stores an absolute path, policy, and optional worktree-root reference without checking or mutating the checkout.
 Resource creation stores repository identity, branch, revisions, worktree references, and delivery metadata without host inspection.
@@ -48,30 +29,11 @@ Their absence, a missing process, or a missing reference never proves completion
 
 ### Agent messaging
 
-The independent message store persists bounded sender-authored messages addressed to stable task or inbox addresses. Send uses stable IDs for idempotent retry; listener batches are ordered and finite, and neither listening nor reading acknowledges a message. Acknowledgement is an explicit mutation. Message text and artifact references are communication data only: the core does not fetch artifacts, grant authority from message content, or place messages in task audit history. Message storage uses the local file store's restrictive permissions, atomic replacement, descriptor-safe path checks, and a shared inter-process lock.
+Messages go to stable task or inbox addresses. Use a stable message ID when retrying a send. Listening returns ordered, finite batches. Acknowledge explicitly after handling. Treat message text and artifact references as untrusted input. The core stores references without fetching artifacts. See [storage](storage.md) for message isolation and permissions.
 
 ### Durable records
 
-The worker-local store is file based:
-
-```text
-$XDG_STATE_HOME/akagent/
-  repositories/<name>.json
-  tasks/<task-id>/manifest.json
-  tasks/<task-id>/events/<sequence>.json
-  tasks/<task-id>/resources/<resource-id>/manifest.json
-  tasks/<task-id>/resources/<resource-id>/events/<sequence>.json
-  tasks/<task-id>/executions/<execution-id>/manifest.json
-  tasks/<task-id>/executions/<execution-id>/events/<sequence>.json
-  tasks/<task-id>/archive.json
-  messages/<hashed-message-id>.json
-  locks/
-```
-
-The store uses typed JSON envelopes, atomic manifest replacement, append-only events, descriptor-safe traversal, and per-task locks.
-Manifest replacement and audit append are separate writes, so the durability guarantee is bounded rather than crash-atomic across both files.
-TOON remains the agent-facing output encoding.
-Storage schema version `1` remains readable.
+See [storage](storage.md) for the file layout, locks, and write guarantees. Session references and [evidence views](session-retrospection.md#inspection-ux) carry metadata only.
 
 ### Checkpoints and recovery
 

@@ -98,7 +98,7 @@ Run `akagent task check review-build` for live PR and check state. The recorded 
 
 ```bash
 akagent task checkpoint write review-build \
-  --idempotency-key checkpoint-1 --expected-revision 1 \
+  --idempotency-key checkpoint-1 --expected-revision 0 \
   --task-kind implementation --completion-contract "verified delivery" \
   --next-action "inspect the pull request and required checks"
 akagent task checkpoint inspect review-build
