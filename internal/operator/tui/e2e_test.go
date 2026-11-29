@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/akofink/akagent-cli/internal/operator"
 	"os"
+	"runtime"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -58,7 +59,13 @@ type sandbox struct {
 
 func newSandbox(t *testing.T) *sandbox {
 	t.Helper()
-	root, err := os.MkdirTemp("", "akagent-tui-e2e-")
+	// tmux sockets live under the sandbox root and unix socket paths are capped
+	// near 104 bytes on macOS, where $TMPDIR is long, so root the sandbox in /tmp.
+	base := ""
+	if runtime.GOOS == "darwin" {
+		base = "/tmp"
+	}
+	root, err := os.MkdirTemp(base, "akt-e2e-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +206,7 @@ type tmuxSession struct {
 
 func newTmux(t *testing.T, sb *sandbox, w, h int, command string) *tmuxSession {
 	t.Helper()
-	tm := &tmuxSession{t: t, tmux: tmuxPath(t), socket: fmt.Sprintf("akagent-tui-%d-%d", os.Getpid(), time.Now().UnixNano()%1000000), env: sb.env("TMUX_TMPDIR=" + sb.root)}
+	tm := &tmuxSession{t: t, tmux: tmuxPath(t), socket: fmt.Sprintf("akt-%d-%d", os.Getpid(), time.Now().UnixNano()%1000000), env: sb.env("TMUX_TMPDIR=" + sb.root)}
 	t.Cleanup(func() { _ = tm.cmd("kill-server").Run() })
 	args := []string{"new-session", "-d", "-s", "ops", "-x", fmt.Sprint(w), "-y", fmt.Sprint(h), command}
 	c := tm.cmd(args...)
