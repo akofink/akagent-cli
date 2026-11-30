@@ -2,6 +2,7 @@ package operator
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -75,6 +76,24 @@ func TestWithdrawClosesAskAtNextRefreshAndRecordsHistory(t *testing.T) {
 	// Viewing clears the count.
 	if tl, _ := f.svc.Threads(); tl.Withdrawn != 0 {
 		t.Fatalf("withdrawn still counted after viewing: %+v", tl)
+	}
+}
+
+func TestIngestRefillsBatchAfterWithdrawal(t *testing.T) {
+	f := newFixture(t)
+	ask := f.ask(t, "agent:one", confirm("Withdraw this"))
+	if _, err := f.svc.Withdraw(WithdrawInput{From: "agent:one", AskID: ask.ID}); err != nil {
+		t.Fatal(err)
+	}
+	// Fill the first batch with asks and the withdrawal, then place a
+	// conversation message just beyond the batch boundary.
+	for i := 0; i < MaxVisible-2; i++ {
+		f.deliver(t, "agent:two", fmt.Sprintf("filler-%d", i), AskTag+"{}", "")
+	}
+	f.deliver(t, "agent:three", "next-message", "new conversation", "")
+	res, err := f.svc.Ingest()
+	if err != nil || res.Withdrawn != 1 || res.Indexed != 1 || !f.acked(t, "next-message") {
+		t.Fatalf("ingest did not refill the batch after withdrawal: %+v, %v", res, err)
 	}
 }
 

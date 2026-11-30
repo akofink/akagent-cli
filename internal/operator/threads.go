@@ -113,11 +113,21 @@ func (s *Service) Ingest() (IngestResult, error) {
 		return res, err
 	}
 	ix := s.index()
-	res.Withdrawn, res.Warnings = s.processWithdrawals()
+	pending, total, err := s.Store.PendingMessageBatch(s.Address, MaxVisible)
+	if err != nil {
+		return res, err
+	}
+	var attemptedWithdrawal bool
+	res.Withdrawn, res.Warnings, attemptedWithdrawal = s.processWithdrawals(pending)
 	for pass := 0; pass < 5; pass++ {
-		pending, total, err := s.Store.PendingMessageBatch(s.Address, MaxVisible)
-		if err != nil {
-			return res, err
+		// With no withdrawal the first batch is still usable. If a withdrawal
+		// was attempted, reload even on failure: it may have partially changed
+		// acknowledgement state or made room for more pending messages.
+		if pass > 0 || attemptedWithdrawal {
+			pending, total, err = s.Store.PendingMessageBatch(s.Address, MaxVisible)
+			if err != nil {
+				return res, err
+			}
 		}
 		var batch []store.Message
 		for _, m := range pending {

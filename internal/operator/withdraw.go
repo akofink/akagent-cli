@@ -186,15 +186,8 @@ func (s *Service) applyWithdrawal(ask, wd store.Message) (warning string, err er
 // processWithdrawals closes every open ask that its own sender withdrew. A
 // withdraw from a different sender, a malformed one, or one for an ask that is
 // already closed is acknowledged and changes nothing. It never sends anything to
-// an agent. Read-only services skip it.
-func (s *Service) processWithdrawals() (closed int, warnings []string) {
-	if s.ReadOnly {
-		return 0, nil
-	}
-	pending, _, err := s.Store.PendingMessageBatch(s.Address, MaxVisible)
-	if err != nil {
-		return 0, nil
-	}
+// an agent. Ingest calls it only for writable services.
+func (s *Service) processWithdrawals(pending []store.Message) (closed int, warnings []string, attempted bool) {
 	ack := func(m store.Message) {
 		if _, _, aerr := s.Store.AcknowledgeMessage(s.Address, m.ID, s.Address, s.now()); aerr != nil {
 			warnings = append(warnings, Neutralize(m.ID, 60)+": "+errText(aerr))
@@ -204,6 +197,7 @@ func (s *Service) processWithdrawals() (closed int, warnings []string) {
 		if !isWithdrawText(wd.Text) {
 			continue
 		}
+		attempted = true
 		b, ok := decodeWithdraw(wd.Text)
 		if !ok || wd.ReplyTo != b.Ask || wd.ID != withdrawPrefix+b.Ask {
 			warnings = append(warnings, "ignored a malformed withdraw message "+Neutralize(wd.ID, 60))
@@ -230,5 +224,5 @@ func (s *Service) processWithdrawals() (closed int, warnings []string) {
 		}
 		closed++
 	}
-	return closed, warnings
+	return closed, warnings, attempted
 }
