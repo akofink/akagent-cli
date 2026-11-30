@@ -746,7 +746,9 @@ func operatorTUICommand(args []string, stdout io.Writer) (int, bool) {
 		}
 		refresh = d
 	}
-	session := tui.NewSession(tui.ServiceBackend{Open: openOperator, Finder: operator.NewListenerFinder()}, refresh)
+	session := tui.NewSession(tui.ServiceBackend{
+		Open: openOperator, Finder: operator.NewListenerFinder(), Pending: &operator.PendingInbox{},
+	}, refresh)
 	session.M.Build = buildRevision
 	if scripted {
 		w, h := 80, 24
@@ -763,6 +765,7 @@ func operatorTUICommand(args []string, stdout io.Writer) (int, bool) {
 		return 0, true
 	}
 	session.Watch = tui.NewBinaryWatch()
+	session.Coordinator = tui.ReadCoordinatorRoute
 	if err := tui.Run(session, os.Stdin, out); errors.Is(err, tui.ErrRestart) {
 		return restartOperator(stdout, session), true
 	} else if err != nil {

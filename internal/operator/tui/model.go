@@ -233,9 +233,11 @@ type Model struct {
 	// Build is the build revision the TUI started with. Updated is set when the
 	// installed binary on disk changed since start; Restart is set when the
 	// operator asked to re-exec it.
-	Build   string
-	Updated bool
-	Restart bool
+	Build string
+
+	coordinatorRoute CoordinatorRoute
+	Updated          bool
+	Restart          bool
 
 	// Scrolling of the detail and conversation views.
 	scroll int
