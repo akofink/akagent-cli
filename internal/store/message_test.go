@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -144,6 +145,35 @@ func TestPendingMessagesReadDoesNotAcknowledgeAndAckIsIdempotent(t *testing.T) {
 	ack, changed, err = state.AcknowledgeMessage("inbox:agent", message.ID, "agent:other", time.Now().Add(time.Second))
 	if err != nil || changed || ack.AckedBy != "agent:reader" || !ack.AckedAt.Equal(originalAck) {
 		t.Fatalf("repeated AcknowledgeMessage() = (%#v, %v, %v), want original ack", ack, changed, err)
+	}
+}
+
+func TestPendingMessageBatchValidatesEveryRecord(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		kind    ErrorKind
+		makeBad func(string, string) error
+	}{
+		{"malformed", KindMalformed, func(path, _ string) error {
+			return os.WriteFile(path, []byte("not JSON"), 0o600)
+		}},
+		{"symlink", KindUnsafePath, func(path, target string) error {
+			return os.Symlink(target, path)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := openTest(t)
+			msg := testMessage("present", "task:one", "sender:one")
+			if _, _, err := state.CreateMessage(msg); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.makeBad(state.messagePath("bad"), state.messagePath(msg.ID)); err != nil {
+				t.Fatal(err)
+			}
+			if batch, total, err := state.PendingMessageBatch("task:one", 1); !IsKind(err, tc.kind) || batch != nil || total != 0 {
+				t.Fatalf("PendingMessageBatch() = (%v, %d, %v), want no partial batch and %v", batch, total, err, tc.kind)
+			}
+		})
 	}
 }
 

@@ -866,6 +866,11 @@ func (s *Store) readOwnedFile(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return readOwnedRecord(file, path)
+}
+
+// readOwnedRecord takes ownership of an already opened, no-follow descriptor.
+func readOwnedRecord(file *os.File, path string) ([]byte, error) {
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {

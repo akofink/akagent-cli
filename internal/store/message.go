@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -132,19 +134,25 @@ func (s *Store) PendingMessageBatch(inbox string, limit int) ([]Message, int, er
 	if limit < 1 || limit > 100 {
 		return nil, 0, newError(KindUsage, "Message batch limit must be between 1 and 100", "Use --limit with a value from 1 through 100")
 	}
-	messages, err := s.listMessages()
+	pending := make([]Message, 0, limit)
+	err := s.ScanMessages(func(message Message) bool {
+		if message.To == inbox && message.AckedAt == nil {
+			pending = append(pending, message)
+		}
+		return true
+	})
 	if err != nil {
 		return nil, 0, err
 	}
-	pending := make([]Message, 0, limit)
-	total := 0
-	for _, message := range messages {
-		if message.To == inbox && message.AckedAt == nil {
-			total++
-			if len(pending) < limit {
-				pending = append(pending, message)
-			}
+	sort.Slice(pending, func(i, j int) bool {
+		if pending[i].CreatedAt.Equal(pending[j].CreatedAt) {
+			return pending[i].ID < pending[j].ID
 		}
+		return pending[i].CreatedAt.Before(pending[j].CreatedAt)
+	})
+	total := len(pending)
+	if total > limit {
+		pending = pending[:limit]
 	}
 	return pending, total, nil
 }
@@ -231,13 +239,11 @@ func (s *Store) ScanMessages(fn func(Message) bool) error {
 			return err
 		}
 		entries, err := dir.ReadDir(-1)
-		closeErr := dir.Close()
+		defer func() { _ = dir.Close() }()
 		if err != nil {
 			return internalError("list message records", "Check the message store and retry")
 		}
-		if closeErr != nil {
-			return internalError("close the message directory", "Retry the command")
-		}
+		dirFD := int(dir.Fd())
 		for _, entry := range entries {
 			if strings.HasPrefix(entry.Name(), tempPrefix) {
 				continue
@@ -246,7 +252,13 @@ func (s *Store) ScanMessages(fn func(Message) bool) error {
 				return malformedError("Message store contains an unexpected entry", "Inspect and repair the message store")
 			}
 			path := filepath.Join(s.messagesDir(), entry.Name())
-			data, err := s.readOwnedFile(path)
+			// ReadDir names are single components. Open relative to the
+			// validated directory and refuse symlinks at the final component.
+			fd, err := unix.Openat(dirFD, entry.Name(), unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+			if err != nil {
+				return pathOpenError(path, err)
+			}
+			data, err := readOwnedRecord(os.NewFile(uintptr(fd), path), path)
 			if err != nil {
 				return err
 			}
@@ -258,64 +270,14 @@ func (s *Store) ScanMessages(fn func(Message) bool) error {
 				return malformedError("Message filename does not match its ID", "Inspect and repair the message store")
 			}
 			if !fn(message) {
-				return nil
+				break
 			}
+		}
+		if err := dir.Close(); err != nil {
+			return internalError("close the message directory", "Retry the command")
 		}
 		return nil
 	})
-}
-
-func (s *Store) listMessages() ([]Message, error) {
-	var messages []Message
-	err := s.WithLock(messageLockID, func() error {
-		dir, err := s.openOwned(s.messagesDir(), true)
-		if IsKind(err, KindNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		entries, err := dir.ReadDir(-1)
-		closeErr := dir.Close()
-		if err != nil {
-			return internalError("list message records", "Check the message store and retry")
-		}
-		if closeErr != nil {
-			return internalError("close the message directory", "Retry the listen operation")
-		}
-		for _, entry := range entries {
-			if strings.HasPrefix(entry.Name(), tempPrefix) {
-				continue
-			}
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-				return malformedError("Message store contains an unexpected entry", "Inspect and repair the message store")
-			}
-			path := filepath.Join(s.messagesDir(), entry.Name())
-			data, err := s.readOwnedFile(path)
-			if err != nil {
-				return err
-			}
-			message, err := decodeMessage(path, data)
-			if err != nil {
-				return err
-			}
-			if s.messagePath(message.ID) != path {
-				return malformedError("Message filename does not match its ID", "Inspect and repair the message store")
-			}
-			messages = append(messages, message)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	sort.Slice(messages, func(i, j int) bool {
-		if messages[i].CreatedAt.Equal(messages[j].CreatedAt) {
-			return messages[i].ID < messages[j].ID
-		}
-		return messages[i].CreatedAt.Before(messages[j].CreatedAt)
-	})
-	return messages, nil
 }
 
 func validateMessage(message Message) error {
