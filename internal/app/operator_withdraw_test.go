@@ -202,3 +202,43 @@ func TestOperatorListeners(t *testing.T) {
 		t.Fatalf("usage = (%d, %s)", r.code, r.stdout)
 	}
 }
+
+func TestOperatorListenersCollapsesStaleRegistrations(t *testing.T) {
+	setupOperatorTest(t)
+	a, b := "workflow:v1:"+strings.Repeat("11", 32), "workflow:v1:"+strings.Repeat("22", 32)
+	solo := "workflow:v1:" + strings.Repeat("33", 32)
+	for _, addr := range []string{a, b} {
+		p := adapterReceiver(t, addr, "claude", "ready", os.Getpid())
+		data, _ := os.ReadFile(p)
+		data = []byte(strings.Replace(string(data), `"cli_pid":0,`, `"cli_pid":0,"hc_terminal":"t9","session_kind":"bg",`, 1))
+		if err := os.WriteFile(p, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	adapterReceiver(t, solo, "claude", "ready", os.Getpid())
+	v := jsonOf(t, runCommand(t, []string{"operator", "listeners", "--format", "json"}))
+	rows := v["rows"].([]any)
+	if len(rows) != 2 || v["stale_hidden"].(float64) != 1 || v["listening"].(float64) != 2 {
+		t.Fatalf("default = %v", v)
+	}
+	var survivor map[string]any
+	for _, r := range rows {
+		if row := r.(map[string]any); row["address"] != solo {
+			survivor = row
+		}
+	}
+	if also, _ := survivor["also_registered"].([]any); len(also) != 1 {
+		t.Fatalf("survivor = %v", survivor)
+	}
+	v = jsonOf(t, runCommand(t, []string{"operator", "listeners", "--all", "--format", "json"}))
+	rows = v["rows"].([]any)
+	stale := 0
+	for _, r := range rows {
+		if r.(map[string]any)["tag"] == "stale" {
+			stale++
+		}
+	}
+	if len(rows) != 3 || stale != 1 || v["stale"].(float64) != 1 || v["stale_hidden"] != nil {
+		t.Fatalf("all = %v", v)
+	}
+}

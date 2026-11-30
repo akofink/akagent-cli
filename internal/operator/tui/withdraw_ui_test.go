@@ -56,7 +56,7 @@ func TestPickerTagsAndRankingGolden(t *testing.T) {
 	checkGolden(t, "picker_show_all", s)
 	s.keys("/INBOX")
 	checkGolden(t, "picker_filter", s)
-	rows, _, _ := s.M.pickerRows()
+	rows, _, _, _ := s.M.pickerRows()
 	if len(rows) != 2 || rows[0].Addr != f.recips[0].Addr {
 		t.Fatalf("filter rows = %+v", rows)
 	}
@@ -80,7 +80,7 @@ func TestPickerRecentFinishedAndPaging(t *testing.T) {
 	}
 	s := f.session()
 	s.keys("M")
-	rows, hidden, _ := s.M.pickerRows()
+	rows, hidden, _, _ := s.M.pickerRows()
 	if len(rows) != 49 || hidden != 2 || rows[45].Addr != "task:0" || rows[47].Addr != "task:2" {
 		t.Fatalf("default count = %d, hidden = %d", len(rows), hidden)
 	}

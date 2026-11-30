@@ -1,0 +1,24 @@
+ akagent operator @akwin | open 10 | blocking 3 | fyi 2 | 15:00:00
+Message which recipient?
+
+> 1 [listening]   akagent dev              seen 5s hc t31 Claude Code
+  2 [no listener] agent:zeta               asked 5m ago
+  3 [no listener] agent:epsilon            asked 10m ago
+  4 [no listener] agent:delta              asked 15m ago
+  5 [no listener] agent:gamma              asked 25m ago
+  6 [no listener] agent:beta               asked 45m ago
+  7 [no listener] agent:alpha              asked 1h ago
+  8 [stale]       akagent dev              seen 1m hc t31 Claude Code
+  t type an address...
+
+address
+workflow:v1:eaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaea
+listening: Claude Code, hc t31
+also registered
+workflow:v1:a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0
+
+
+
+
+Showing all recipients  (A show recent)
+j/k PgUp/PgDn move  Enter/1-9 select  / filter  t address  Esc

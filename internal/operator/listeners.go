@@ -79,6 +79,19 @@ type Listener struct {
 	HCName, TaskTitle, HCTitle string
 	Where                      string
 	Listening                  bool
+	// HCTerminal is the local hc terminal address (for example t31) this
+	// receiver runs under: from the receiver's own hc_terminal field, else from
+	// the foreground-pid match. Empty when unknown.
+	HCTerminal string
+	// SessionKind and ForkSource come from the adapter record: the session kind
+	// (for example bg) and the session a --fork-session process resumed from.
+	SessionKind, ForkSource string
+	// Superseded marks a live receiver hidden behind a newer registration on the
+	// same hc terminal; SupersededBy is that survivor's address.
+	Superseded   bool
+	SupersededBy string
+	// AlsoRegistered lists the superseded addresses behind a surviving row.
+	AlsoRegistered []string
 	// Why says why a receiver is not listening.
 	Why string
 }
@@ -109,11 +122,15 @@ type receiverFile struct {
 	CLIPID    int    `json:"cli_pid"`
 	Session   string `json:"session"`
 	Mode      string `json:"mode"`
-	State     string `json:"state"`
-	Reason    string `json:"reason"`
-	UpdatedAt int64  `json:"updated_at"`
-	ExpiresAt int64  `json:"expires_at"`
-	Wake      *struct {
+	// Optional adapter fields; older receivers omit them.
+	HCTerminal        string `json:"hc_terminal"`
+	SessionKind       string `json:"session_kind"`
+	ForkSourceSession string `json:"fork_source_session"`
+	State             string `json:"state"`
+	Reason            string `json:"reason"`
+	UpdatedAt         int64  `json:"updated_at"`
+	ExpiresAt         int64  `json:"expires_at"`
+	Wake              *struct {
 		State string `json:"state"`
 	} `json:"wake"`
 }
@@ -145,6 +162,7 @@ type ListenerFinder struct {
 	nameCache map[string]cachedName
 	hcAt      time.Time
 	hcMap     map[int]hcTerminal
+	hcAddr    map[string]hcTerminal
 	hcDone    bool
 }
 
@@ -281,6 +299,8 @@ func (f *ListenerFinder) Find(st *store.Store) ([]Listener, DiscoveryReport) {
 		if r.Wake != nil {
 			l.Wake = Neutralize(r.Wake.State, 24)
 		}
+		l.HCTerminal = cleanTerminal(r.HCTerminal, r.Host, host)
+		l.SessionKind, l.ForkSource = Neutralize(r.SessionKind, 16), Neutralize(r.ForkSourceSession, 64)
 		l.Domain = readDomain(root)
 		switch {
 		case host != "" && r.Host != "" && shortHost(r.Host) != shortHost(host):
@@ -298,9 +318,13 @@ func (f *ListenerFinder) Find(st *store.Store) ([]Listener, DiscoveryReport) {
 	}
 	f.name(st, out)
 	f.locate(out)
+	collapse(out, host)
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Listening != out[j].Listening {
 			return out[i].Listening
+		}
+		if out[i].Superseded != out[j].Superseded {
+			return !out[i].Superseded
 		}
 		if !out[i].UpdatedAt.Equal(out[j].UpdatedAt) {
 			return out[i].UpdatedAt.After(out[j].UpdatedAt)
@@ -453,7 +477,7 @@ func shortTail(addr string) string {
 func (f *ListenerFinder) locate(ls []Listener) {
 	any := false
 	for _, l := range ls {
-		if l.Listening && l.CLIPID > 0 {
+		if l.Listening && (l.CLIPID > 0 || l.HCTerminal != "") {
 			any = true
 		}
 	}
@@ -462,7 +486,20 @@ func (f *ListenerFinder) locate(ls []Listener) {
 	}
 	m := f.hcTerminals()
 	for i := range ls {
-		if w, ok := m[ls[i].CLIPID]; ok && ls[i].Listening {
+		if !ls[i].Listening {
+			continue
+		}
+		// The adapter's hc_terminal field wins; the foreground pid is the
+		// fallback for receivers that do not record it.
+		w, ok := hcTerminal{}, false
+		if t := ls[i].HCTerminal; t != "" && !strings.Contains(t, "/") {
+			w, ok = f.hcByAddress(t)
+		}
+		if !ok {
+			w, ok = m[ls[i].CLIPID]
+		}
+		if ok {
+			ls[i].HCTerminal = w.addr
 			ls[i].Where = w.where
 			ls[i].HCName, ls[i].HCTitle = w.name, w.title
 			if ls[i].NameSource == SourceTask {
@@ -479,7 +516,7 @@ func runHC(args ...string) ([]byte, error) {
 	return exec.CommandContext(ctx, "hc", args...).Output()
 }
 
-type hcTerminal struct{ where, name, title, tab string }
+type hcTerminal struct{ addr, where, name, title, tab string }
 
 // hcTerminals maps a foreground process id to terminal metadata. It is
 // cached for half a minute so a 5 second refresh does not spawn hc each time.
@@ -492,7 +529,7 @@ func (f *ListenerFinder) hcTerminals() map[int]hcTerminal {
 	if f.hcDone && f.now().Sub(f.hcAt) < 30*time.Second {
 		return f.hcMap
 	}
-	f.hcDone, f.hcAt, f.hcMap = true, f.now(), map[int]hcTerminal{}
+	f.hcDone, f.hcAt, f.hcMap, f.hcAddr = true, f.now(), map[int]hcTerminal{}, map[string]hcTerminal{}
 	run := f.HC
 	if run == nil {
 		run = runHC
@@ -537,7 +574,9 @@ func (f *ListenerFinder) hcTerminals() map[int]hcTerminal {
 		if where != "" {
 			label += " (" + where + ")"
 		}
-		f.hcMap[g.Foreground.PID] = hcTerminal{label, Neutralize(oneLine(g.Name), 64), Neutralize(g.Title, 160), Neutralize(g.Labels["herdr.tab"], 160)}
+		term := hcTerminal{t.Address, label, Neutralize(oneLine(g.Name), 64), Neutralize(g.Title, 160), Neutralize(g.Labels["herdr.tab"], 160)}
+		f.hcMap[g.Foreground.PID] = term
+		f.hcAddr[t.Address] = term
 	}
 	return f.hcMap
 }
@@ -564,6 +603,11 @@ type Recipient struct {
 	Mode           string
 	PID            int
 	AlsoRegistered []string
+	// Stale marks a superseded registration (tag stale): a live receiver
+	// hidden behind a newer one on the same hc terminal. StaleBy is the
+	// surviving address.
+	Stale   bool
+	StaleBy string
 	// Asked is when a task:<id> address last wrote to the operator, within AskedWindow.
 	Asked time.Time
 }
@@ -576,6 +620,9 @@ const (
 	// AskedWindow and has no registered receiver. Its agent is expected to read
 	// the answer from that inbox, so a message to it is not unreachable.
 	TagAsked = "asked"
+	// TagStale marks a registration superseded by a newer one on the same hc
+	// terminal. Nobody is expected to read its inbox.
+	TagStale = "stale"
 )
 
 // Recipients lists who a message can go to, listening agents first. Every entry
@@ -609,9 +656,14 @@ func (s *Service) Recipients(f *ListenerFinder) ([]Recipient, DiscoveryReport) {
 		if l.Listening && l.TaskID != "" {
 			liveTasks[l.TaskID] = true
 		}
+		if l.Superseded {
+			out = append(out, Recipient{Addr: l.Addr, Name: l.Name, NameSource: l.NameSource, CLI: l.CLI, Tag: TagStale, Where: l.Where, Source: "listener", Task: l.TaskID, At: l.UpdatedAt, Session: l.Session, Mode: l.Mode, PID: l.PID, Stale: true, StaleBy: l.SupersededBy,
+				Why: "superseded by a newer registration on the same terminal; nobody reads this inbox"})
+			continue
+		}
 		if key.pid > 0 && key.host != "" {
 			if idx, ok := processRow[key]; ok {
-				out[idx].AlsoRegistered = append(out[idx].AlsoRegistered, l.Addr)
+				out[idx].AlsoRegistered = addUnique(out[idx].AlsoRegistered, l.Addr)
 				continue
 			}
 			if l.Listening {
@@ -619,7 +671,8 @@ func (s *Service) Recipients(f *ListenerFinder) ([]Recipient, DiscoveryReport) {
 			}
 		}
 		if l.Listening {
-			out = append(out, Recipient{Addr: l.Addr, Name: l.Name, NameSource: l.NameSource, CLI: l.CLI, Tag: TagListening, Listening: true, Where: l.Where, Wake: l.Wake, WakeHeld: l.WakeHeld(), Source: "listener", Task: l.TaskID, At: l.UpdatedAt, Session: l.Session, Mode: l.Mode, PID: l.PID})
+			also := append([]string(nil), l.AlsoRegistered...)
+			out = append(out, Recipient{Addr: l.Addr, Name: l.Name, NameSource: l.NameSource, CLI: l.CLI, Tag: TagListening, Listening: true, Where: l.Where, Wake: l.Wake, WakeHeld: l.WakeHeld(), Source: "listener", Task: l.TaskID, At: l.UpdatedAt, Session: l.Session, Mode: l.Mode, PID: l.PID, AlsoRegistered: also})
 		}
 	}
 	var conv []Recipient
@@ -769,4 +822,111 @@ func (f *ListenerFinder) storeName(l *Listener) {
 		f.nameCache = map[string]cachedName{}
 	}
 	f.nameCache[l.Addr] = cachedName{at: f.now(), name: l.Name, source: l.NameSource, task: l.TaskID, exec: l.ExecutionID}
+}
+
+func (f *ListenerFinder) hcByAddress(addr string) (hcTerminal, bool) {
+	if f == nil {
+		return hcTerminal{}, false
+	}
+	f.hcTerminals()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t, ok := f.hcAddr[addr]
+	return t, ok
+}
+
+// cleanTerminal validates a receiver's hc_terminal. A bare address (t31) or one
+// qualified with this machine (machine/t31) is local and returns the bare form.
+// A terminal of another machine keeps its qualified form, so it can group
+// receivers but is never matched against local hc. Anything else is dropped.
+func cleanTerminal(raw, recHost, localHost string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > 80 || strings.Count(raw, "/") > 1 {
+		return ""
+	}
+	i := strings.IndexByte(raw, '/')
+	if i < 0 {
+		if !ValidAddress(raw) {
+			return ""
+		}
+		return raw
+	}
+	machine, term := raw[:i], raw[i+1:]
+	if machine == "" || term == "" || !ValidAddress(machine) || !ValidAddress(term) {
+		return ""
+	}
+	if localHost != "" && shortHost(machine) == shortHost(localHost) {
+		return term
+	}
+	return raw
+}
+
+// collapse marks all but one live receiver per (host, hc terminal) as
+// superseded, so a /bg fork that keeps its terminal does not show next to the
+// stale attached client. The survivor is the newest registration by the record's
+// updated_at (ties: address order). A receiver whose session is another's
+// fork_source_session on the same terminal is always the superseded one, even
+// when its record looks newer. Receivers without a terminal, on other terminals
+// or hosts, or not listening, are never touched. ls is modified in place.
+func collapse(ls []Listener, localHost string) {
+	type key struct{ host, term string }
+	groups := map[key][]int{}
+	for i, l := range ls {
+		if !l.Listening || l.HCTerminal == "" {
+			continue
+		}
+		k := key{shortHost(firstNonEmpty(l.Host, localHost)), l.HCTerminal}
+		groups[k] = append(groups[k], i)
+	}
+	for _, idx := range groups {
+		if len(idx) < 2 {
+			continue
+		}
+		sessions := map[string]bool{}
+		for _, i := range idx {
+			if ls[i].ForkSource != "" {
+				sessions[ls[i].ForkSource] = true
+			}
+		}
+		newer := func(a, b int) bool {
+			if !ls[a].UpdatedAt.Equal(ls[b].UpdatedAt) {
+				return ls[a].UpdatedAt.After(ls[b].UpdatedAt)
+			}
+			return ls[a].Addr < ls[b].Addr
+		}
+		best := -1
+		for _, i := range idx {
+			if ls[i].Session != "" && sessions[ls[i].Session] {
+				continue // someone forked from it
+			}
+			if best < 0 || newer(i, best) {
+				best = i
+			}
+		}
+		if best < 0 { // fork cycle: fall back to the newest
+			best = idx[0]
+			for _, i := range idx {
+				if newer(i, best) {
+					best = i
+				}
+			}
+		}
+		for _, i := range idx {
+			if i == best {
+				continue
+			}
+			ls[i].Superseded, ls[i].SupersededBy = true, ls[best].Addr
+			ls[best].AlsoRegistered = append(ls[best].AlsoRegistered, ls[i].Addr)
+		}
+		sort.Strings(ls[best].AlsoRegistered)
+	}
+}
+
+func addUnique(list []string, v string) []string {
+	for _, x := range list {
+		if x == v {
+			return list
+		}
+	}
+	return append(list, v)
 }

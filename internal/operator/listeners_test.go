@@ -31,6 +31,7 @@ type rcv struct {
 	age, ttl                                            time.Duration // age since updated; time until expiry
 	noWake                                              bool
 	mtimeAge                                            time.Duration
+	hcTerm, kind, forkSource                            string
 }
 
 func (a *adapter) receiver(r rcv) string {
@@ -63,6 +64,15 @@ func (a *adapter) receiver(r rcv) string {
 	}
 	rec := map[string]any{"schema": 1, "adapter": "agent-inbox-mcp/1", "client": map[string]any{"name": "claude-code", "title": "Claude Code"}, "recipient": r.addr, "host": r.host, "pid": r.pid, "cli_pid": r.cliPID, "session": r.session, "mode": "unattended", "state": r.state,
 		"updated_at": a.now.Add(-r.age).UnixMilli(), "expires_at": a.now.Add(r.ttl).UnixMilli()}
+	if r.hcTerm != "" {
+		rec["hc_terminal"] = r.hcTerm
+	}
+	if r.kind != "" {
+		rec["session_kind"] = r.kind
+	}
+	if r.forkSource != "" {
+		rec["fork_source_session"] = r.forkSource
+	}
 	if r.cli != "" {
 		rec["cli"] = r.cli
 	} else {
@@ -475,5 +485,144 @@ func TestThreadNameUsesLiveHCNameThroughOneFunction(t *testing.T) {
 	tl, _ = f.svc.Threads()
 	if tl.Threads[0].Name.Display != "Ruby" {
 		t.Fatalf("name = %+v", tl.Threads[0].Name)
+	}
+}
+
+func hcFake(calls *int) func(args ...string) ([]byte, error) {
+	return func(args ...string) ([]byte, error) {
+		if calls != nil {
+			*calls++
+		}
+		switch args[0] {
+		case "ls":
+			return []byte(`{"terminals":[{"address":"t31","state":"live"},{"address":"t32","state":"live"}]}`), nil
+		case "get":
+			if args[1] == "t32" {
+				return []byte(`{"name":"other work","foreground":{"pid":7777}}`), nil
+			}
+			return []byte(`{"name":"akagent dev","title":"title","foreground":{"pid":4242},"labels":{"where":"dev / inbox"}}`), nil
+		}
+		return nil, os.ErrNotExist
+	}
+}
+
+func TestCollapseBackgroundForkKeepsOneRowPerTerminal(t *testing.T) {
+	f := newFixture(t)
+	ad := newAdapter(t, f.now)
+	stale, live := hashAddress("stale"), hashAddress("live")
+	// The stale attached client matches only by foreground pid (older adapter);
+	// its record looks newer than the fork's.
+	ad.receiver(rcv{addr: stale, cli: "claude", session: "old00001", pid: 1, cliPID: 4242})
+	ad.receiver(rcv{addr: live, cli: "claude", session: "new00001", pid: 2, cliPID: 5555, age: time.Second, hcTerm: "t31", kind: "bg", forkSource: "old00001"})
+	fd := ad.finder(1, 2)
+	fd.HC = hcFake(nil)
+	ls, _ := fd.Find(f.svc.Store)
+	byAddr := map[string]Listener{}
+	for _, l := range ls {
+		byAddr[l.Addr] = l
+	}
+	if l := byAddr[live]; l.Superseded || l.Name != "akagent dev" || l.Where != "hc t31 (dev / inbox)" || l.HCTerminal != "t31" || len(l.AlsoRegistered) != 1 || l.AlsoRegistered[0] != stale {
+		t.Fatalf("survivor = %+v", l)
+	}
+	if l := byAddr[stale]; !l.Superseded || l.SupersededBy != live || !l.Listening {
+		t.Fatalf("stale = %+v", l)
+	}
+	rows, _ := f.svc.Recipients(fd)
+	var tags []string
+	for _, r := range rows {
+		tags = append(tags, r.Tag)
+	}
+	if len(rows) != 2 || rows[0].Addr != live || rows[0].Name != "akagent dev" || rows[0].Where == "" || rows[1].Addr != stale || !rows[1].Stale || rows[1].Tag != TagStale || rows[1].StaleBy != live {
+		t.Fatalf("rows = %+v (%v)", rows, tags)
+	}
+	if len(rows[0].AlsoRegistered) != 1 || rows[0].AlsoRegistered[0] != stale {
+		t.Fatalf("also = %v", rows[0].AlsoRegistered)
+	}
+	// The stale address is still known, for typing it with t.
+	if idx := f.svc.RecipientIndex(fd)[stale]; idx.Addr != stale || !idx.Superseded {
+		t.Fatalf("index = %+v", idx)
+	}
+}
+
+func TestCollapseNewestWinsWithoutForkAndNeverCrossesTerminalsOrHosts(t *testing.T) {
+	f := newFixture(t)
+	ad := newAdapter(t, f.now)
+	a, b := hashAddress("a"), hashAddress("b")
+	other, noTerm, remote, expired := hashAddress("other"), hashAddress("noterm"), hashAddress("remote"), hashAddress("expired")
+	ad.receiver(rcv{addr: a, cli: "claude", session: "a0000001", pid: 1, cliPID: 11, hcTerm: "t31", age: 5 * time.Second})
+	ad.receiver(rcv{addr: b, cli: "claude", session: "b0000001", pid: 2, cliPID: 12, hcTerm: "akwin/t31", age: time.Second})
+	ad.receiver(rcv{addr: other, cli: "claude", session: "c0000001", pid: 3, cliPID: 13, hcTerm: "t32"})
+	ad.receiver(rcv{addr: noTerm, cli: "claude", session: "d0000001", pid: 4, cliPID: 14})
+	ad.receiver(rcv{addr: remote, cli: "claude", session: "e0000001", host: "other", pid: 5, cliPID: 15, hcTerm: "t31"})
+	ad.receiver(rcv{addr: expired, cli: "claude", session: "f0000001", pid: 6, cliPID: 16, hcTerm: "t31", ttl: -time.Second})
+	fd := ad.finder(1, 2, 3, 4, 5, 6)
+	fd.HC = hcFake(nil)
+	ls, _ := fd.Find(f.svc.Store)
+	got := map[string]Listener{}
+	for _, l := range ls {
+		got[l.Addr] = l
+	}
+	if !got[a].Superseded || got[a].SupersededBy != b {
+		t.Fatalf("older on t31 = %+v", got[a])
+	}
+	for name, addr := range map[string]string{"newest": b, "other terminal": other, "no terminal": noTerm, "other host": remote, "expired": expired} {
+		if got[addr].Superseded {
+			t.Fatalf("%s was collapsed: %+v", name, got[addr])
+		}
+	}
+	if got[noTerm].HCTerminal != "" {
+		t.Fatalf("no-terminal receiver got %q", got[noTerm].HCTerminal)
+	}
+}
+
+func TestCollapseForkSourceBeatsNewerRecordAndCycleStillKeepsOne(t *testing.T) {
+	f := newFixture(t)
+	ad := newAdapter(t, f.now)
+	old, fork := hashAddress("old"), hashAddress("fork")
+	ad.receiver(rcv{addr: old, cli: "claude", session: "s-old", pid: 1, cliPID: 11, hcTerm: "t31"})
+	ad.receiver(rcv{addr: fork, cli: "claude", session: "s-fork", pid: 2, cliPID: 12, hcTerm: "t31", age: time.Minute, forkSource: "s-old"})
+	ls, _ := ad.finder(1, 2).Find(f.svc.Store)
+	for _, l := range ls {
+		if (l.Addr == old) != l.Superseded {
+			t.Fatalf("fork source rule: %+v", l)
+		}
+	}
+	// A cycle (each claims the other as its source) still keeps exactly one row.
+	ad2 := newAdapter(t, f.now)
+	ad2.receiver(rcv{addr: old, cli: "claude", session: "s-old", pid: 1, cliPID: 11, hcTerm: "t31", forkSource: "s-fork"})
+	ad2.receiver(rcv{addr: fork, cli: "claude", session: "s-fork", pid: 2, cliPID: 12, hcTerm: "t31", age: time.Minute, forkSource: "s-old"})
+	ls, _ = ad2.finder(1, 2).Find(f.svc.Store)
+	superseded := 0
+	for _, l := range ls {
+		if l.Superseded {
+			superseded++
+		}
+	}
+	if superseded != 1 {
+		t.Fatalf("cycle superseded %d rows", superseded)
+	}
+}
+
+func TestReceiverTerminalFieldsAreValidatedAndNeutralized(t *testing.T) {
+	cases := map[string]string{"t31": "t31", "akwin/t31": "t31", "AKWIN.local/t31": "t31", "mac/t1": "mac/t1", "": "", "a b": "", "t31\x1b[31m": "", "/t1": "", "m/": "", "a/b/c": "", strings.Repeat("x", 90): ""}
+	for in, want := range cases {
+		if got := cleanTerminal(in, "akwin", "akwin"); got != want {
+			t.Errorf("cleanTerminal(%q) = %q, want %q", in, got, want)
+		}
+	}
+	f := newFixture(t)
+	ad := newAdapter(t, f.now)
+	ad.receiver(rcv{addr: hashAddress("x"), cli: "claude", session: "x0000001", pid: 1, cliPID: 11, hcTerm: "bad term", kind: "bg\x1b[2Jxx", forkSource: "src\nline"})
+	ls, _ := ad.finder(1).Find(f.svc.Store)
+	if len(ls) != 1 || ls[0].HCTerminal != "" || strings.ContainsAny(ls[0].SessionKind+ls[0].ForkSource, "\x1b\n") {
+		t.Fatalf("listener = %+v", ls)
+	}
+	// An old receiver with none of the fields behaves as before.
+	ad.receiver(rcv{addr: hashAddress("y"), cli: "claude", session: "y0000001", pid: 2, cliPID: 12})
+	ls, _ = ad.finder(1, 2).Find(f.svc.Store)
+	for _, l := range ls {
+		if l.Superseded || len(l.AlsoRegistered) != 0 {
+			t.Fatalf("legacy receiver collapsed: %+v", l)
+		}
 	}
 }
