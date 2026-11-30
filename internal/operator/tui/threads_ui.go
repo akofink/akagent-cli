@@ -54,7 +54,7 @@ func (m *Model) unreadThreads() int {
 // stable form derived from the address text.
 func (m *Model) nameOf(addr string) string {
 	live, isLive := m.live[addr]
-	if isLive && live.Name != "" && live.NameSource == "task" {
+	if isLive && live.Name != "" && (live.NameSource == operator.SourceHCName || live.NameSource == operator.SourceTask) {
 		return live.Name
 	}
 	name := m.recordedName(addr)
@@ -418,6 +418,8 @@ func (m *Model) startThreadTo(addr string) {
 // sourceNote explains where a displayed name came from.
 func sourceNote(source string) string {
 	switch source {
+	case operator.SourceHCName:
+		return "name: hc terminal name (as herdr-app shows it)"
 	case operator.SourceTask:
 		return "name: task record title"
 	case operator.SourceSender:

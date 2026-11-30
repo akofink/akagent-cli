@@ -205,6 +205,10 @@ func (s *Service) summaries(st *State) []ThreadSummary {
 			a.sum.Task = r.Task
 		}
 	}
+	var live map[string]Listener
+	if s.Finder != nil {
+		live = s.RecipientIndex(s.Finder)
+	}
 	out := make([]ThreadSummary, 0, len(byID))
 	for _, id := range st.threadIDs() {
 		a := byID[id]
@@ -218,6 +222,9 @@ func (s *Service) summaries(st *State) []ThreadSummary {
 		a.sum.Unread = st.unread(id)
 		a.sum.Withdrawn = st.withdrawn(id)
 		a.sum.Name = namer.Resolve(a.sum.Peer, a.hint, a.sum.Task)
+		if l, ok := live[a.sum.Peer]; ok {
+			a.sum.Name = a.sum.Name.WithLive(l)
+		}
 		out = append(out, a.sum)
 		if len(out) >= MaxThreadsListed {
 			break

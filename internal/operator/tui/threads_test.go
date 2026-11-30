@@ -639,6 +639,16 @@ func TestThreadsGoldens(t *testing.T) {
 		s.keys("MA")
 		checkGolden(t, "picker_badges", s)
 	})
+	t.Run("picker_hc_names", func(t *testing.T) {
+		f := newFixture(t)
+		f.recips = []Recipient{
+			{Addr: "workflow:v1:" + strings.Repeat("a", 64), Name: "adoption", NameSource: "hc_name", Tag: TagListening, CLI: "Claude Code", Where: "hc t3m (dev / akagent)", At: fixtureNow.Add(-20 * time.Second), Session: "8c33ee08"},
+			{Addr: "workflow:v1:" + strings.Repeat("b", 64), Name: "Release checklist", NameSource: "task", Tag: TagListening, CLI: "Codex", At: fixtureNow.Add(-2 * time.Minute), Session: "01a1bcda"},
+		}
+		s := f.session()
+		s.keys("M")
+		checkGolden(t, "picker_hc_names", s)
+	})
 	t.Run("empty_threads", func(t *testing.T) {
 		f := newFixture(t)
 		s := f.session()

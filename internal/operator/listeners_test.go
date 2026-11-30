@@ -400,3 +400,80 @@ func TestDeliveryStateTransitions(t *testing.T) {
 }
 
 func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }
+
+func TestHCNameOutranksTaskTitleAndIsNeutralized(t *testing.T) {
+	f := newFixture(t)
+	ad := newAdapter(t, f.now)
+	ad.receiver(rcv{addr: hashAddress("a"), cli: "claude", session: "a0000001", pid: 1, cliPID: 4242})
+	ad.receiver(rcv{addr: hashAddress("b"), cli: "claude", session: "b0000001", pid: 2, cliPID: 4343})
+	ad.receiver(rcv{addr: hashAddress("c"), cli: "claude", session: "c0000001", pid: 3, cliPID: 4444})
+	fd := ad.finder(1, 2, 3)
+	fd.HC = func(args ...string) ([]byte, error) {
+		switch args[0] {
+		case "ls":
+			return []byte(`{"terminals":[{"address":"t1","state":"live"},{"address":"t2","state":"live"},{"address":"t3","state":"live"}]}`), nil
+		case "get":
+			switch args[1] {
+			case "t1":
+				return []byte(`{"name":"adoption","title":"Operator adoption defaults","foreground":{"pid":4242}}`), nil
+			case "t2":
+				return []byte(`{"name":"","title":"Only a title","foreground":{"pid":4343}}`), nil
+			default:
+				return []byte(`{"name":"evil\u001b[31m` + strings.Repeat("x", 200) + `","foreground":{"pid":4444}}`), nil
+			}
+		}
+		return nil, os.ErrNotExist
+	}
+	ls, _ := fd.Find(f.svc.Store)
+	by := map[string]Listener{}
+	for _, l := range ls {
+		by[l.Session] = l
+	}
+	if l := by["a0000001"]; l.Name != "adoption" || l.NameSource != "hc_name" || l.HCTitle != "Operator adoption defaults" {
+		t.Fatalf("a = %+v", l)
+	}
+	if l := by["b0000001"]; l.Name != "Only a title" || l.NameSource != "hc" || l.HCName != "" {
+		t.Fatalf("empty hc name must fall through: %+v", l)
+	}
+	l := by["c0000001"]
+	if strings.ContainsRune(l.Name, 0x1b) || len([]rune(l.Name)) > 67 || l.NameSource != "hc_name" {
+		t.Fatalf("hostile name not neutralized: %q", l.Name)
+	}
+}
+
+func TestThreadNameUsesLiveHCNameThroughOneFunction(t *testing.T) {
+	f := newFixture(t)
+	ad := newAdapter(t, f.now)
+	addr := hashAddress("adopt")
+	ad.receiver(rcv{addr: addr, cli: "claude", session: "a0000001", pid: 1, cliPID: 4242})
+	fd := ad.finder(1)
+	fd.HC = func(args ...string) ([]byte, error) {
+		if args[0] == "ls" {
+			return []byte(`{"terminals":[{"address":"t1","state":"live"}]}`), nil
+		}
+		return []byte(`{"name":"adoption","title":"Operator adoption defaults","foreground":{"pid":4242}}`), nil
+	}
+	f.deliver(t, addr, "m1", mustMsg(t, MsgEnvelope{Name: "Ruby", Text: "hi"}), "")
+	f.svc.Finder = fd
+	tl, err := f.svc.Threads()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := tl.Threads[0].Name
+	if n.Display != "adoption" || n.Source != "hc_name" || n.Raw != addr || n.Candidates.HCName != "adoption" {
+		t.Fatalf("list name = %+v", n)
+	}
+	v, err := f.svc.Thread(tl.Threads[0].ID, 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Summary.Name.Display != n.Display || v.Summary.Name.Full != "adoption (Operator adoption defaults)" {
+		t.Fatalf("header name differs from list: %+v", v.Summary.Name)
+	}
+	// Without a finder the recorded sender name is unchanged.
+	f.svc.Finder = nil
+	tl, _ = f.svc.Threads()
+	if tl.Threads[0].Name.Display != "Ruby" {
+		t.Fatalf("name = %+v", tl.Threads[0].Name)
+	}
+}

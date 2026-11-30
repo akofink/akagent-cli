@@ -563,16 +563,17 @@ func operatorAckFYI(args []string, stdout io.Writer) int {
 }
 
 type operatorThreadRow struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	NameSource string `json:"name_source"`
-	Address    string `json:"address"`
-	Task       string `json:"task"`
-	Unread     int    `json:"unread"`
-	Messages   int    `json:"messages"`
-	LastAge    string `json:"last_age"`
-	LastFrom   string `json:"last_from"`
-	Last       string `json:"last"`
+	ID         string                  `json:"id"`
+	Name       string                  `json:"name"`
+	NameSource string                  `json:"name_source"`
+	Candidates operator.NameCandidates `json:"name_candidates"`
+	Address    string                  `json:"address"`
+	Task       string                  `json:"task"`
+	Unread     int                     `json:"unread"`
+	Messages   int                     `json:"messages"`
+	LastAge    string                  `json:"last_age"`
+	LastFrom   string                  `json:"last_from"`
+	Last       string                  `json:"last"`
 }
 
 type operatorThreadsView struct {
@@ -598,16 +599,17 @@ type operatorThreadMsg struct {
 }
 
 type operatorThreadView struct {
-	ID           string              `json:"id"`
-	Name         string              `json:"name"`
-	NameSource   string              `json:"name_source"`
-	Address      string              `json:"address"`
-	Task         string              `json:"task"`
-	UnreadBefore int                 `json:"unread_before"`
-	Shown        int                 `json:"shown"`
-	Omitted      int                 `json:"omitted_older"`
-	Messages     []operatorThreadMsg `json:"messages"`
-	Help         []string            `json:"help"`
+	ID           string                  `json:"id"`
+	Name         string                  `json:"name"`
+	NameSource   string                  `json:"name_source"`
+	Candidates   operator.NameCandidates `json:"name_candidates"`
+	Address      string                  `json:"address"`
+	Task         string                  `json:"task"`
+	UnreadBefore int                     `json:"unread_before"`
+	Shown        int                     `json:"shown"`
+	Omitted      int                     `json:"omitted_older"`
+	Messages     []operatorThreadMsg     `json:"messages"`
+	Help         []string                `json:"help"`
 }
 
 // neutralText makes multi-line untrusted text safe: line breaks stay, every
@@ -638,6 +640,7 @@ func operatorThreads(args []string, stdout io.Writer) int {
 	if err != nil {
 		return operatorError(stdout, err)
 	}
+	svc.Finder = operator.NewListenerFinder()
 	tl, err := svc.Threads()
 	if err != nil {
 		return operatorError(stdout, err)
@@ -650,7 +653,7 @@ func operatorThreads(args []string, stdout io.Writer) int {
 			from = "you"
 		}
 		view.Rows = append(view.Rows, operatorThreadRow{
-			ID: operator.Neutralize(t.ID, 128), Name: operator.Neutralize(t.Name.Display, 64), NameSource: t.Name.Source, Address: operator.Neutralize(t.Peer, 128), Task: operator.Neutralize(t.Task, 64),
+			ID: operator.Neutralize(t.ID, 128), Name: operator.Neutralize(t.Name.Display, 64), NameSource: t.Name.Source, Candidates: cleanCandidates(t.Name.Candidates), Address: operator.Neutralize(t.Peer, 128), Task: operator.Neutralize(t.Task, 64),
 			Unread: t.Unread, Messages: t.Count, LastAge: formatAge(now.Sub(t.LastAt)), LastFrom: from, Last: firstLine(t.LastText, 120),
 		})
 	}
@@ -679,12 +682,13 @@ func operatorThread(args []string, stdout io.Writer) int {
 	if err != nil {
 		return operatorError(stdout, err)
 	}
+	svc.Finder = operator.NewListenerFinder()
 	v, err := svc.Thread(flags.args[0], limit, true)
 	if err != nil {
 		return operatorError(stdout, err)
 	}
 	now := svc.Now()
-	view := operatorThreadView{ID: operator.Neutralize(v.Summary.ID, 128), Name: operator.Neutralize(v.Summary.Name.Full, 120), NameSource: v.Summary.Name.Source, Address: operator.Neutralize(v.Summary.Peer, 128), Task: operator.Neutralize(v.Summary.Task, 64),
+	view := operatorThreadView{ID: operator.Neutralize(v.Summary.ID, 128), Name: operator.Neutralize(v.Summary.Name.Full, 120), NameSource: v.Summary.Name.Source, Candidates: cleanCandidates(v.Summary.Name.Candidates), Address: operator.Neutralize(v.Summary.Peer, 128), Task: operator.Neutralize(v.Summary.Task, 64),
 		UnreadBefore: v.Summary.Unread, Shown: len(v.Messages), Omitted: v.Truncated, Messages: []operatorThreadMsg{}}
 	for _, m := range v.Messages {
 		view.Messages = append(view.Messages, operatorThreadMsg{ID: operator.Neutralize(m.ID, 128), Dir: m.Dir, From: operator.Neutralize(m.From, 128), To: operator.Neutralize(m.To, 128), Age: formatAge(now.Sub(m.At)), At: m.At.UTC().Format(time.RFC3339), ReplyTo: operator.Neutralize(m.ReplyTo, 128), Text: neutralText(m.Text, operator.MaxSendTextBytes)})
@@ -876,4 +880,13 @@ func restartOperator(stdout io.Writer, session *tui.Session) int {
 		return writeError(stdout, "internal", "The updated akagent could not be started: "+err.Error(), false, "Quit and rerun `akagent operator`")
 	}
 	return 0
+}
+
+// cleanCandidates neutralizes and truncates the alternative names for output.
+func cleanCandidates(c operator.NameCandidates) operator.NameCandidates {
+	return operator.NameCandidates{
+		HCName:    operator.Neutralize(c.HCName, 64),
+		TaskTitle: operator.Neutralize(c.TaskTitle, 64),
+		HCTitle:   operator.Neutralize(c.HCTitle, 160),
+	}
 }
