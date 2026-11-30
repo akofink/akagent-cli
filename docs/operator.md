@@ -163,7 +163,7 @@ Discovery is read-only and best effort, and never fails a command or the view. I
 - A receiver is `listening` only when its state is `ready`, its registration has not expired, it runs on this host, and its pid is alive. Otherwise the `why` is `receiver process is gone`, `receiver registration expired`, `receiver unavailable`, or `runs on another host`.
 - `wake.state` of `ready` or `woke` signals an idle agent. Any other state is `wake_held`, and the view warns that the agent may not see the message until its next turn.
 - Names are matched to a task only by execution identity (the adapter's `sha256` of `[host, task, execution]`) or a CLI session reference. Otherwise (and with no hc name) the name is the CLI plus the first 8 characters of the session id, for example `Claude Code 8c33ee08`.
-- `where` is filled only when `hc` is installed and one of its live local terminals has the receiver's CLI as its foreground process, for example `hc t31 (dev / inbox)`. hc is queried at most every 30 seconds with a 2 second timeout.
+- `where` is filled only when `hc` is installed and one of its live local terminals has the receiver's CLI as its foreground process, for example `hc t31 (dev / inbox)`. A terminal with an hc name and no herdr tab of its own (no `herdr.tab` label) appends the name, preceded by its tabless named parents (`parent` from `hc get`, at most three names, cycle-safe), so children sharing a tab read apart: `hc t45 (dev / 🐙 / wake-confirm / wake-probe)`. hc is queried at most every 30 seconds with a 2 second timeout.
 - Not found: receivers from other adapters or layouts, and receivers on other machines.
 
 ## Interactive view
