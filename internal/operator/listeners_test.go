@@ -312,6 +312,55 @@ func TestRecipientsGroupLiveProcessAndKeepOlderAddresses(t *testing.T) {
 	}
 }
 
+func TestHCWherePathNamesTabless(t *testing.T) {
+	type tm struct{ name, tab, parent string }
+	all := map[string]*tm{
+		"t41": {"", "tab1", ""},
+		"t44": {"wake-confirm", "", "t41"},
+		"t45": {"wake-probe", "", "t44"},
+		"t50": {"loop-a", "", "t51"},
+		"t51": {"loop-b", "", "t50"},
+		"t60": {"own", "tab2", "t41"},
+	}
+	f := func(x *tm) (string, string, string) { return x.name, x.tab, x.parent }
+	for addr, want := range map[string]string{
+		"t41": "dev / 🐙",
+		"t44": "dev / 🐙 / wake-confirm",
+		"t45": "dev / 🐙 / wake-confirm / wake-probe",
+		"t50": "dev / 🐙 / loop-b / loop-a",
+		"t60": "dev / 🐙",
+		"t99": "dev / 🐙",
+	} {
+		if got := hcWherePath("dev / 🐙", addr, all, f); got != want {
+			t.Errorf("%s = %q, want %q", addr, got, want)
+		}
+	}
+}
+
+func TestWhereAppendsHCNamesInListing(t *testing.T) {
+	f := newFixture(t)
+	ad := newAdapter(t, f.now)
+	ad.receiver(rcv{addr: hashAddress("a"), cli: "claude", session: "a0000001", pid: 1, cliPID: 4242})
+	fd := ad.finder(1)
+	fd.HC = func(args ...string) ([]byte, error) {
+		switch {
+		case args[0] == "ls":
+			return []byte(`{"terminals":[{"address":"t44","state":"live"},{"address":"t45","state":"live"}]}`), nil
+		case args[1] == "t44":
+			return []byte(`{"foreground":{"pid":4000},"name":"wake-confirm","parent":"t41","labels":{"where":"dev / 🐙"}}`), nil
+		case args[1] == "t45":
+			return []byte(`{"foreground":{"pid":4242},"name":"wake-probe","parent":"t44","labels":{"where":"dev / 🐙"}}`), nil
+		}
+		return nil, os.ErrNotExist
+	}
+	ls, _ := fd.Find(f.svc.Store)
+	for _, l := range ls {
+		if l.Session == "a0000001" && l.Where != "hc t45 (dev / 🐙 / wake-confirm / wake-probe)" {
+			t.Fatalf("where = %q", l.Where)
+		}
+	}
+}
+
 func TestWhereComesFromHCAndIsCached(t *testing.T) {
 	f := newFixture(t)
 	ad := newAdapter(t, f.now)
@@ -521,7 +570,7 @@ func TestCollapseBackgroundForkKeepsOneRowPerTerminal(t *testing.T) {
 	for _, l := range ls {
 		byAddr[l.Addr] = l
 	}
-	if l := byAddr[live]; l.Superseded || l.Name != "akagent dev" || l.Where != "hc t31 (dev / inbox)" || l.HCTerminal != "t31" || len(l.AlsoRegistered) != 1 || l.AlsoRegistered[0] != stale {
+	if l := byAddr[live]; l.Superseded || l.Name != "akagent dev" || l.Where != "hc t31 (dev / inbox / akagent dev)" || l.HCTerminal != "t31" || len(l.AlsoRegistered) != 1 || l.AlsoRegistered[0] != stale {
 		t.Fatalf("survivor = %+v", l)
 	}
 	if l := byAddr[stale]; !l.Superseded || l.SupersededBy != live || !l.Listening {

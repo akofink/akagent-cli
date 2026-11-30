@@ -45,6 +45,7 @@ const (
 	maxReceiverFiles = 400
 	maxReceiverBytes = 64 << 10
 	maxHCTerminals   = 10
+	maxHCNameDepth   = 3
 )
 
 // Wake states in which the adapter will signal an idle agent about a new
@@ -548,6 +549,12 @@ func (f *ListenerFinder) hcTerminals() map[int]hcTerminal {
 	if json.Unmarshal(data, &ls) != nil {
 		return f.hcMap
 	}
+	type hcInfo struct {
+		addr, where, name, title, tab, parent string
+		pid                                   int
+	}
+	var infos []hcInfo
+	byAddr := map[string]*hcInfo{}
 	n := 0
 	for _, t := range ls.Terminals {
 		if t.State != "live" || strings.Contains(t.Address, "/") || !ValidAddress(t.Address) || n >= maxHCTerminals {
@@ -563,22 +570,63 @@ func (f *ListenerFinder) hcTerminals() map[int]hcTerminal {
 				PID int `json:"pid"`
 			} `json:"foreground"`
 			Name   string            `json:"name"`
+			Parent string            `json:"parent"`
 			Title  string            `json:"title"`
 			Labels map[string]string `json:"labels"`
 		}
 		if json.Unmarshal(raw, &g) != nil || g.Foreground.PID <= 0 {
 			continue
 		}
-		where := Neutralize(firstNonEmpty(g.Labels["where"], t.Where), 40)
-		label := "hc " + t.Address
+		infos = append(infos, hcInfo{t.Address, firstNonEmpty(g.Labels["where"], t.Where), oneLine(g.Name), g.Title, g.Labels["herdr.tab"], g.Parent, g.Foreground.PID})
+		byAddr[t.Address] = &infos[len(infos)-1]
+	}
+	for _, in := range infos {
+		where := hcWherePath(in.where, in.addr, byAddr, func(i *hcInfo) (string, string, string) { return i.name, i.tab, i.parent })
+		label := "hc " + in.addr
 		if where != "" {
 			label += " (" + where + ")"
 		}
-		term := hcTerminal{t.Address, label, Neutralize(oneLine(g.Name), 64), Neutralize(g.Title, 160), Neutralize(g.Labels["herdr.tab"], 160)}
-		f.hcMap[g.Foreground.PID] = term
-		f.hcAddr[t.Address] = term
+		term := hcTerminal{in.addr, label, Neutralize(in.name, 64), Neutralize(in.title, 160), Neutralize(in.tab, 160)}
+		f.hcMap[in.pid] = term
+		f.hcAddr[in.addr] = term
 	}
 	return f.hcMap
+}
+
+// hcWherePath extends a terminal's where label with its hc name and the names
+// of its parents, so children that share a herdr tab read apart, for example
+// "dev / 🐙 / wake-confirm / wake-probe". A terminal with its own herdr tab
+// (label herdr.tab) keeps the plain where. The walk stops at an ancestor that
+// has its own tab, no name, or is unknown, revisits nothing, and keeps at most
+// maxHCNameDepth names.
+func hcWherePath[T any](where, addr string, all map[string]*T, fields func(*T) (name, tab, parent string)) string {
+	self, ok := all[addr]
+	if !ok {
+		return Neutralize(where, 40)
+	}
+	name, tab, parent := fields(self)
+	if tab != "" || name == "" {
+		return Neutralize(where, 40)
+	}
+	names := []string{name}
+	seen := map[string]bool{addr: true}
+	for len(names) < maxHCNameDepth && parent != "" && !seen[parent] {
+		seen[parent] = true
+		p, ok := all[parent]
+		if !ok {
+			break
+		}
+		pn, ptab, pp := fields(p)
+		if ptab != "" || pn == "" {
+			break
+		}
+		names = append([]string{pn}, names...)
+		parent = pp
+	}
+	for i := range names {
+		names[i] = Neutralize(names[i], 40)
+	}
+	return Neutralize(strings.Join(append([]string{where}, names...), " / "), 120)
 }
 
 // Recipient is one entry of the message picker: an address, who it is, and
