@@ -16,8 +16,8 @@ import (
 
 const (
 	operatorUsage          = "Usage: akagent operator [--once] [--refresh <1s..5m>] [--format <toon|json>] | <ask|withdraw|list|answer|dismiss|send|ack-fyi|threads|thread|listeners|status> ..."
-	operatorAskUsage       = "Usage: akagent operator ask --from <sender-address> --type <confirm|poll|multi|text|provide|ack> --title <title> [--kind <decision|approval|blocked|fyi|review>] [--urgency <now|high|normal|low>] [--blocking] [--option <key=label>]... [--recommended <key[,key]>] [--min <n>] [--max <n>] [--task <task-id>] [--expires <absolute RFC3339>] [--default <key|none>] [--dedupe <key>] [--detail <text>] [--artifact <reference>] [--id <ask-id>] [--format <toon|json>]"
-	operatorWithdrawUsage  = "Usage: akagent operator withdraw <ask-id> --from <sender-address> [--reason <text>] [--format <toon|json>]"
+	operatorAskUsage       = "Usage: akagent operator ask [--from <sender-address>] --type <confirm|poll|multi|text|provide|ack> --title <title> [--kind <decision|approval|blocked|fyi|review>] [--urgency <now|high|normal|low>] [--blocking] [--option <key=label>]... [--recommended <key[,key]>] [--min <n>] [--max <n>] [--task <task-id>] [--expires <absolute RFC3339>] [--default <key|none>] [--dedupe <key>] [--detail <text>] [--artifact <reference>] [--id <ask-id>] [--format <toon|json>]"
+	operatorWithdrawUsage  = "Usage: akagent operator withdraw <ask-id> [--from <sender-address>] [--reason <text>] [--format <toon|json>]"
 	operatorListenersUsage = "Usage: akagent operator listeners [--format <toon|json>]"
 	operatorListUsage      = "Usage: akagent operator list [--format <toon|json>]"
 	operatorAnswerUsage    = "Usage: akagent operator answer <ask-id> (--choice <key> | --choices <key,key> | --text <answer>) [--note <note>] [--format <toon|json>]"
@@ -26,7 +26,7 @@ const (
 	operatorThreadsUsage   = "Usage: akagent operator threads [--format <toon|json>]"
 	operatorThreadUsage    = "Usage: akagent operator thread <thread-id|name> [--limit <1..500>] [--format <toon|json>]"
 	operatorAckUsage       = "Usage: akagent operator ack-fyi [--sender <address>] [--format <toon|json>]"
-	operatorStatusUsage    = "Usage: akagent operator status [--format <toon|json>]"
+	operatorStatusUsage    = "Usage: akagent operator status [--since <duration>] [--format <toon|json>]"
 )
 
 const disabledRecovery = "Fall back to your normal escalation path: report_up to your parent or orchestrator, or ask in your own pane. Nothing was read or written. Run `akagent operator status` to see why the feature is off"
@@ -113,11 +113,16 @@ type operatorStatus struct {
 	Marker           string   `json:"marker,omitempty"`
 	AgentEnvironment bool     `json:"agent_environment"`
 	Help             []string `json:"help"`
+	// Stats is present only while the feature is enabled; a disabled status
+	// never opens the store.
+	Stats      *operator.Stats `json:"stats,omitempty"`
+	StatsError string          `json:"stats_error,omitempty"`
 }
 
 type operatorAskView struct {
 	Status   string `json:"status"`
 	ID       string `json:"id"`
+	From     string `json:"from"`
 	Operator string `json:"operator"`
 	Open     int    `json:"open,omitempty"`
 	Cap      int    `json:"cap"`
@@ -258,17 +263,55 @@ func operatorSubHelp(sub string, stdout io.Writer) int {
 
 func operatorStatusCommand(args []string, stdout io.Writer) int {
 	if len(args) == 1 && args[0] == "--help" {
-		return write(stdout, helpView{Usage: operatorStatusUsage, Commands: []string{"akagent operator status"}})
+		return write(stdout, helpView{Usage: operatorStatusUsage, Commands: []string{"akagent operator status", "akagent operator status --since 7d"}})
 	}
-	flags, ok := parseOperatorFlags(args, newSpec(0, nil, nil, nil))
+	flags, ok := parseOperatorFlags(args, newSpec(0, []string{"--since"}, nil, nil))
 	if !ok {
-		return writeError(stdout, "usage", operatorStatusUsage, false, "Use only --format")
+		return writeError(stdout, "usage", operatorStatusUsage, false, "Use only --since and --format")
+	}
+	var since time.Duration
+	if raw := flags.one("--since"); raw != "" {
+		d, err := parseSince(raw)
+		if err != nil {
+			return writeError(stdout, "usage", operatorStatusUsage, false, "--since must be a duration from 1m through 3650d, for example 24h or 7d")
+		}
+		since = d
 	}
 	state := operator.CheckSwitch()
 	agent, _ := operator.AgentEnvironment()
 	help := []string{"Disable: set AKAGENT_OPERATOR=off, or create the marker file operator.disabled in the akagent state root", "Enable: unset AKAGENT_OPERATOR (or set it to on) and remove the marker file"}
 	view := operatorStatusView{Operator: operatorStatus{Enabled: state.Enabled, Reason: state.Reason, Address: operator.Address(), Marker: state.Marker, AgentEnvironment: agent, Help: help}}
+	if state.Enabled {
+		if svc, err := openOperator(); err != nil {
+			view.Operator.StatsError = neutralText(err.Error(), 200)
+		} else if stats, serr := svc.Stats(since); serr != nil {
+			view.Operator.StatsError = neutralText(serr.Error(), 200)
+		} else {
+			view.Operator.Stats = &stats
+		}
+	}
 	return writeMessageFormat(stdout, view, flags.format)
+}
+
+// parseSince reads a Go duration or a whole number of days such as 7d.
+func parseSince(raw string) (time.Duration, error) {
+	var d time.Duration
+	if days, ok := strings.CutSuffix(raw, "d"); ok {
+		n, err := strconv.Atoi(days)
+		if err != nil || n < 1 || n > 3650 {
+			return 0, errors.New("bad days")
+		}
+		d = time.Duration(n) * 24 * time.Hour
+	} else {
+		var err error
+		if d, err = time.ParseDuration(raw); err != nil {
+			return 0, err
+		}
+	}
+	if d < time.Minute || d > 3650*24*time.Hour {
+		return 0, errors.New("out of range")
+	}
+	return d, nil
 }
 
 func operatorError(stdout io.Writer, err error) int {
@@ -287,11 +330,29 @@ func openOperator() (*operator.Service, error) {
 	return operator.NewService(state), nil
 }
 
+// operatorSender resolves the sender address of an ask or withdraw: --from, else
+// task:<AKAGENT_TASK_ID> when that variable is set and forms a valid address.
+func operatorSender(flags operatorFlags) (string, bool) {
+	if from := flags.one("--from"); from != "" {
+		return from, true
+	}
+	if id := os.Getenv("AKAGENT_TASK_ID"); id != "" && operator.ValidAddress("task:"+id) {
+		return "task:" + id, true
+	}
+	return "", false
+}
+
+const noSenderHelp = "Pass --from <your inbox address>; inside a dispatched task it defaults to task:<AKAGENT_TASK_ID> when that variable is set"
+
 func operatorAsk(args []string, stdout io.Writer) int {
 	spec := newSpec(0, []string{"--from", "--type", "--title", "--kind", "--urgency", "--recommended", "--min", "--max", "--task", "--expires", "--default", "--dedupe", "--detail", "--artifact", "--id"}, []string{"--option"}, []string{"--blocking", "--secret"})
 	flags, ok := parseOperatorFlags(args, spec)
-	if !ok || flags.one("--from") == "" || flags.one("--type") == "" || flags.one("--title") == "" {
-		return writeError(stdout, "usage", operatorAskUsage, false, "Provide --from, --type, and --title; expires must be an absolute RFC3339 time")
+	if !ok || flags.one("--type") == "" || flags.one("--title") == "" {
+		return writeError(stdout, "usage", operatorAskUsage, false, "Provide --type and --title; expires must be an absolute RFC3339 time. "+noSenderHelp)
+	}
+	from, haveFrom := operatorSender(flags)
+	if !haveFrom {
+		return writeError(stdout, "usage", operatorAskUsage, false, noSenderHelp)
 	}
 	env := operator.Envelope{Type: flags.one("--type"), Kind: flags.one("--kind"), Title: flags.one("--title"), Urgency: flags.one("--urgency"), Blocking: flags.bools["--blocking"], Task: flags.one("--task"), Default: flags.one("--default"), Dedupe: flags.one("--dedupe"), Detail: flags.one("--detail"), Secret: flags.bools["--secret"]}
 	for _, raw := range flags.values["--option"] {
@@ -325,12 +386,12 @@ func operatorAsk(args []string, stdout io.Writer) int {
 	if err != nil {
 		return operatorError(stdout, err)
 	}
-	res, err := svc.Ask(operator.AskInput{From: flags.one("--from"), ID: flags.one("--id"), Artifact: flags.one("--artifact"), Envelope: env})
+	res, err := svc.Ask(operator.AskInput{From: from, ID: flags.one("--id"), Artifact: flags.one("--artifact"), Envelope: env})
 	if err != nil {
 		return operatorError(stdout, err)
 	}
-	help := "Wait for the reply with `akagent message listen --inbox " + flags.one("--from") + " --wait 5m`; accept only a --reply-to reply to " + res.ID
-	return writeMessageFormat(stdout, operatorAskView{Status: res.Status, ID: res.ID, Operator: res.Operator, Open: res.Open, Cap: res.Cap, Help: help}, flags.format)
+	help := "Read the answer with `akagent message listen --inbox " + from + " --wait 5m` (finite; repeat while you wait). Accept only a message with reply-to " + res.ID + ", then run `akagent message ack <message-id> --inbox " + from + " --by " + from + "` after handling. Withdraw a moot ask with `akagent operator withdraw " + res.ID + "`"
+	return writeMessageFormat(stdout, operatorAskView{Status: res.Status, ID: res.ID, From: from, Operator: res.Operator, Open: res.Open, Cap: res.Cap, Help: help}, flags.format)
 }
 
 func operatorList(args []string, stdout io.Writer) int {
@@ -709,6 +770,7 @@ func operatorTUICommand(args []string, stdout io.Writer) (int, bool) {
 type operatorWithdrawView struct {
 	Status     string `json:"status"`
 	ID         string `json:"id"`
+	From       string `json:"from"`
 	WithdrawID string `json:"withdraw_id,omitempty"`
 	Operator   string `json:"operator"`
 	Help       string `json:"help"`
@@ -718,14 +780,18 @@ type operatorWithdrawView struct {
 // allowed in dispatched-agent environments; the kill switch was already checked.
 func operatorWithdraw(args []string, stdout io.Writer) int {
 	flags, ok := parseOperatorFlags(args, newSpec(1, []string{"--from", "--reason"}, nil, nil))
-	if !ok || len(flags.args) != 1 || flags.one("--from") == "" {
-		return writeError(stdout, "usage", operatorWithdrawUsage, false, "Provide the ask id and --from <the sender address the ask was opened with>; --reason is optional")
+	if !ok || len(flags.args) != 1 {
+		return writeError(stdout, "usage", operatorWithdrawUsage, false, "Provide the ask id; --reason is optional. "+noSenderHelp)
+	}
+	from, haveFrom := operatorSender(flags)
+	if !haveFrom {
+		return writeError(stdout, "usage", operatorWithdrawUsage, false, "Pass --from <the sender address the ask was opened with>; inside a dispatched task it defaults to task:<AKAGENT_TASK_ID> when that variable is set")
 	}
 	svc, err := openOperator()
 	if err != nil {
 		return operatorError(stdout, err)
 	}
-	res, err := svc.Withdraw(operator.WithdrawInput{From: flags.one("--from"), AskID: flags.args[0], Reason: flags.one("--reason")})
+	res, err := svc.Withdraw(operator.WithdrawInput{From: from, AskID: flags.args[0], Reason: flags.one("--reason")})
 	if err != nil {
 		return operatorError(stdout, err)
 	}
@@ -736,7 +802,7 @@ func operatorWithdraw(args []string, stdout io.Writer) int {
 	case "already_withdrawn":
 		help = "The ask was already withdrawn; nothing more was sent"
 	}
-	return writeMessageFormat(stdout, operatorWithdrawView{Status: res.Status, ID: res.ID, WithdrawID: res.WithdrawID, Operator: res.Operator, Help: help}, flags.format)
+	return writeMessageFormat(stdout, operatorWithdrawView{Status: res.Status, ID: res.ID, From: from, WithdrawID: res.WithdrawID, Operator: res.Operator, Help: help}, flags.format)
 }
 
 type operatorListenerRow struct {

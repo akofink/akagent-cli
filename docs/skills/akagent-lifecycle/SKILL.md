@@ -124,10 +124,11 @@ A missing process, terminal, provider session, checkout, or credential never pro
 
 ## Asking the operator
 
-Ask with `akagent operator ask --from <own-address> --type confirm|poll|multi|text|provide|ack --title <title> [--blocking] [--dedupe <key>] [--expires <absolute RFC3339>]`, then listen on your own inbox and accept only a `--reply-to` reply to your ask id.
+When an unattended task is blocked on a human decision, ask instead of guessing: `akagent operator ask --type confirm --title <title> --option y=yes --option n=no --recommended <key> --dedupe <key> [--blocking] [--expires <absolute RFC3339>]`. Give a recommended option and a stable dedupe key so a retry is safe. `--from` defaults to `task:$AKAGENT_TASK_ID`; pass it only if you have another inbox address.
+Then listen for the answer: `akagent message listen --inbox task:$AKAGENT_TASK_ID --wait 5m` (finite; repeat while you wait, or use your adapter inbox). Accept only a reply with `--reply-to` your ask id, then `akagent message ack <message-id> --inbox task:$AKAGENT_TASK_ID --by task:$AKAGENT_TASK_ID` it after handling.
 Use at most five open asks, an absolute `--expires`, and never send secrets.
 Never run `operator answer`; it is operator-only.
-When the question is resolved elsewhere, run `akagent operator withdraw <ask-id> --from <own-address> --reason "<why>"`. Use the original sender address. Withdrawal is allowed in agent environments and safe to retry. It sends no reply. If the operator already answered, the answer stands and withdrawal reports `already_closed`.
+When the question is moot, run `akagent operator withdraw <ask-id> --reason "<why>"` with the same sender as the ask. Withdrawal is allowed in agent environments and safe to retry. It sends no reply. If the operator already answered, the answer stands and withdrawal reports `already_closed`.
 If it exits with category `disabled`, the feature is switched off: use your normal escalation path (report_up to your parent, or ask in your pane).
 
 ## Replying to the operator

@@ -217,6 +217,54 @@ func (s *Store) MessagesStamp() MessagesStamp {
 	return MessagesStamp{ModTimeNanos: info.ModTime().UnixNano(), Size: info.Size(), Exists: true}
 }
 
+// ScanMessages streams every retained message to fn in directory order, one
+// decoded record at a time, so a caller can aggregate without holding the
+// whole store in memory. fn returns false to stop early. The message lock is
+// held for the scan, so fn must not call back into the store.
+func (s *Store) ScanMessages(fn func(Message) bool) error {
+	return s.WithLock(messageLockID, func() error {
+		dir, err := s.openOwned(s.messagesDir(), true)
+		if IsKind(err, KindNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		entries, err := dir.ReadDir(-1)
+		closeErr := dir.Close()
+		if err != nil {
+			return internalError("list message records", "Check the message store and retry")
+		}
+		if closeErr != nil {
+			return internalError("close the message directory", "Retry the command")
+		}
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), tempPrefix) {
+				continue
+			}
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+				return malformedError("Message store contains an unexpected entry", "Inspect and repair the message store")
+			}
+			path := filepath.Join(s.messagesDir(), entry.Name())
+			data, err := s.readOwnedFile(path)
+			if err != nil {
+				return err
+			}
+			message, err := decodeMessage(path, data)
+			if err != nil {
+				return err
+			}
+			if s.messagePath(message.ID) != path {
+				return malformedError("Message filename does not match its ID", "Inspect and repair the message store")
+			}
+			if !fn(message) {
+				return nil
+			}
+		}
+		return nil
+	})
+}
+
 func (s *Store) listMessages() ([]Message, error) {
 	var messages []Message
 	err := s.WithLock(messageLockID, func() error {

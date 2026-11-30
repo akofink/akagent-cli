@@ -8,8 +8,20 @@ An agent asks, then waits for the reply on its own inbox:
 
 ```bash
 akagent operator ask --from agent:one --type confirm --title "Merge PR 123?" \
-  --blocking --recommended n --dedupe pr123-merge
+  --option y=yes --option n=no --blocking --recommended n --dedupe pr123-merge
 ```
+
+A dispatched child has no inbox address of its own, so it leaves `--from` out. The sender defaults to `task:<AKAGENT_TASK_ID>`, the output shows it, and the child reads the answer with no adapter:
+
+```bash
+akagent operator ask --type confirm --title "Merge PR 123?" --option y=yes --option n=no \
+  --blocking --recommended n --dedupe pr123-merge
+akagent message listen --inbox task:<id> --wait 5m   # finite; repeat while waiting
+akagent message ack <message-id> --inbox task:<id> --by task:<id>   # after handling
+akagent operator withdraw <ask-id> --reason "moot"   # when the blocker is gone
+```
+
+Without `--from` and without `AKAGENT_TASK_ID`, `ask` and `withdraw` fail with a usage error.
 
 The operator opens the interactive view, or prints the ranked list:
 
@@ -24,19 +36,20 @@ The answer comes back as `ans-<ask-id>` with `--reply-to <ask-id>`. A dismissal 
 ## Commands
 
 ```text
-akagent operator ask --from <addr> --type <confirm|poll|multi|text|provide|ack> --title <title>
+akagent operator ask [--from <addr>] --type <confirm|poll|multi|text|provide|ack> --title <title>
     [--kind decision|approval|blocked|fyi|review] [--urgency now|high|normal|low] [--blocking]
     [--option key=label]... [--recommended key[,key]] [--min n] [--max n] [--task <id>]
     [--expires <absolute RFC3339>] [--default <key|none>] [--dedupe <key>] [--detail <text>]
     [--artifact <ref>] [--id <ask-id>] [--format toon|json]
 akagent operator [--once] [--refresh <1s..5m>] [--format toon|json]
 akagent operator list [--format toon|json]
-akagent operator withdraw <ask-id> --from <addr> [--reason <text>] [--format toon|json]
+akagent operator withdraw <ask-id> [--from <addr>] [--reason <text>] [--format toon|json]
 akagent operator answer <ask-id> (--choice <key> | --choices <k,k> | --text <answer>) [--note <note>]
 akagent operator dismiss <ask-id> [--note <note>]
 akagent operator send --to <address> --text <message> [--reply-to <id>] [--id <id>] [--thread <id>] [--task <id>]
 akagent operator ack-fyi [--sender <addr>]
-akagent operator threads | thread <id|name> | listeners | status
+akagent operator threads | thread <id|name> | listeners
+akagent operator status [--since <duration>] [--format toon|json]
 ```
 
 The operator address is `operator:<short hostname>`, for example `operator:akwin`. `ask` fills it in. Treat every sender address as caller-asserted.
@@ -85,6 +98,8 @@ Agents withdraw an ask when the blocker is gone. Unlike `answer`, `withdraw` wor
 ```bash
 akagent operator withdraw ask-agent-one-pr123 --from agent:one --reason "the PR was closed"
 ```
+
+`--from` defaults to `task:<AKAGENT_TASK_ID>` as for `ask`.
 
 It sends `wd-<ask-id>` to the operator inbox with `--reply-to <ask-id>` and body `akagent.withdraw/v1 {"ask":"<ask-id>","reason":"..."}` (reason optional, up to 1024 bytes). No reply goes to the agent. At its next refresh the operator side closes the ask as `withdrawn`, records `withdrawn by <name>: <reason>` in the asker's thread history, and acknowledges both messages. A read-only view hides a withdrawn ask without closing it. A withdrawn ask no longer counts toward the cap of five.
 
@@ -140,7 +155,7 @@ Lists show a derived name; detail views and JSON keep the raw address. In order:
 
 ## Listeners
 
-`operator listeners` prints the candidates the `M` picker shows, so scripts can find who can hear a message. Each row is `listening` (a live inbox receiver is registered on that exact address) or `no listener`, listening first. Rows include `name`, `tag`, `cli`, `age`, `where`, `address`, `source` (`listener` or `task-convention`), `task`, `status`, `wake`, `wake_held`, `session`, `mode`, and `why` for no-listener rows. `task:<id>` convention addresses never route to a workflow receiver; use its exact `workflow:v1:<64 hex>` address.
+`operator listeners` prints the candidates the `M` picker shows, so scripts can find who can hear a message. Each row is `listening` (a live inbox receiver is registered on that exact address), `asked`, or `no listener`, in that order. A `task:<id>` address with no receiver is `asked` when it wrote to the operator in the last 24 hours, because a dispatched child reads its answer from that inbox; the row shows `asked 5m ago`. After 24 hours of silence it is `no listener` again. Rows include `name`, `tag`, `cli`, `age`, `where`, `address`, `source` (`listener` or `task-convention`), `task`, `status`, `wake`, `wake_held`, `session`, `mode`, and `why` for no-listener rows. `task:<id>` convention addresses never route to a workflow receiver; use its exact `workflow:v1:<64 hex>` address.
 
 Discovery is read-only and best effort, and never fails a command or the view. It reads the adapter's per-root receiver files, which are not an akagent contract:
 
@@ -197,9 +212,9 @@ Rules behind the keys:
 
 The main list shows open asks first, then threads with unread messages (`thr`, `N new`). `T` lists every conversation, newest activity first. Opening one clears its unread marker and flags new messages `[new]`. A reply goes out in an `akagent.msg/v1` envelope with the thread id and, when the last message came from the other side, `--reply-to` of that message. A note sent with `m` on an ask stays plain text with `reply-to` set to the ask, and the ask stays open; the compose screen says so.
 
-With nothing selected, or with `M`, the picker lists listening agents first, then no-listener entries and up to three tasks finished in the last 30 minutes. Receivers on the same host running the same CLI process share one row; older addresses appear as `also_registered`. Picker keys: `/` filters by name, location, CLI, or address; Tab stops typing and keeps the filter; `Esc` clears it; `j`/`k` or Page Up/Down move; `Enter` or `1`-`9` selects; `A` shows all candidates; `t` types any address, which is validated first. Selecting a recipient continues the latest thread with them or starts a new one.
+With nothing selected, or with `M`, the picker lists listening agents first, then `asked` entries, then no-listener entries and up to three tasks finished in the last 30 minutes. Receivers on the same host running the same CLI process share one row; older addresses appear as `also_registered`. Picker keys: `/` filters by name, location, CLI, or address; Tab stops typing and keeps the filter; `Esc` clears it; `j`/`k` or Page Up/Down move; `Enter` or `1`-`9` selects; `A` shows all candidates; `t` types any address, which is validated first. Selecting a recipient continues the latest thread with them or starts a new one.
 
-The prompt takes text up to 16384 bytes; `Enter` sends, `Esc` cancels, and `Ctrl-J` or a trailing backslash before `Enter` inserts a newline. Sending to a `no listener` recipient asks for a confirm first ("nobody is listening; it will not be read. Send it anyway?"). A failed send keeps the draft for retry. Picker discovery reads at most 600 task manifests and the executions of at most 60 open tasks, and shows at most 15 tasks.
+The prompt takes text up to 16384 bytes; `Enter` sends, `Esc` cancels, and `Ctrl-J` or a trailing backslash before `Enter` inserts a newline. Sending to a `no listener` recipient asks for a confirm first; an `asked` task address does not ("nobody is listening; it will not be read. Send it anyway?"). A failed send keeps the draft for retry. Picker discovery reads at most 600 task manifests and the executions of at most 60 open tasks, and shows at most 15 tasks.
 
 ### Restarting after an update
 
@@ -225,9 +240,43 @@ touch "${XDG_STATE_HOME:-$HOME/.local/state}/akagent/operator.disabled"   # off
 rm "${XDG_STATE_HOME:-$HOME/.local/state}/akagent/operator.disabled"      # on again
 ```
 
-When off, every operator subcommand except `status` exits `1` with category `disabled` before parsing flags or touching the store or thread index. Agents seeing `disabled` must use their normal escalation path, such as `report_up` or asking in their own pane. `akagent operator status` reports `enabled`, the `reason`, the marker path, the operator address, and whether the environment looks like a dispatched agent. An unreadable marker path fails closed. `message`, `task`, `repository`, and `worker` commands never consult the switch.
+When off, every operator subcommand except `status` exits `1` with category `disabled` before parsing flags or touching the store or thread index. Agents seeing `disabled` must use their normal escalation path, such as `report_up` or asking in their own pane. `akagent operator status` reports `enabled`, the `reason`, the marker path, the operator address, and whether the environment looks like a dispatched agent. While off it prints no counters and never reads the store. An unreadable marker path fails closed. `message`, `task`, `repository`, and `worker` commands never consult the switch.
 
 The view checks the switch at start and on every refresh. When off it shows `disabled: <reason>`, drops the held queue, and refuses sends, including a draft in progress. Turning it back on restores the queue on the next refresh, or at once with `r`. If the store is unreadable, the title bar shows `STALE`, an `offline: <reason>` line appears, the last good queue stays, and every refresh retries. The terminal is restored on quit, Ctrl-C, SIGTERM, SIGHUP, and panic.
+
+## Status and stats
+
+`akagent operator status` also prints a `stats` block while the feature is on:
+
+| Field | Meaning |
+| --- | --- |
+| `sent`, `open`, `answered`, `dismissed`, `withdrawn`, `expired`, `acknowledged` | Asks by outcome. `acknowledged` is a notice closed without a reply. |
+| `expired_with_default` | Expired asks whose default was sent to the agent |
+| `median_answer_seconds`, `p90_answer_seconds` | From ask creation to the answer, over answered asks only |
+| `top_senders` | Up to 5 senders by asks, with `answered` |
+| `window`, `oldest` | The window and the oldest ask counted |
+| `truncated` | `true` when a bound stopped the scan |
+
+The window is all asks still retained in the message store. `--since 7d` (or `24h`, at least `1m`) keeps only asks created in that time. Only retained messages are counted, so deleted records are missing. One streaming pass reads the store and keeps at most 20000 asks.
+
+```text
+operator:
+  enabled: true
+  stats:
+    window: all retained
+    oldest: "2026-11-29T14:02:11Z"
+    sent: 3
+    open: 1
+    answered: 1
+    dismissed: 0
+    withdrawn: 1
+    expired: 0
+    median_answer_seconds: 94
+    p90_answer_seconds: 94
+    top_senders[1]{from,name,asks,answered}:
+      "task:01abc",Fix flaky test,3,1
+    truncated: false
+```
 
 ## Trust model
 
