@@ -94,6 +94,7 @@ func (b ServiceBackend) Threads() (operator.ThreadList, error) {
 	if err != nil {
 		return operator.ThreadList{}, err
 	}
+	svc.Finder = b.Finder
 	return svc.Threads()
 }
 
@@ -102,6 +103,7 @@ func (b ServiceBackend) Thread(id string, markRead bool) (operator.ThreadView, e
 	if err != nil {
 		return operator.ThreadView{}, err
 	}
+	svc.Finder = b.Finder
 	return svc.Thread(id, 0, markRead)
 }
 

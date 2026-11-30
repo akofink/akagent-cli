@@ -15,12 +15,68 @@ type Name struct {
 	// Full adds the task id when the name came from a task record.
 	Full   string
 	Raw    string
-	Source string // task, sender, claimed-task, fallback
+	Source string // hc_name, task, sender, claimed-task, fallback
 	TaskID string
+	// Candidates are the other names known for the address, for json output
+	// and detail views. Empty fields are unknown.
+	Candidates NameCandidates
+}
+
+// NameCandidates are the names a live agent can be shown under.
+type NameCandidates struct {
+	HCName    string `json:"hc_name,omitempty"`
+	TaskTitle string `json:"task_title,omitempty"`
+	HCTitle   string `json:"hc_title,omitempty"`
+	Tab       string `json:"-"`
+	// Fallback is the name to keep when no candidate applies, with its source.
+	Fallback       string `json:"-"`
+	FallbackSource string `json:"-"`
+}
+
+// PickName is the one place that orders names for a listening agent: the hc
+// terminal name (what herdr-app shows), the task title, the hc terminal title,
+// the hc tab, then the fallback (CLI and session). Inputs must already be
+// neutralized and truncated.
+func PickName(c NameCandidates) (name, source string) {
+	switch {
+	case c.HCName != "":
+		return c.HCName, SourceHCName
+	case c.TaskTitle != "":
+		return c.TaskTitle, SourceTask
+	case c.HCTitle != "":
+		return c.HCTitle, "hc"
+	case c.Tab != "":
+		return c.Tab, "tab"
+	}
+	return c.Fallback, c.FallbackSource
+}
+
+// WithLive applies a live listener's names to n. Only an hc terminal name
+// outranks the recorded name, so everything else is left unchanged.
+func (n Name) WithLive(l Listener) Name {
+	if !l.Listening || l.HCName == "" {
+		return n
+	}
+	n.Candidates = NameCandidates{HCName: l.HCName, TaskTitle: firstNonEmpty(l.TaskTitle, taskTitleOf(n)), HCTitle: l.HCTitle}
+	long := firstNonEmpty(l.HCTitle, n.Candidates.TaskTitle)
+	n.Display, n.Source = l.HCName, SourceHCName
+	n.Full = l.HCName
+	if long != "" && long != l.HCName {
+		n.Full += " (" + long + ")"
+	}
+	return n
+}
+
+func taskTitleOf(n Name) string {
+	if n.Source == SourceTask || n.Source == SourceClaimedTask {
+		return n.Display
+	}
+	return ""
 }
 
 // Name sources, strongest first.
 const (
+	SourceHCName      = "hc_name"      // the hc terminal name of a live listening agent (shown by herdr-app)
 	SourceTask        = "task"         // a task:<id> address resolved through the task manifest title
 	SourceSender      = "sender"       // the sender supplied name in an akagent.msg/v1 envelope
 	SourceClaimedTask = "claimed-task" // the sender named a task in its envelope and that task exists

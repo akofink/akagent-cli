@@ -73,9 +73,12 @@ type Listener struct {
 	TaskID      string
 	ExecutionID string
 	Name        string
-	NameSource  string // task, hc, tab, cli
-	Where       string
-	Listening   bool
+	NameSource  string // hc_name, task, hc, tab, cli
+	// Name candidates, kept so views can show the longer ones: the hc terminal
+	// name (what herdr-app shows), the task record title and the hc title.
+	HCName, TaskTitle, HCTitle string
+	Where                      string
+	Listening                  bool
 	// Why says why a receiver is not listening.
 	Why string
 }
@@ -423,7 +426,8 @@ func (f *ListenerFinder) name(st *store.Store, ls []Listener) {
 		}
 		if l.TaskID != "" {
 			if t := namer.title(l.TaskID); t != "" {
-				l.Name, l.NameSource = t, "task"
+				l.TaskTitle = t
+				l.Name, l.NameSource = t, SourceTask
 			}
 		}
 	}
@@ -460,14 +464,11 @@ func (f *ListenerFinder) locate(ls []Listener) {
 	for i := range ls {
 		if w, ok := m[ls[i].CLIPID]; ok && ls[i].Listening {
 			ls[i].Where = w.where
-			if ls[i].NameSource != "task" {
-				switch {
-				case w.title != "":
-					ls[i].Name, ls[i].NameSource = w.title, "hc"
-				case w.tab != "":
-					ls[i].Name, ls[i].NameSource = w.tab, "tab"
-				}
+			ls[i].HCName, ls[i].HCTitle = w.name, w.title
+			if ls[i].NameSource == SourceTask {
+				ls[i].TaskTitle = ls[i].Name
 			}
+			ls[i].Name, ls[i].NameSource = PickName(NameCandidates{HCName: w.name, TaskTitle: ls[i].TaskTitle, HCTitle: w.title, Tab: w.tab, Fallback: ls[i].Name, FallbackSource: ls[i].NameSource})
 		}
 	}
 }
@@ -478,7 +479,7 @@ func runHC(args ...string) ([]byte, error) {
 	return exec.CommandContext(ctx, "hc", args...).Output()
 }
 
-type hcTerminal struct{ where, title, tab string }
+type hcTerminal struct{ where, name, title, tab string }
 
 // hcTerminals maps a foreground process id to terminal metadata. It is
 // cached for half a minute so a 5 second refresh does not spawn hc each time.
@@ -524,6 +525,7 @@ func (f *ListenerFinder) hcTerminals() map[int]hcTerminal {
 			Foreground struct {
 				PID int `json:"pid"`
 			} `json:"foreground"`
+			Name   string            `json:"name"`
 			Title  string            `json:"title"`
 			Labels map[string]string `json:"labels"`
 		}
@@ -535,7 +537,7 @@ func (f *ListenerFinder) hcTerminals() map[int]hcTerminal {
 		if where != "" {
 			label += " (" + where + ")"
 		}
-		f.hcMap[g.Foreground.PID] = hcTerminal{label, Neutralize(g.Title, 160), Neutralize(g.Labels["herdr.tab"], 160)}
+		f.hcMap[g.Foreground.PID] = hcTerminal{label, Neutralize(oneLine(g.Name), 64), Neutralize(g.Title, 160), Neutralize(g.Labels["herdr.tab"], 160)}
 	}
 	return f.hcMap
 }
@@ -545,7 +547,7 @@ func (f *ListenerFinder) hcTerminals() map[int]hcTerminal {
 type Recipient struct {
 	Addr           string
 	Name           string
-	NameSource     string // task, hc, tab, cli
+	NameSource     string // hc_name, task, hc, tab, cli
 	CLI            string
 	Tag            string // "listening" or "no listener"
 	Listening      bool

@@ -1121,7 +1121,7 @@ func (m *Model) tagged(r Recipient) Recipient {
 		if !l.At.IsZero() {
 			r.At = l.At
 		}
-		if l.Name != "" && (r.Name == "" || l.NameSource == "task" || (r.Name == operator.FallbackName(r.Addr) && strings.HasPrefix(r.Name, "agent "))) {
+		if l.Name != "" && (r.Name == "" || l.NameSource == operator.SourceHCName || l.NameSource == operator.SourceTask || (r.Name == operator.FallbackName(r.Addr) && strings.HasPrefix(r.Name, "agent "))) {
 			r.Name = l.Name
 		}
 		r.Tag = TagListening

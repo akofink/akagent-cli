@@ -25,6 +25,8 @@ type Service struct {
 	// Switch reports the kill switch. Thread reads and writes consult it before
 	// touching the store or the index. Nil means enabled (callers gate).
 	Switch func() SwitchState
+	// Finder, when set, lets thread names use a live agent's hc terminal name.
+	Finder *ListenerFinder
 }
 
 // NewService returns a service for the local operator address.

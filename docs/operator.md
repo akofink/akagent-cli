@@ -151,7 +151,7 @@ The store lists only un-acknowledged messages, so akagent keeps an append-only i
 
 ### Readable names
 
-Lists show a derived name; detail views and JSON keep the raw address. In order: the task title for `task:<id>`, the `name` in the sender's envelope, the title of the task the sender named (a claim, labelled as such), then `agent <first 8 characters>` for a long hex or UUID address, else the address. JSON rows report `name_source` (`task`, `sender`, `claimed-task`, `fallback`).
+Lists show a derived name; detail views and JSON keep the raw address. In order: for a listening agent matched to a local hc terminal, the hc terminal `name` (what herdr-app shows, set with `hc run --name`); the task title for `task:<id>`, the `name` in the sender's envelope, the title of the task the sender named (a claim, labelled as such), then `agent <first 8 characters>` for a long hex or UUID address, else the address. JSON rows report `name_source` (`hc_name`, `task`, `sender`, `claimed-task`, `fallback`) and `name_candidates` (`hc_name`, `task_title`, `hc_title`) for a live agent. A listening agent's own order is the hc name, the task title, the hc terminal title, the hc tab, then the CLI and session. The longer title is shown in the detail view and the conversation header as `name (title)`. Remote hc terminals are not matched and keep their existing names. Picker, thread list, conversation header and `threads` output share one function, so they agree.
 
 ## Listeners
 
@@ -162,7 +162,7 @@ Discovery is read-only and best effort, and never fails a command or the view. I
 - Location: `<state-home>/agent-workflow/v1/<install>/<domain-root>/receivers/<sha256(address)>/<generation>.json` (`AKAGENT_WORKFLOW_STATE` overrides the `agent-workflow` directory). Files untouched for 10 minutes are not read. A changed format degrades to no listeners plus a `malformed_receiver_files` count; an absent adapter root reports `adapter_absent: true`.
 - A receiver is `listening` only when its state is `ready`, its registration has not expired, it runs on this host, and its pid is alive. Otherwise the `why` is `receiver process is gone`, `receiver registration expired`, `receiver unavailable`, or `runs on another host`.
 - `wake.state` of `ready` or `woke` signals an idle agent. Any other state is `wake_held`, and the view warns that the agent may not see the message until its next turn.
-- Names are matched to a task only by execution identity (the adapter's `sha256` of `[host, task, execution]`) or a CLI session reference. Otherwise the name is the CLI plus the first 8 characters of the session id, for example `Claude Code 8c33ee08`.
+- Names are matched to a task only by execution identity (the adapter's `sha256` of `[host, task, execution]`) or a CLI session reference. Otherwise (and with no hc name) the name is the CLI plus the first 8 characters of the session id, for example `Claude Code 8c33ee08`.
 - `where` is filled only when `hc` is installed and one of its live local terminals has the receiver's CLI as its foreground process, for example `hc t31 (dev / inbox)`. hc is queried at most every 30 seconds with a 2 second timeout.
 - Not found: receivers from other adapters or layouts, and receivers on other machines.
 
