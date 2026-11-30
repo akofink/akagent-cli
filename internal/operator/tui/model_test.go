@@ -677,3 +677,31 @@ func TestCapAndBannerFromService(t *testing.T) {
 		t.Fatalf("open = %d: the store lists at most 100", open)
 	}
 }
+
+func TestPickerHidesStaleUntilShowAllAndKeepsTypedAddressTagged(t *testing.T) {
+	f := newFixture(t)
+	live, stale := "workflow:v1:"+strings.Repeat("ea", 32), "workflow:v1:"+strings.Repeat("a0", 32)
+	f.recips = []Recipient{
+		{Addr: live, Name: "n", Tag: TagListening, CLI: "Claude Code", AlsoRegistered: []string{stale}},
+		{Addr: stale, Name: "n", Tag: TagStale, Stale: true, StaleBy: live},
+	}
+	s := f.session()
+	s.keys("M")
+	rows, _, _, hidden := s.M.pickerRows()
+	if len(rows) != 2 || hidden != 1 || rows[0].Addr != live {
+		t.Fatalf("default rows = %+v hidden %d", rows, hidden)
+	}
+	if note := s.M.pickNote(); !strings.Contains(note, "+1 stale registrations hidden") || !strings.Contains(note, "A show all") {
+		t.Fatalf("note = %q", note)
+	}
+	s.keys("A")
+	rows, _, _, hidden = s.M.pickerRows()
+	if len(rows) != 3 || hidden != 0 || rows[1].Tag != TagStale {
+		t.Fatalf("show-all rows = %+v hidden %d", rows, hidden)
+	}
+	// A hidden address typed with t is still recognised as stale, not unknown.
+	s.keys("A")
+	if got := s.M.tagged(Recipient{Addr: stale}); got.Tag != TagStale || got.StaleBy != live {
+		t.Fatalf("typed stale = %+v", got)
+	}
+}

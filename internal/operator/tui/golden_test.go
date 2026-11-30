@@ -209,6 +209,20 @@ func TestGoldenScreens(t *testing.T) {
 		s.keys("A<PgDn><PgDn><PgDn>")
 		checkGolden(t, "picker_scrolled", s)
 	})
+	t.Run("picker_stale", func(t *testing.T) {
+		f := newFixture(t)
+		f.mixed()
+		live, stale := "workflow:v1:"+strings.Repeat("ea", 32), "workflow:v1:"+strings.Repeat("a0", 32)
+		f.recips = []Recipient{
+			{Addr: live, Name: "akagent dev", NameSource: "hc_name", Tag: TagListening, CLI: "Claude Code", Where: "hc t31", At: fixtureNow.Add(-5 * time.Second), AlsoRegistered: []string{stale}},
+			{Addr: stale, Name: "akagent dev", NameSource: "hc_name", Tag: TagStale, Stale: true, StaleBy: live, CLI: "Claude Code", Where: "hc t31", At: fixtureNow.Add(-time.Minute)},
+		}
+		s := f.session()
+		s.keys("M")
+		checkGolden(t, "picker_stale_hidden", s)
+		s.keys("A")
+		checkGolden(t, "picker_stale_all", s)
+	})
 	t.Run("picker_empty_inbox", func(t *testing.T) {
 		f := newFixture(t)
 		s := f.session()

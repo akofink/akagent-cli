@@ -384,6 +384,9 @@ func (m *Model) listenerLines(addr string, w int) []string {
 	if at, asked := m.askedAt(addr); !ok && asked {
 		return wrapFull("["+TagAsked+"] no registered receiver, but it asked "+age(m.Now.Sub(at))+" ago and should read its inbox", w-1)
 	}
+	if by, stale := m.staleBy[addr]; !ok && stale {
+		return wrapFull("["+TagStale+"] superseded by "+clean(by, 80)+" on the same terminal; nobody reads this inbox (you will confirm)", w-1)
+	}
 	if !ok {
 		return wrapFull("["+TagNoListener+"] nobody is listening; it will not be read (you will confirm)", w-1)
 	}
@@ -402,14 +405,21 @@ func (m *Model) listenerLines(addr string, w int) []string {
 }
 
 func (m *Model) pickNote() string {
-	_, finished, other := m.pickerRows()
+	_, finished, other, stale := m.pickerRows()
+	var parts []string
+	if finished > 0 {
+		parts = append(parts, fmt.Sprintf("+%d older finished tasks hidden", finished))
+	} else if other > 0 {
+		parts = append(parts, fmt.Sprintf("+%d no-listener recipients hidden", other))
+	}
+	if stale > 0 {
+		parts = append(parts, fmt.Sprintf("+%d stale registrations hidden", stale))
+	}
 	switch {
 	case m.pickAll:
 		return "Showing all recipients  (A show recent)"
-	case finished > 0:
-		return fmt.Sprintf("+%d older finished tasks hidden  (A show all)", finished)
-	case other > 0:
-		return fmt.Sprintf("+%d no-listener recipients hidden  (A show all)", other)
+	case len(parts) > 0:
+		return strings.Join(parts, ", ") + "  (A show all)"
 	default:
 		return clean(m.Message, 300)
 	}
@@ -422,6 +432,9 @@ func (m *Model) pickDetail(c Recipient, w, avail int) []string {
 	detail := append([]string{""}, wrap("address "+c.Addr, w, 7)...)
 	if c.Tag == TagAsked {
 		return append(detail, preview("asked "+age(m.Now.Sub(c.Asked))+" ago: no registered receiver, but it reads its answer from this inbox", w-1))
+	}
+	if c.Tag == TagStale {
+		return append(detail, preview("stale: superseded by "+clean(c.StaleBy, 80)+" on the same terminal; nobody reads this inbox", w-1), "a message will sit unread")
 	}
 	if c.Tag != TagListening {
 		why := c.Why
@@ -465,7 +478,7 @@ func (m *Model) pickWindow(rows []Recipient, cur, w, avail int) (top, room int) 
 
 // pickBody draws the recipient picker, scrolled to keep the cursor visible.
 func (m *Model) pickBody(w, avail int) []string {
-	cands, _, _ := m.pickerRows()
+	cands, _, _, _ := m.pickerRows()
 	cur := min(max(m.pickCur, 0), len(cands)-1)
 	filter := ""
 	if m.pickEditing || m.pickFilter != "" {
@@ -504,7 +517,7 @@ func (m *Model) pickBody(w, avail int) []string {
 			rest = append(rest, c.Badge)
 		}
 		switch {
-		case c.Tag == TagListening && !c.At.IsZero():
+		case (c.Tag == TagListening || c.Tag == TagStale) && !c.At.IsZero():
 			rest = append(rest, "seen "+age(m.Now.Sub(c.At)))
 		case c.Tag == TagAsked && !c.Asked.IsZero():
 			rest = append(rest, "asked "+age(m.Now.Sub(c.Asked))+" ago")

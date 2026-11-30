@@ -108,7 +108,7 @@ func (b ServiceBackend) Thread(id string, markRead bool) (operator.ThreadView, e
 }
 
 func toRecipient(r operator.Recipient) Recipient {
-	out := Recipient{Addr: r.Addr, Name: r.Name, NameSource: r.NameSource, Tag: r.Tag, CLI: r.CLI, Where: r.Where, At: r.At, Wake: r.Wake, WakeHeld: r.WakeHeld, Why: r.Why, Session: r.Session, AlsoRegistered: r.AlsoRegistered, Asked: r.Asked}
+	out := Recipient{Addr: r.Addr, Name: r.Name, NameSource: r.NameSource, Tag: r.Tag, CLI: r.CLI, Where: r.Where, At: r.At, Wake: r.Wake, WakeHeld: r.WakeHeld, Why: r.Why, Session: r.Session, AlsoRegistered: r.AlsoRegistered, Asked: r.Asked, Stale: r.Stale, StaleBy: r.StaleBy}
 	if r.Source == "task-convention" {
 		out.Badge = r.Status
 		out.Finished = r.Tier == operator.TierFinished

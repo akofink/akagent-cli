@@ -18,7 +18,7 @@ const (
 	operatorUsage          = "Usage: akagent operator [--once] [--refresh <1s..5m>] [--format <toon|json>] | <ask|withdraw|list|answer|dismiss|send|ack-fyi|threads|thread|listeners|status> ..."
 	operatorAskUsage       = "Usage: akagent operator ask [--from <sender-address>] --type <confirm|poll|multi|text|provide|ack> --title <title> [--kind <decision|approval|blocked|fyi|review>] [--urgency <now|high|normal|low>] [--blocking] [--option <key=label>]... [--recommended <key[,key]>] [--min <n>] [--max <n>] [--task <task-id>] [--expires <absolute RFC3339>] [--default <key|none>] [--dedupe <key>] [--detail <text>] [--artifact <reference>] [--id <ask-id>] [--format <toon|json>]"
 	operatorWithdrawUsage  = "Usage: akagent operator withdraw <ask-id> [--from <sender-address>] [--reason <text>] [--format <toon|json>]"
-	operatorListenersUsage = "Usage: akagent operator listeners [--format <toon|json>]"
+	operatorListenersUsage = "Usage: akagent operator listeners [--all] [--format <toon|json>]"
 	operatorListUsage      = "Usage: akagent operator list [--format <toon|json>]"
 	operatorAnswerUsage    = "Usage: akagent operator answer <ask-id> (--choice <key> | --choices <key,key> | --text <answer>) [--note <note>] [--format <toon|json>]"
 	operatorDismissUsage   = "Usage: akagent operator dismiss <ask-id> [--note <note>] [--format <toon|json>]"
@@ -831,9 +831,11 @@ type operatorListenerRow struct {
 type operatorListenersView struct {
 	Listening     int                   `json:"listening"`
 	NoListener    int                   `json:"no_listener"`
+	Stale         int                   `json:"stale,omitempty"`
 	AdapterRoot   string                `json:"adapter_root"`
 	AdapterAbsent bool                  `json:"adapter_absent"`
 	Malformed     int                   `json:"malformed_receiver_files"`
+	StaleHidden   int                   `json:"stale_hidden,omitempty"`
 	Rows          []operatorListenerRow `json:"rows"`
 	Help          []string              `json:"help"`
 }
@@ -841,9 +843,9 @@ type operatorListenersView struct {
 // operatorListeners prints the message picker's candidates: who can hear a
 // message, tagged listening or no listener, with full addresses.
 func operatorListeners(args []string, stdout io.Writer) int {
-	flags, ok := parseOperatorFlags(args, newSpec(0, nil, nil, nil))
+	flags, ok := parseOperatorFlags(args, newSpec(0, nil, nil, []string{"--all"}))
 	if !ok {
-		return writeError(stdout, "usage", operatorListenersUsage, false, "Use only --format")
+		return writeError(stdout, "usage", operatorListenersUsage, false, "Use only --all and --format")
 	}
 	svc, err := openOperator()
 	if err != nil {
@@ -852,20 +854,30 @@ func operatorListeners(args []string, stdout io.Writer) int {
 	list, rep := svc.Recipients(operator.NewListenerFinder())
 	now := svc.Now()
 	view := operatorListenersView{AdapterRoot: rep.Root, AdapterAbsent: rep.Absent, Malformed: rep.Malformed, Rows: []operatorListenerRow{}}
-	for i, r := range list {
-		row := operatorListenerRow{Rank: i + 1, Name: operator.Neutralize(r.Name, 64), Tag: r.Tag, CLI: operator.Neutralize(r.CLI, 24), Where: operator.Neutralize(r.Where, 64), Address: operator.Neutralize(r.Addr, 128),
+	showAll := flags.bools["--all"]
+	for _, r := range list {
+		if r.Stale && !showAll {
+			view.StaleHidden++
+			continue
+		}
+		row := operatorListenerRow{Rank: len(view.Rows) + 1, Name: operator.Neutralize(r.Name, 64), Tag: r.Tag, CLI: operator.Neutralize(r.CLI, 24), Where: operator.Neutralize(r.Where, 64), Address: operator.Neutralize(r.Addr, 128),
 			Source: r.Source, Task: operator.Neutralize(r.Task, 64), Status: operator.Neutralize(r.Status, 16), Wake: operator.Neutralize(r.Wake, 24), WakeHeld: r.WakeHeld, Session: operator.Neutralize(r.Session, 64), Mode: operator.Neutralize(r.Mode, 16), Why: operator.Neutralize(r.Why, 120), AlsoRegistered: r.AlsoRegistered}
 		if !r.At.IsZero() {
 			row.Age = formatAge(now.Sub(r.At))
 		}
 		if r.Listening {
 			view.Listening++
+		} else if r.Stale {
+			view.Stale++
 		} else {
 			view.NoListener++
 		}
 		view.Rows = append(view.Rows, row)
 	}
-	view.Help = []string{"akagent operator send --to <address> --text <message>", "listening means a live inbox receiver is registered on that address; a no-listener message is stored but nothing reads it"}
+	if view.StaleHidden > 0 {
+		view.Help = append(view.Help, fmt.Sprintf("+%d stale registrations hidden (--all shows them); they stay listed in also_registered", view.StaleHidden))
+	}
+	view.Help = append(view.Help, "akagent operator send --to <address> --text <message>", "listening means a live inbox receiver is registered on that address; a no-listener message is stored but nothing reads it")
 	return writeMessageFormat(stdout, view, flags.format)
 }
 

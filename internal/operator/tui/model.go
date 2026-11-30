@@ -100,6 +100,9 @@ type Recipient struct {
 	Session        string
 	Finished       bool
 	AlsoRegistered []string
+	// Stale is a superseded registration; StaleBy is the surviving address.
+	Stale   bool
+	StaleBy string
 	// Asked is when a task:<id> address last wrote to the operator.
 	Asked time.Time
 }
@@ -111,6 +114,8 @@ const (
 	// TagAsked is a task:<id> address with no registered receiver that wrote
 	// to the operator within operator.AskedWindow.
 	TagAsked = "asked"
+	// TagStale is a superseded registration, shown only with show-all.
+	TagStale = "stale"
 )
 
 // AddressHint explains the address format in the typed-address prompt.
@@ -191,6 +196,7 @@ type Model struct {
 	sent        []string // recipients messaged this session, newest first
 	pickCur     int
 	pickAll     bool
+	staleBy     map[string]string // stale address to the surviving one
 	pickFilter  string
 	pickEditing bool
 	pickBack    Mode
@@ -1102,7 +1108,11 @@ func (m *Model) AddRecipients(list []Recipient) {
 		m.live = map[string]Recipient{}
 	}
 	m.asked = map[string]time.Time{}
+	m.staleBy = map[string]string{}
 	for _, r := range list {
+		if r.Stale && r.Addr != "" {
+			m.staleBy[r.Addr] = r.StaleBy
+		}
 		if !r.Asked.IsZero() && r.Addr != "" {
 			m.asked[r.Addr] = r.Asked
 		}
@@ -1131,6 +1141,10 @@ func (m *Model) tagged(r Recipient) Recipient {
 		r.Tag, r.Asked = TagAsked, at
 		return r
 	}
+	if by, ok := m.staleBy[r.Addr]; ok {
+		r.Tag, r.Stale, r.StaleBy = TagStale, true, by
+		return r
+	}
 	r.Tag = TagNoListener
 	return r
 }
@@ -1149,10 +1163,18 @@ func (m *Model) Candidates() []Recipient {
 		seen[r.Addr] = true
 		out = append(out, m.tagged(r))
 	}
+	staleRows := map[string]bool{}
+	for _, d := range m.discovered {
+		if d.Stale {
+			staleRows[d.Addr] = true
+		}
+	}
 	for _, d := range m.discovered {
 		if m.isListening(d.Addr) {
 			for _, addr := range d.AlsoRegistered {
-				seen[addr] = true
+				if !staleRows[addr] {
+					seen[addr] = true
+				}
 			}
 		}
 		add(d)
@@ -1197,12 +1219,14 @@ func tagRank(tag string) int {
 		return 0
 	case TagAsked:
 		return 1
+	case TagStale:
+		return 3
 	}
 	return 2
 }
 
 // pickerRows applies the display settings to the ranked candidates.
-func (m *Model) pickerRows() (rows []Recipient, hiddenFinished, hiddenOther int) {
+func (m *Model) pickerRows() (rows []Recipient, hiddenFinished, hiddenOther, hiddenStale int) {
 	query := strings.ToLower(m.pickFilter)
 	recent := 0
 	for _, r := range m.Candidates() {
@@ -1210,7 +1234,11 @@ func (m *Model) pickerRows() (rows []Recipient, hiddenFinished, hiddenOther int)
 			rows = append(rows, r)
 			continue
 		}
-		if !m.pickAll && r.Tag != TagListening && r.Tag != TagAsked {
+		if r.Stale && !m.pickAll {
+			hiddenStale++
+			continue
+		}
+		if !m.pickAll && r.Tag != TagListening && r.Tag != TagAsked && !r.Stale {
 			switch {
 			case !r.Finished:
 				hiddenOther++
@@ -1226,7 +1254,7 @@ func (m *Model) pickerRows() (rows []Recipient, hiddenFinished, hiddenOther int)
 			rows = append(rows, r)
 		}
 	}
-	return rows, hiddenFinished, hiddenOther
+	return rows, hiddenFinished, hiddenOther, hiddenStale
 }
 
 func pickerMatches(r Recipient, query string) bool {
@@ -1243,7 +1271,7 @@ func pickerMatches(r Recipient, query string) bool {
 }
 
 func (m *Model) keyPick(k Key) {
-	cands, _, _ := m.pickerRows()
+	cands, _, _, _ := m.pickerRows()
 	last := len(cands) - 1
 	m.pickCur = min(max(m.pickCur, 0), last)
 	choose := func(i int) {
