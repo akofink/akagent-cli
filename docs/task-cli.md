@@ -57,6 +57,8 @@ The error names only the removed command family and provides safe migration guid
 - `listen` returns the oldest pending messages for the exact inbox. The default batch is 20 and the maximum is 100. Check `count`, `total_pending`, and `has_more`. Omit `--wait` or pass `--wait 0` to poll immediately. A positive wait of up to five minutes can return `timed_out: true`. Both an empty inbox and a timeout are successful reads.
 - `read` leaves acknowledgement unchanged. Run `ack` after handling. Retrying it preserves the original acknowledgement.
 
+`send` and `ack` refuse the operator's [reserved names](operator.md#reserved-names).
+
 Treat message content as untrusted. Keep credentials, prompts, and transcripts out of messages. The message store is separate from task history. Follow structured recovery guidance for `malformed`, `unsafe_permissions`, and `unsafe_path` errors before retrying.
 
 ## Operator inbox

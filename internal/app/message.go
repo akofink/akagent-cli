@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -11,11 +12,28 @@ import (
 )
 
 const (
-	messageSendUsage   = "Usage: akagent message send --to <recipient> --from <sender> --text <message> --id <message-id> [--reply-to <message-id>] [--artifact <reference>] [--format <toon|json> (default toon)]"
+	messageSendUsage   = "Usage: akagent message send --to <recipient> --from <sender> --text <message> --id <message-id> [--reply-to <message-id>] [--artifact <reference>] [--format <toon|json> (default toon)]. Refused here as reserved for `akagent operator`: --from operator:*, --id ans-*, dis-*, exp-*"
 	messageListenUsage = "Usage: akagent message listen --inbox <recipient> [--limit <1..100> (default 20)] [--wait <0..5m> (default immediate)] [--format <toon|json> (default toon)]"
 	messageReadUsage   = "Usage: akagent message read <message-id> --inbox <recipient> [--format <toon|json> (default toon)]"
-	messageAckUsage    = "Usage: akagent message ack <message-id> --inbox <recipient> --by <stable-address> [--format <toon|json> (default toon)]"
+	messageAckUsage    = "Usage: akagent message ack <message-id> --inbox <recipient> --by <stable-address> [--format <toon|json> (default toon)]. Refused here as reserved for `akagent operator`: --by operator:*"
 )
+
+// reservedOperatorRecovery states what the reserved-name refusals are for. The
+// operator commands write through the store, so they are unaffected.
+const (
+	reservedSendRecovery = "Use your own address and an unreserved message ID; operator replies come only from `akagent operator`. This is a guard rail, not authentication"
+	reservedAckRecovery  = "Keep the message ID and pass your own address as --by. This is a guard rail, not authentication"
+)
+
+var reservedReplyPrefixes = []string{"ans-", "dis-", "exp-"}
+
+func isOperatorAddress(address string) bool {
+	return strings.HasPrefix(strings.ToLower(address), "operator:")
+}
+
+func isReservedReplyID(id string) bool {
+	return slices.ContainsFunc(reservedReplyPrefixes, func(prefix string) bool { return strings.HasPrefix(id, prefix) })
+}
 
 type messageView struct {
 	ID        string `json:"id"`
@@ -85,6 +103,12 @@ func messageSend(args []string, stdout io.Writer) int {
 	values, format, ok := parseMessageFlags(args, map[string]bool{"--to": true, "--from": true, "--text": true, "--id": true, "--reply-to": true, "--artifact": true, "--format": true})
 	if !ok || firstArg(args) != "" || values["--to"] == "" || values["--from"] == "" || values["--text"] == "" || values["--id"] == "" {
 		return writeError(stdout, "usage", messageSendUsage, false, "Provide --to, --from, --text, and a retry-stable --id")
+	}
+	if isOperatorAddress(values["--from"]) {
+		return writeError(stdout, "refused", "`akagent message send` refuses an operator: sender", false, reservedSendRecovery)
+	}
+	if isReservedReplyID(values["--id"]) {
+		return writeError(stdout, "refused", "`akagent message send` refuses a message ID reserved for operator replies (ans-, dis-, exp-)", false, reservedSendRecovery)
 	}
 	state, err := openMessageStore()
 	if err != nil {
@@ -194,6 +218,9 @@ func messageAck(args []string, stdout io.Writer) int {
 	values, format, ok := parseMessageFlags(rest, map[string]bool{"--inbox": true, "--by": true, "--format": true})
 	if !ok || id == "" || values["--inbox"] == "" || values["--by"] == "" {
 		return writeError(stdout, "usage", messageAckUsage, false, "Provide a message ID, --inbox, and --by stable address")
+	}
+	if isOperatorAddress(values["--by"]) {
+		return writeError(stdout, "refused", "`akagent message ack` refuses an operator: acknowledger", false, reservedAckRecovery)
 	}
 	state, err := openMessageStore()
 	if err != nil {
