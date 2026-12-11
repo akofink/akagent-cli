@@ -301,6 +301,25 @@ func TestPtyKillSwitchFlippedMidCompose(t *testing.T) {
 	waitExit(t, cmd)
 }
 
+func TestPtyPendingChangesAppearOnNextPoll(t *testing.T) {
+	sb := newSandbox(t)
+	sb.seed()
+	pty := openPty(t, 120, 24)
+	cmd := pty.start(t, sb, "operator", "--refresh", "1s")
+	pty.waitFrame(t, "open 5")
+	const id = "ask-pty-new"
+	sb.mustRun("operator", "ask", "--id", id, "--from", "agent:fresh", "--type", "confirm", "--title", "Fresh decision")
+	pty.waitFrame(t, "Fresh decision")
+	inbox := operator.Address()
+	sb.mustRun("message", "ack", id, "--inbox", inbox, "--by", "agent:pty-observer")
+	frame := pty.waitFrame(t, "open 5")
+	if strings.Contains(frame, "Fresh decision") {
+		t.Fatal("externally acknowledged ask is still visible")
+	}
+	pty.send("q")
+	waitExit(t, cmd)
+}
+
 func TestPtyOfflineStoreKeepsDraft(t *testing.T) {
 	sb := newSandbox(t)
 	sb.seed()

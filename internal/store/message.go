@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -214,15 +215,23 @@ type MessagesStamp struct {
 	ModTimeNanos int64
 	Size         int64
 	Exists       bool
+	device       uint64
+	inode        uint64
+	mode         os.FileMode
 }
 
 // MessagesStamp stats the messages directory without taking the message lock.
 func (s *Store) MessagesStamp() MessagesStamp {
-	info, err := os.Stat(s.messagesDir())
-	if err != nil {
+	info, err := os.Lstat(s.messagesDir())
+	if err != nil || !info.IsDir() {
 		return MessagesStamp{}
 	}
-	return MessagesStamp{ModTimeNanos: info.ModTime().UnixNano(), Size: info.Size(), Exists: true}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return MessagesStamp{}
+	}
+	return MessagesStamp{ModTimeNanos: info.ModTime().UnixNano(), Size: info.Size(), Exists: true,
+		device: uint64(stat.Dev), inode: stat.Ino, mode: info.Mode()}
 }
 
 // ScanMessages streams every retained message to fn in directory order, one

@@ -40,14 +40,26 @@ type ServiceBackend struct {
 	// Finder discovers receivers and keeps a short cache. Nil discovers afresh
 	// each call.
 	Finder *operator.ListenerFinder
+	// Pending shares bounded message reads between refreshes.
+	Pending *operator.PendingInbox
 }
+
+func (b ServiceBackend) openView() (*operator.Service, error) {
+	svc, err := b.Open()
+	if err == nil {
+		svc.Pending = b.Pending
+	}
+	return svc, err
+}
+
+func (b ServiceBackend) ResetPending() { b.Pending.Reset() }
 
 func (b ServiceBackend) Switch() operator.SwitchState { return operator.CheckSwitch() }
 
 func (b ServiceBackend) Now() time.Time { return time.Now() }
 
 func (b ServiceBackend) List() (operator.ListResult, error) {
-	svc, err := b.Open()
+	svc, err := b.openView()
 	if err != nil {
 		return operator.ListResult{}, err
 	}
@@ -90,7 +102,7 @@ func (b ServiceBackend) Send(in operator.SendInput) (operator.SendResult, error)
 }
 
 func (b ServiceBackend) Threads() (operator.ThreadList, error) {
-	svc, err := b.Open()
+	svc, err := b.openView()
 	if err != nil {
 		return operator.ThreadList{}, err
 	}
@@ -99,7 +111,7 @@ func (b ServiceBackend) Threads() (operator.ThreadList, error) {
 }
 
 func (b ServiceBackend) Thread(id string, markRead bool) (operator.ThreadView, error) {
-	svc, err := b.Open()
+	svc, err := b.openView()
 	if err != nil {
 		return operator.ThreadView{}, err
 	}
@@ -176,6 +188,8 @@ type Session struct {
 	// Watch notices when the installed binary changes. Nil (scripted runs and
 	// tests) turns update detection off, so --keys output stays deterministic.
 	Watch Watcher
+	// Coordinator is an optional read-only route lookup on entry to help.
+	Coordinator func() CoordinatorRoute
 }
 
 // Watcher reports whether the installed akagent changed, and can say whether
@@ -245,7 +259,11 @@ func (s *Session) Refresh() {
 
 // Key applies a key and performs the effects it queued.
 func (s *Session) Key(k Key) {
+	wasHelp := s.M.Mode == ModeHelp
 	s.M.HandleKey(k)
+	if s.Coordinator != nil && !wasHelp && s.M.Mode == ModeHelp {
+		s.M.coordinatorRoute = s.Coordinator()
+	}
 	s.RunEffects()
 }
 
@@ -256,6 +274,9 @@ func (s *Session) RunEffects() {
 		case EffQuit:
 			s.M.Quit = true
 		case EffRefresh:
+			if b, ok := s.B.(interface{ ResetPending() }); ok {
+				b.ResetPending()
+			}
 			s.Refresh()
 		case EffRestart:
 			if s.Watch == nil {

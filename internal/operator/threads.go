@@ -113,18 +113,21 @@ func (s *Service) Ingest() (IngestResult, error) {
 		return res, err
 	}
 	ix := s.index()
-	pending, total, err := s.Store.PendingMessageBatch(s.Address, MaxVisible)
+	pending, total, err := s.pendingMessages()
 	if err != nil {
 		return res, err
 	}
 	var attemptedWithdrawal bool
 	res.Withdrawn, res.Warnings, attemptedWithdrawal = s.processWithdrawals(pending)
+	if attemptedWithdrawal {
+		s.Pending.Reset()
+	}
 	for pass := 0; pass < 5; pass++ {
 		// With no withdrawal the first batch is still usable. If a withdrawal
 		// was attempted, reload even on failure: it may have partially changed
 		// acknowledgement state or made room for more pending messages.
 		if pass > 0 || attemptedWithdrawal {
-			pending, total, err = s.Store.PendingMessageBatch(s.Address, MaxVisible)
+			pending, total, err = s.pendingMessages()
 			if err != nil {
 				return res, err
 			}
@@ -162,6 +165,7 @@ func (s *Service) Ingest() (IngestResult, error) {
 			}
 			res.Indexed += added
 			st.add(rec)
+			s.Pending.Reset()
 			if _, _, aerr := s.Store.AcknowledgeMessage(s.Address, m.ID, s.Address, s.now()); aerr != nil {
 				res.Warnings = append(res.Warnings, Neutralize(m.ID, 40)+": "+errText(aerr))
 			}
@@ -272,7 +276,7 @@ func (s *Service) Threads() (ThreadList, error) {
 		}
 	}
 	if s.ReadOnly {
-		if pending, _, perr := s.Store.PendingMessageBatch(s.Address, MaxVisible); perr == nil {
+		if pending, _, perr := s.pendingMessages(); perr == nil {
 			for _, m := range pending {
 				if !isAskText(m.Text) && !isWithdrawText(m.Text) {
 					res.Pending++

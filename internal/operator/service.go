@@ -27,6 +27,8 @@ type Service struct {
 	Switch func() SwitchState
 	// Finder, when set, lets thread names use a live agent's hc terminal name.
 	Finder *ListenerFinder
+	// Pending optionally shares pending reads across one dashboard session.
+	Pending *PendingInbox
 }
 
 // NewService returns a service for the local operator address.
@@ -250,7 +252,7 @@ func (s *Service) List() (ListResult, error) {
 	total := 0
 	for pass := 0; pass < 5; pass++ {
 		var err error
-		pending, total, err = s.Store.PendingMessageBatch(s.Address, MaxVisible)
+		pending, total, err = s.pendingMessages()
 		if err != nil {
 			return ListResult{}, err
 		}
@@ -341,6 +343,7 @@ func answerText(b answerBody) (string, error) {
 
 // reap sends the expired reply when anyone could be waiting, then acks the ask.
 func (s *Service) reap(m store.Message, env Envelope) error {
+	defer s.Pending.Reset()
 	if env.Blocking || env.Default != "" {
 		text, err := answerText(answerBody{Ask: m.ID, Expired: true, Default: env.Default})
 		if err != nil {
