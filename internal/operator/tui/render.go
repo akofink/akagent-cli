@@ -838,6 +838,9 @@ func (m *Model) detailBody(w int) []string {
 	it := r.Item
 	var lines []string
 	lines = append(lines, wrapFull(it.Title, w-1)...)
+	if it.Revision > 0 {
+		lines = append(lines, wrapFull(fmt.Sprintf("revision %d  changed: %s", it.Revision, it.Changed), w-1)...)
+	}
 	if it.Malformed {
 		lines = append(lines, "malformed envelope: answer with text (i)")
 	}

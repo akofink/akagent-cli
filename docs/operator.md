@@ -40,7 +40,7 @@ akagent operator ask [--from <addr>] --type <confirm|poll|multi|text|provide|ack
     [--kind decision|approval|blocked|fyi|review] [--urgency now|high|normal|low] [--blocking]
     [--option key=label]... [--recommended key[,key]] [--min n] [--max n] [--task <id>]
     [--expires <absolute RFC3339>] [--default <key|none>] [--dedupe <key>] [--detail <text>]
-    [--artifact <ref>] [--id <ask-id>] [--format toon|json]
+    [--artifact <ref>] [--id <ask-id> | --revise <ask-id>] [--format toon|json]
 akagent operator [--once] [--refresh <1s..5m>] [--format toon|json]
 akagent operator list [--format toon|json]
 akagent operator withdraw <ask-id> [--from <addr>] [--reason <text>] [--format toon|json]
@@ -69,6 +69,7 @@ The operator address is `operator:<short hostname>`, for example `operator:akwin
 - Ask ids are `ask-<sender>-<dedupe-key-or-uuid>`, with sender characters outside `A-Za-z0-9._+-` replaced by `-`.
 - `--expires` must be an absolute RFC3339 time with a zone offset. Relative or zoneless times are rejected, because they would change between retries.
 - Retrying with the same `--dedupe` key or `--id` returns `already_open` (or `already_closed` once answered) instead of an error. A new ask after close needs a new key.
+- Revise an open ask with `operator ask --revise <ask-id>` and the complete replacement ask flags, using the original sender. The ask ID stays the same; list and the interactive detail show its revision and the envelope fields changed in the latest revision. An artifact reference is compared as a reference, not file contents; if only the referenced file changes, update `--detail` with a revision summary. Closed, withdrawn, or expired asks cannot be revised. Refresh and review the latest revision before answering.
 - Each sender may have 5 open asks. The 6th fails with `ask_cap_reached`, which names the open ids. Wait, merge questions, or use your normal escalation path; do not retry. There is no global cap or rate limit, because refusing asks can stall agents.
 - Secret asks and answers fail with `secret_refused`. Provision credentials out of band in the owning tool's store and ask only for confirmation. Never type a credential into an ask or answer.
 

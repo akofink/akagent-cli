@@ -57,6 +57,9 @@ type RecordReceipt struct {
 // Manifest is the typed mutable payload of a task manifest.
 type Manifest struct {
 	Title                  string              `json:"title"`
+	Parent                 string              `json:"parent,omitempty"`
+	Needs                  *[]string           `json:"needs,omitempty"`
+	FoundFrom              string              `json:"found_from,omitempty"`
 	Provenance             string              `json:"provenance,omitempty"`
 	CallerID               string              `json:"caller_id,omitempty"`
 	Revision               uint64              `json:"revision,omitempty"`

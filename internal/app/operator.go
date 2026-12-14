@@ -16,7 +16,7 @@ import (
 
 const (
 	operatorUsage          = "Usage: akagent operator [--once] [--refresh <1s..5m>] [--format <toon|json>] | <ask|withdraw|list|answer|dismiss|send|ack-fyi|threads|thread|listeners|status> ..."
-	operatorAskUsage       = "Usage: akagent operator ask [--from <sender-address>] --type <confirm|poll|multi|text|provide|ack> --title <title> [--kind <decision|approval|blocked|fyi|review>] [--urgency <now|high|normal|low>] [--blocking] [--option <key=label>]... [--recommended <key[,key]>] [--min <n>] [--max <n>] [--task <task-id>] [--expires <absolute RFC3339>] [--default <key|none>] [--dedupe <key>] [--detail <text>] [--artifact <reference>] [--id <ask-id>] [--format <toon|json>]"
+	operatorAskUsage       = "Usage: akagent operator ask [--from <sender-address>] --type <confirm|poll|multi|text|provide|ack> --title <title> [--kind <decision|approval|blocked|fyi|review>] [--urgency <now|high|normal|low>] [--blocking] [--option <key=label>]... [--recommended <key[,key]>] [--min <n>] [--max <n>] [--task <task-id>] [--expires <absolute RFC3339>] [--default <key|none>] [--dedupe <key>] [--detail <text>] [--artifact <reference>] [--id <ask-id> | --revise <ask-id>] [--format <toon|json>]"
 	operatorWithdrawUsage  = "Usage: akagent operator withdraw <ask-id> [--from <sender-address>] [--reason <text>] [--format <toon|json>]"
 	operatorListenersUsage = "Usage: akagent operator listeners [--all] [--format <toon|json>]"
 	operatorListUsage      = "Usage: akagent operator list [--format <toon|json>]"
@@ -130,6 +130,8 @@ type operatorAskView struct {
 }
 
 type operatorAskRow struct {
+	Revision    uint64 `json:"revision,omitempty"`
+	Changed     string `json:"changed,omitempty"`
 	Rank        int    `json:"rank"`
 	ID          string `json:"id"`
 	Type        string `json:"type"`
@@ -345,7 +347,7 @@ func operatorSender(flags operatorFlags) (string, bool) {
 const noSenderHelp = "Pass --from <your inbox address>; inside a dispatched task it defaults to task:<AKAGENT_TASK_ID> when that variable is set"
 
 func operatorAsk(args []string, stdout io.Writer) int {
-	spec := newSpec(0, []string{"--from", "--type", "--title", "--kind", "--urgency", "--recommended", "--min", "--max", "--task", "--expires", "--default", "--dedupe", "--detail", "--artifact", "--id"}, []string{"--option"}, []string{"--blocking", "--secret"})
+	spec := newSpec(0, []string{"--from", "--type", "--title", "--kind", "--urgency", "--recommended", "--min", "--max", "--task", "--expires", "--default", "--dedupe", "--detail", "--artifact", "--id", "--revise"}, []string{"--option"}, []string{"--blocking", "--secret"})
 	flags, ok := parseOperatorFlags(args, spec)
 	if !ok || flags.one("--type") == "" || flags.one("--title") == "" {
 		return writeError(stdout, "usage", operatorAskUsage, false, "Provide --type and --title; expires must be an absolute RFC3339 time. "+noSenderHelp)
@@ -386,7 +388,7 @@ func operatorAsk(args []string, stdout io.Writer) int {
 	if err != nil {
 		return operatorError(stdout, err)
 	}
-	res, err := svc.Ask(operator.AskInput{From: from, ID: flags.one("--id"), Artifact: flags.one("--artifact"), Envelope: env})
+	res, err := svc.Ask(operator.AskInput{From: from, ID: flags.one("--id"), Revise: flags.one("--revise"), Artifact: flags.one("--artifact"), Envelope: env})
 	if err != nil {
 		return operatorError(stdout, err)
 	}
@@ -422,7 +424,7 @@ func presentOperatorList(res operator.ListResult, now time.Time) operatorListVie
 			title = "(malformed) " + title
 		}
 		view.Asks = append(view.Asks, operatorAskRow{
-			Rank: i + 1, ID: operator.Neutralize(it.ID, 128), Type: operator.Neutralize(it.Type, 16), Kind: operator.Neutralize(it.Kind, 16), Urgency: operator.Neutralize(it.Urgency, 8), Blocking: it.Blocking,
+			Revision: it.Revision, Changed: it.Changed, Rank: i + 1, ID: operator.Neutralize(it.ID, 128), Type: operator.Neutralize(it.Type, 16), Kind: operator.Neutralize(it.Kind, 16), Urgency: operator.Neutralize(it.Urgency, 8), Blocking: it.Blocking,
 			From: operator.Neutralize(it.From, 128), FromName: operator.Neutralize(it.FromName, 64), Task: operator.Neutralize(it.Task, 64), Age: formatAge(now.Sub(it.CreatedAt)), Expires: operator.Neutralize(it.Expires, 40),
 			Title: operator.Neutralize(title, 120), Options: strings.Join(opts, ","), Recommended: operator.Neutralize(strings.Join(it.Recommended, ","), 80), Default: operator.Neutralize(it.Default, 32),
 			Artifact: operator.Neutralize(it.Artifact, 200), Detail: operator.Neutralize(it.Detail, operator.MaxDetailBytes), Malformed: it.Malformed,

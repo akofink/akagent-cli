@@ -94,5 +94,15 @@ func checkSnapshot(manager *lifecycle.Manager, taskID string) (derived.Snapshot,
 		}
 		return repository.Path
 	}
-	return derived.Snapshot{TaskID: taskID, Task: task, Resources: resources, Executions: executions, RepositoryPath: repositoryPath}, nil
+	linkState := func(id string) string {
+		_, err := manager.Inspect(id)
+		if err == nil {
+			return derived.StateCurrent
+		}
+		if store.IsKind(err, store.KindNotFound) {
+			return derived.StateStale
+		}
+		return derived.StateUnknown
+	}
+	return derived.Snapshot{TaskID: taskID, Task: task, Resources: resources, Executions: executions, RepositoryPath: repositoryPath, TaskLinkState: linkState}, nil
 }

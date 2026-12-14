@@ -91,6 +91,9 @@ type Manager struct {
 }
 
 type CreateRequest struct {
+	Parent       string
+	Needs        []string
+	FoundFrom    string
 	ID           string
 	Title        string
 	Repository   string

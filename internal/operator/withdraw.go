@@ -97,12 +97,14 @@ func (s *Service) Withdraw(in WithdrawInput) (WithdrawResult, error) {
 	if merr != nil {
 		return WithdrawResult{}, &Error{Category: "internal", Message: "Failed to encode the withdrawal", Recovery: "Retry the command"}
 	}
-	if _, _, cerr := s.Store.CreateMessage(store.Message{ID: res.WithdrawID, To: s.Address, From: in.From, Text: WithdrawTag + string(text), ReplyTo: in.AskID, CreatedAt: s.now()}); cerr != nil {
+	if _, _, cerr := s.Store.CreateMessageIfUnchanged(store.Message{ID: res.WithdrawID, To: s.Address, From: in.From, Text: WithdrawTag + string(text), ReplyTo: in.AskID, CreatedAt: s.now()}, ask); cerr != nil {
 		var storeErr *store.Error
 		if errors.As(cerr, &storeErr) && storeErr.Kind == store.KindConflict {
-			// A retry with a different reason: the first withdrawal stands.
-			res.Status = "already_withdrawn"
-			return res, nil
+			wd, rerr := s.Store.ReadMessage(s.Address, res.WithdrawID)
+			if rerr == nil && wd.From == in.From {
+				res.Status = "already_withdrawn"
+				return res, nil
+			}
 		}
 		return WithdrawResult{}, cerr
 	}
@@ -174,7 +176,7 @@ func (s *Service) applyWithdrawal(ask, wd store.Message) (warning string, err er
 	if _, aerr := s.index().Append(rec); aerr != nil {
 		warning = "withdrawal of " + Neutralize(ask.ID, 60) + " not recorded in the thread history: " + errText(aerr)
 	}
-	if _, _, aerr := s.Store.AcknowledgeMessage(s.Address, ask.ID, s.Address, s.now()); aerr != nil {
+	if _, _, aerr := s.Store.AcknowledgeMessageIfUnchanged(s.Address, ask.ID, s.Address, s.now(), ask.Revision); aerr != nil {
 		return warning, aerr
 	}
 	if _, _, aerr := s.Store.AcknowledgeMessage(s.Address, wd.ID, s.Address, s.now()); aerr != nil {

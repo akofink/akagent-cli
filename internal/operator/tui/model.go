@@ -181,10 +181,11 @@ type Model struct {
 	toggles   map[string]map[string]bool
 	notes     map[string]string
 
-	prevMode  Mode
-	inputKind string // "text" or "note"
-	inputID   string
-	input     string
+	prevMode      Mode
+	inputKind     string // "text" or "note"
+	inputID       string
+	inputRevision uint64
+	input         string
 
 	batch   []operator.AnswerInput
 	batchOf []operator.Item
@@ -256,6 +257,23 @@ func New(machine string, refresh time.Duration) *Model {
 func (m *Model) SetData(res operator.ListResult, now time.Time) {
 	m.Status, m.Reason = StatusOnline, ""
 	m.Now, m.LastRefresh = now, now
+	old := make(map[string]uint64, len(m.Items))
+	for _, it := range m.Items {
+		old[it.ID] = it.Revision
+	}
+	for _, it := range res.Items {
+		if revision, ok := old[it.ID]; ok && revision != it.Revision {
+			delete(m.picks, it.ID)
+			delete(m.toggles, it.ID)
+			delete(m.notes, it.ID)
+			delete(m.snoozed, it.ID)
+			if m.Mode == ModeConfirm && m.confirmKind == "" && m.confirmID == it.ID {
+				m.Mode = m.prevMode
+				m.confirmID = ""
+			}
+			m.Message = "ask changed; review its latest revision"
+		}
+	}
 	m.Items = res.Items
 	m.Banner, m.Notice = res.Banner, res.Notice
 	m.Warning = ""
@@ -827,7 +845,7 @@ func (m *Model) guardAnswer(it operator.Item) bool {
 }
 
 func (m *Model) sendChoice(it operator.Item, key string) {
-	in := operator.AnswerInput{ID: it.ID, Choice: key, Note: m.notes[it.ID]}
+	in := operator.AnswerInput{ID: it.ID, ExpectedRevision: &it.Revision, Choice: key, Note: m.notes[it.ID]}
 	m.emit(Effect{Kind: EffAnswer, Answer: in, ID: it.ID, Summary: key})
 }
 
@@ -850,7 +868,7 @@ func (m *Model) submitMulti(it operator.Item) {
 		m.Message = fmt.Sprintf("choose %d to %d options, then Enter", lo, max)
 		return
 	}
-	m.emit(Effect{Kind: EffAnswer, Answer: operator.AnswerInput{ID: it.ID, Choices: chosen, Note: m.notes[it.ID]}, ID: it.ID, Summary: strings.Join(chosen, ",")})
+	m.emit(Effect{Kind: EffAnswer, Answer: operator.AnswerInput{ID: it.ID, ExpectedRevision: &it.Revision, Choices: chosen, Note: m.notes[it.ID]}, ID: it.ID, Summary: strings.Join(chosen, ",")})
 }
 
 func max2(a, b int) int {
@@ -871,6 +889,7 @@ func (m *Model) startInput(kind, id string) {
 		if m.guardAnswer(it) {
 			return
 		}
+		m.inputRevision = it.Revision
 	}
 	m.prevMode, m.Mode = m.Mode, ModeInput
 	m.inputKind, m.inputID = kind, id
@@ -925,7 +944,7 @@ func (m *Model) finishInput() {
 		m.Message = "empty answer ignored"
 		return
 	}
-	m.emit(Effect{Kind: EffAnswer, Answer: operator.AnswerInput{ID: m.inputID, Text: text, Note: m.notes[m.inputID]}, ID: m.inputID, Summary: "text"})
+	m.emit(Effect{Kind: EffAnswer, Answer: operator.AnswerInput{ID: m.inputID, ExpectedRevision: &m.inputRevision, Text: text, Note: m.notes[m.inputID]}, ID: m.inputID, Summary: "text"})
 }
 
 func (m *Model) ackSender(r row, have bool) {
@@ -1512,7 +1531,7 @@ func BatchCandidate(it operator.Item) (operator.AnswerInput, bool) {
 		if len(it.Recommended) != 1 {
 			return operator.AnswerInput{}, false
 		}
-		return operator.AnswerInput{ID: it.ID, Choice: it.Recommended[0]}, true
+		return operator.AnswerInput{ID: it.ID, ExpectedRevision: &it.Revision, Choice: it.Recommended[0]}, true
 	case "multi":
 		max := it.Envelope.Max
 		if max == 0 {
@@ -1521,7 +1540,7 @@ func BatchCandidate(it operator.Item) (operator.AnswerInput, bool) {
 		if n := len(it.Recommended); n < it.Envelope.Min || n > max {
 			return operator.AnswerInput{}, false
 		}
-		return operator.AnswerInput{ID: it.ID, Choices: append([]string(nil), it.Recommended...)}, true
+		return operator.AnswerInput{ID: it.ID, ExpectedRevision: &it.Revision, Choices: append([]string(nil), it.Recommended...)}, true
 	}
 	return operator.AnswerInput{}, false
 }
