@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// The approved status guidance separates closed notices from reply acknowledgements.
+// Closed notices and reply acknowledgements are distinct outcomes.
 func TestOperatorNoticeAndReplyAcknowledgements(t *testing.T) {
 	setupOperatorTest(t)
 	notice := opAskArgs(t, "task:one", "ack", "Notice", "--kind", "fyi", "--dedupe", "notice")

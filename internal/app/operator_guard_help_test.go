@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// The approved board workflow requires the displayed revision to guard answers.
+// A displayed revision guards an answer against concurrent edits.
 func TestOperatorAnswerExpectedRevision(t *testing.T) {
 	setupOperatorTest(t)
 	created := opAsk(t, "agent:one", "Original?")
@@ -16,7 +16,7 @@ func TestOperatorAnswerExpectedRevision(t *testing.T) {
 		t.Fatal(revised.stdout)
 	}
 	stale := runCommand(t, []string{"operator", "answer", id, "--choice", "y", "--expected-revision", "0"})
-	if stale.code == 0 {
+	if stale.code == 0 || !strings.Contains(stale.stdout, "category: conflict") {
 		t.Fatal("stale answer succeeded", stale.stdout)
 	}
 	if len(opList(t)["asks"].([]any)) != 1 {
@@ -33,12 +33,18 @@ func TestOperatorAnswerExpectedRevision(t *testing.T) {
 		t.Fatal(answer.stdout)
 	}
 	closed := runCommand(t, []string{"operator", "answer", id, "--choice", "n", "--expected-revision", "1"})
-	if closed.code == 0 {
-		t.Fatal("closed answer succeeded", closed.stdout)
+	if closed.code == 0 || !strings.Contains(closed.stdout, "category: already_closed") {
+		t.Fatal("closed answer did not report closure", closed.stdout)
+	}
+	initial := opAsk(t, "agent:one", "Unrevised?")
+	initialID := jsonOf(t, initial)["id"].(string)
+	zero := runCommand(t, []string{"operator", "answer", initialID, "--choice", "y", "--expected-revision", "0"})
+	if zero.code != 0 {
+		t.Fatal(zero.stdout)
 	}
 }
 
-// The approved guidance distinguishes an exact armed sender from other callers.
+// Native wake guidance requires the exact sender's armed receiver.
 func TestOperatorAskWakeGuidance(t *testing.T) {
 	setupOperatorTest(t)
 	adapterReceiver(t, "agent:awake", "pi", "ready", os.Getpid())
@@ -54,5 +60,14 @@ func TestOperatorAskWakeGuidance(t *testing.T) {
 	held := opAsk(t, "agent:held", "Held?")
 	if held.code != 0 || !strings.Contains(held.stdout, "message listen") {
 		t.Fatal(held.stdout)
+	}
+	first := opAsk(t, "agent:awake", "Retry?", "--dedupe", "retry")
+	id := jsonOf(t, first)["id"].(string)
+	if answer := runCommand(t, []string{"operator", "answer", id, "--choice", "y"}); answer.code != 0 {
+		t.Fatal(answer.stdout)
+	}
+	retry := opAsk(t, "agent:awake", "Retry?", "--dedupe", "retry")
+	if retry.code != 0 || jsonOf(t, retry)["status"] != "already_closed" || !strings.Contains(retry.stdout, "message listen") || strings.Contains(retry.stdout, "native inbox wake") {
+		t.Fatal(retry.stdout)
 	}
 }

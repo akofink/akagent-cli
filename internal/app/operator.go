@@ -392,13 +392,9 @@ func operatorAsk(args []string, stdout io.Writer) int {
 	if err != nil {
 		return operatorError(stdout, err)
 	}
-	listeners, _ := operator.NewListenerFinder().Find(svc.Store)
 	wait := "Read the answer with `akagent message listen --inbox " + from + " --wait 5m` (finite fallback; repeat while you wait)."
-	for _, listener := range listeners {
-		if listener.Addr == from && listener.Listening && !listener.Superseded && (listener.Wake == "ready" || listener.Wake == "woke") {
-			wait = "Wait for the native inbox wake for " + from + " and read the answer there."
-			break
-		}
+	if res.Status != "already_closed" && operator.HasArmedWake(from) {
+		wait = "Wait for the native inbox wake for " + from + " and read the answer there."
 	}
 	help := wait + " Accept only a message with reply-to " + res.ID + ", then run `akagent message ack <message-id> --inbox " + from + " --by " + from + "` after handling. Withdraw a moot ask with `akagent operator withdraw " + res.ID + "`"
 	return writeMessageFormat(stdout, operatorAskView{Status: res.Status, ID: res.ID, From: from, Operator: res.Operator, Open: res.Open, Cap: res.Cap, Help: help}, flags.format)

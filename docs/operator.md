@@ -11,13 +11,12 @@ akagent operator ask --from agent:one --type confirm --title "Merge PR 123?" \
   --option y=yes --option n=no --blocking --recommended n --dedupe pr123-merge
 ```
 
-A dispatched child has no inbox address of its own, so it leaves `--from` out. The sender defaults to `task:<AKAGENT_TASK_ID>`, the output shows it, and the child reads the answer with no adapter:
+A dispatched child has no inbox address of its own, so it leaves `--from` out. The sender defaults to `task:<AKAGENT_TASK_ID>`. Follow the ask output's help for how to read the answer:
 
 ```bash
 akagent operator ask --type confirm --title "Merge PR 123?" --option y=yes --option n=no \
   --blocking --recommended n --dedupe pr123-merge
-# If the exact sender has a verified armed native inbox, wait for its wake.
-# Otherwise use the finite fallback and repeat while waiting:
+# If the ask output recommends finite listening, repeat while waiting:
 akagent message listen --inbox task:<id> --wait 5m
 akagent message ack <message-id> --inbox task:<id> --by task:<id>   # after handling
 akagent operator withdraw <ask-id> --reason "moot"   # when the blocker is gone
@@ -92,7 +91,7 @@ Untrusted fields have control, escape, and invisible characters replaced with `?
 | `ack-fyi` | Acknowledges fyi notices, optionally from one `--sender`. |
 | `send` | Writes a plain message from the operator to any inbox. |
 
-Pass the revision shown by `operator list` as `--expected-revision` to refuse a changed ask; omission preserves the older invocation. A stale or closed ask is not answered.
+Pass the revision shown by `operator list` as `--expected-revision` to refuse a changed ask. An unrevised ask omits the revision; pass `--expected-revision 0` for it. Omitting the flag preserves the older invocation. A stale or closed ask is not answered.
 
 `answer`, `dismiss`, `send`, and `ack-fyi` are refused with category `refused` when dispatched-agent markers are present: `AKAGENT_TASK_ID`, `AKAGENT_EXECUTION_ID`, or `AGENT_INBOX_MODE=unattended`. This is a guard rail against accidents, not security; any process can unset the markers, and there is no signing or verification. The operator can run from an agent pane with `env -u AKAGENT_TASK_ID -u AKAGENT_EXECUTION_ID akagent operator answer ...`.
 
