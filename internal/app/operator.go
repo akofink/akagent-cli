@@ -20,7 +20,7 @@ const (
 	operatorWithdrawUsage  = "Usage: akagent operator withdraw <ask-id> [--from <sender-address>] [--reason <text>] [--format <toon|json>]"
 	operatorListenersUsage = "Usage: akagent operator listeners [--all] [--format <toon|json>]"
 	operatorListUsage      = "Usage: akagent operator list [--format <toon|json>]"
-	operatorAnswerUsage    = "Usage: akagent operator answer <ask-id> (--choice <key> | --choices <key,key> | --text <answer>) [--note <note>] [--format <toon|json>]"
+	operatorAnswerUsage    = "Usage: akagent operator answer <ask-id> (--choice <key> | --choices <key,key> | --text <answer>) [--note <note>] [--expected-revision <revision>] [--format <toon|json>]"
 	operatorDismissUsage   = "Usage: akagent operator dismiss <ask-id> [--note <note>] [--format <toon|json>]"
 	operatorSendUsage      = "Usage: akagent operator send --to <address> --text <message> [--reply-to <message-id>] [--id <message-id>] [--thread <thread-id> [--task <task-id>]] [--format <toon|json>]"
 	operatorThreadsUsage   = "Usage: akagent operator threads [--format <toon|json>]"
@@ -281,7 +281,7 @@ func operatorStatusCommand(args []string, stdout io.Writer) int {
 	}
 	state := operator.CheckSwitch()
 	agent, _ := operator.AgentEnvironment()
-	help := []string{"Disable: set AKAGENT_OPERATOR=off, or create the marker file operator.disabled in the akagent state root", "Enable: unset AKAGENT_OPERATOR (or set it to on) and remove the marker file"}
+	help := []string{"Disable: set AKAGENT_OPERATOR=off, or create the marker file operator.disabled in the akagent state root", "Enable: unset AKAGENT_OPERATOR (or set it to on) and remove the marker file", "acknowledged counts notices closed without replies; use message read to check whether a requester acknowledged a reply"}
 	view := operatorStatusView{Operator: operatorStatus{Enabled: state.Enabled, Reason: state.Reason, Address: operator.Address(), Marker: state.Marker, AgentEnvironment: agent, Help: help}}
 	if state.Enabled {
 		if svc, err := openOperator(); err != nil {
@@ -392,7 +392,15 @@ func operatorAsk(args []string, stdout io.Writer) int {
 	if err != nil {
 		return operatorError(stdout, err)
 	}
-	help := "Read the answer with `akagent message listen --inbox " + from + " --wait 5m` (finite; repeat while you wait). Accept only a message with reply-to " + res.ID + ", then run `akagent message ack <message-id> --inbox " + from + " --by " + from + "` after handling. Withdraw a moot ask with `akagent operator withdraw " + res.ID + "`"
+	listeners, _ := operator.NewListenerFinder().Find(svc.Store)
+	wait := "Read the answer with `akagent message listen --inbox " + from + " --wait 5m` (finite fallback; repeat while you wait)."
+	for _, listener := range listeners {
+		if listener.Addr == from && listener.Listening && !listener.Superseded && (listener.Wake == "ready" || listener.Wake == "woke") {
+			wait = "Wait for the native inbox wake for " + from + " and read the answer there."
+			break
+		}
+	}
+	help := wait + " Accept only a message with reply-to " + res.ID + ", then run `akagent message ack <message-id> --inbox " + from + " --by " + from + "` after handling. Withdraw a moot ask with `akagent operator withdraw " + res.ID + "`"
 	return writeMessageFormat(stdout, operatorAskView{Status: res.Status, ID: res.ID, From: from, Operator: res.Operator, Open: res.Open, Cap: res.Cap, Help: help}, flags.format)
 }
 
@@ -460,7 +468,7 @@ func operatorAgentGuard(stdout io.Writer, what string) (int, bool) {
 }
 
 func operatorAnswer(args []string, stdout io.Writer) int {
-	flags, ok := parseOperatorFlags(args, newSpec(1, []string{"--choice", "--choices", "--text", "--note"}, nil, nil))
+	flags, ok := parseOperatorFlags(args, newSpec(1, []string{"--choice", "--choices", "--text", "--note", "--expected-revision"}, nil, nil))
 	if !ok || len(flags.args) != 1 {
 		return writeError(stdout, "usage", operatorAnswerUsage, false, "Provide an ask id and one of --choice, --choices, or --text")
 	}
@@ -468,6 +476,13 @@ func operatorAnswer(args []string, stdout io.Writer) int {
 		return code
 	}
 	in := operator.AnswerInput{ID: flags.args[0], Choice: flags.one("--choice"), Text: flags.one("--text"), Note: flags.one("--note")}
+	if raw := flags.one("--expected-revision"); raw != "" {
+		revision, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			return writeError(stdout, "usage", operatorAnswerUsage, false, "Use a non-negative integer for --expected-revision")
+		}
+		in.ExpectedRevision = &revision
+	}
 	if raw := flags.one("--choices"); raw != "" {
 		in.Choices = strings.Split(raw, ",")
 	}

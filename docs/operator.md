@@ -16,7 +16,9 @@ A dispatched child has no inbox address of its own, so it leaves `--from` out. T
 ```bash
 akagent operator ask --type confirm --title "Merge PR 123?" --option y=yes --option n=no \
   --blocking --recommended n --dedupe pr123-merge
-akagent message listen --inbox task:<id> --wait 5m   # finite; repeat while waiting
+# If the exact sender has a verified armed native inbox, wait for its wake.
+# Otherwise use the finite fallback and repeat while waiting:
+akagent message listen --inbox task:<id> --wait 5m
 akagent message ack <message-id> --inbox task:<id> --by task:<id>   # after handling
 akagent operator withdraw <ask-id> --reason "moot"   # when the blocker is gone
 ```
@@ -44,7 +46,7 @@ akagent operator ask [--from <addr>] --type <confirm|poll|multi|text|provide|ack
 akagent operator [--once] [--refresh <1s..5m>] [--format toon|json]
 akagent operator list [--format toon|json]
 akagent operator withdraw <ask-id> [--from <addr>] [--reason <text>] [--format toon|json]
-akagent operator answer <ask-id> (--choice <key> | --choices <k,k> | --text <answer>) [--note <note>]
+akagent operator answer <ask-id> (--choice <key> | --choices <k,k> | --text <answer>) [--note <note>] [--expected-revision <revision>]
 akagent operator dismiss <ask-id> [--note <note>]
 akagent operator send --to <address> --text <message> [--reply-to <id>] [--id <id>] [--thread <id>] [--task <id>]
 akagent operator ack-fyi [--sender <addr>]
@@ -89,6 +91,8 @@ Untrusted fields have control, escape, and invisible characters replaced with `?
 | `dismiss` | Sends `dis-<ask-id>` with `"dismissed":true` (and `note`) so the agent stops waiting. A `dismissed` reply means no answer will come, not yes or no. Dismissing an `ack` notice only acknowledges it. A retry reports `already_closed`; an expired ask reports `expired`. |
 | `ack-fyi` | Acknowledges fyi notices, optionally from one `--sender`. |
 | `send` | Writes a plain message from the operator to any inbox. |
+
+Pass the revision shown by `operator list` as `--expected-revision` to refuse a changed ask; omission preserves the older invocation. A stale or closed ask is not answered.
 
 `answer`, `dismiss`, `send`, and `ack-fyi` are refused with category `refused` when dispatched-agent markers are present: `AKAGENT_TASK_ID`, `AKAGENT_EXECUTION_ID`, or `AGENT_INBOX_MODE=unattended`. This is a guard rail against accidents, not security; any process can unset the markers, and there is no signing or verification. The operator can run from an agent pane with `env -u AKAGENT_TASK_ID -u AKAGENT_EXECUTION_ID akagent operator answer ...`.
 
@@ -251,7 +255,7 @@ The view checks the switch at start and on every refresh. When off it shows `dis
 
 | Field | Meaning |
 | --- | --- |
-| `sent`, `open`, `answered`, `dismissed`, `withdrawn`, `expired`, `acknowledged` | Asks by outcome. `acknowledged` is a notice closed without a reply. |
+| `sent`, `open`, `answered`, `dismissed`, `withdrawn`, `expired`, `acknowledged` | Asks by outcome. `acknowledged` counts notices closed without a reply, not requester reply acknowledgements. Use `akagent message read <reply-id> --inbox <requester-address>` to inspect a reply's acknowledgement. |
 | `expired_with_default` | Expired asks whose default was sent to the agent |
 | `median_answer_seconds`, `p90_answer_seconds` | From ask creation to the answer, over answered asks only |
 | `top_senders` | Up to 5 senders by asks, with `answered` |
