@@ -76,7 +76,7 @@ func taskCommand(args []string, stdout io.Writer) int {
 	case "create":
 		request, ok := parseCreate(args[1:])
 		if !ok {
-			return writeError(stdout, "usage", "Usage: akagent task create --title <title> [--task-id <id>] [--repository <name>] [--branch <branch>] [--base <revision>] [--worktree <path>] [--require <credential>] [--optional <credential>]", false, "Create the task, then add resources with `akagent task resource create`")
+			return writeError(stdout, "usage", "Usage: akagent task create --title <title> [--task-id <id>] [--repository <name>] [--branch <branch>] [--base <revision>] [--worktree <path>] [--parent <id>] [--needs <id>]... [--found-from <id>] [--require <credential>] [--optional <credential>]", false, "Create the task, then add resources with `akagent task resource create`")
 		}
 		if request.ID == "" {
 			id, idErr := uuid.NewV7()
@@ -464,6 +464,21 @@ func parseCreate(args []string) (lifecycle.CreateRequest, bool) {
 		flag, value := args[0], args[1]
 		args = args[2:]
 		switch flag {
+		case "--parent":
+			if value == "" {
+				return request, false
+			}
+			request.Parent = value
+		case "--needs":
+			if value == "" {
+				return request, false
+			}
+			request.Needs = append(request.Needs, value)
+		case "--found-from":
+			if value == "" {
+				return request, false
+			}
+			request.FoundFrom = value
 		case "--task-id":
 			request.ID = value
 		case "--title":

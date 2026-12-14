@@ -15,7 +15,7 @@ Stdout uses TOON for data and structured errors. `task list` and `task inspect` 
 ```text
 akagent id generate
 akagent repository <register|list|inspect|update|unregister>
-akagent task create --title <title> [--task-id <id>] [--repository <name>] [--branch <branch>] [--base <revision>] [--worktree <path>] [--require <credential>] [--optional <credential>]
+akagent task create --title <title> [--task-id <id>] [--repository <name>] [--branch <branch>] [--base <revision>] [--worktree <path>] [--parent <id>] [--needs <id>]... [--found-from <id>] [--require <credential>] [--optional <credential>]
 akagent task begin <task-id> --title <title> --execution-id <id> --command <label> [--host <hostname>] [--tmux-pane <pane>]
 akagent task deliver <task-id> <execution-id> --contract <name> --result <succeeded|failed> --summary <text> --verified
 akagent task external create <task-id> --title <title> --caller-id <id> --operation-id <id>
@@ -106,12 +106,13 @@ Unregister removes only the registration record and refuses while durable tasks 
 ## Task and resource records
 
 `task create` records task intent without Git, filesystem, process, or tmux access.
+Optional `--parent <task-id>`, repeatable `--needs <task-id>`, and `--found-from <task-id>` record links without requiring targets to exist at creation. `task inspect` and JSON task lists show these fields when present. `task check` reports a missing target as a stale task link, including in offline and all-task checks.
 The optional repository, branch, base, and worktree values are recorded as declared facts.
 A repository value also creates a durable `legacy` resource snapshot without inspecting the path.
 `--require` and `--optional` store opaque historical credential IDs and never resolve, validate, or print credential values.
 
 ```text
-akagent task create --title <title> [--task-id <id>] [--repository <name>] [--branch <branch>] [--base <revision>] [--worktree <path>]
+akagent task create --title <title> [--task-id <id>] [--repository <name>] [--branch <branch>] [--base <revision>] [--worktree <path>] [--parent <id>] [--needs <id>]... [--found-from <id>]
 akagent task resource create <task-id> --repository <name> [--resource-id <id>] [--branch <branch>] [--base <revision>] [--head <revision>] [--worktree <path>] [--metadata <key=value>] [--external-url <https-url>]
 akagent task resource list <task-id>
 akagent task resource inspect <task-id> [<resource-id>]

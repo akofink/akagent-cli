@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -99,19 +100,29 @@ func (m *Manager) CreateRecord(request CreateRequest) (StartResult, error) {
 	if request.ID == "" || request.Title == "" {
 		return StartResult{}, validationError("task ID and title are required")
 	}
+	for _, id := range append(append([]string{}, request.Needs...), request.Parent, request.FoundFrom) {
+		if id != "" {
+			if err := store.ValidateTaskID(id); err != nil {
+				return StartResult{}, err
+			}
+		}
+	}
 	request.Requirements = unique(request.Requirements)
 	manifest := store.Manifest{
-		Title: request.Title, Worker: "local", Repository: request.Repository,
+		Title: request.Title, Parent: request.Parent, FoundFrom: request.FoundFrom, Worker: "local", Repository: request.Repository,
 		Branch: request.Branch, BaseRevision: request.BaseRevision, WorktreePath: request.WorktreePath,
 		Lifecycle: "created", Condition: "none", Disposition: string(DispositionInFlight),
 		HeartbeatAt: m.now(), Requirements: strings.Join(request.Requirements, ","),
+	}
+	if len(request.Needs) > 0 {
+		manifest.Needs = &request.Needs
 	}
 	created, existing, err := m.Store.CreateManifest(request.ID, manifest)
 	if err != nil {
 		return StartResult{}, err
 	}
 	if !created {
-		if existing.Title != manifest.Title || existing.Worker != manifest.Worker || existing.Repository != manifest.Repository || existing.Branch != manifest.Branch || existing.BaseRevision != manifest.BaseRevision || existing.WorktreePath != manifest.WorktreePath || existing.Requirements != manifest.Requirements {
+		if existing.Parent != manifest.Parent || existing.FoundFrom != manifest.FoundFrom || !reflect.DeepEqual(existing.Needs, manifest.Needs) || existing.Title != manifest.Title || existing.Worker != manifest.Worker || existing.Repository != manifest.Repository || existing.Branch != manifest.Branch || existing.BaseRevision != manifest.BaseRevision || existing.WorktreePath != manifest.WorktreePath || existing.Requirements != manifest.Requirements {
 			return StartResult{}, &store.Error{Kind: store.KindConflict, Message: "task inputs conflict with the existing task"}
 		}
 		return StartResult{Manifest: existing}, nil

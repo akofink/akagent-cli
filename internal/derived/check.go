@@ -102,6 +102,7 @@ type Snapshot struct {
 	Resources      []store.Resource
 	Executions     []store.Execution
 	RepositoryPath func(name string) string
+	TaskLinkState  func(id string) string
 	// Unreadable marks a task whose cached records could not be loaded.
 	Unreadable bool
 }
@@ -118,6 +119,23 @@ func Check(snapshot Snapshot, runner Runner, options Options) Report {
 		report.Task = []Finding{finding("task", StateStale, "record_unreadable", "Inspect and reconcile the task records")}
 		report.Summary.add(report.Task[0])
 		return report
+	}
+	if snapshot.TaskLinkState != nil {
+		links := []struct{ kind, id string }{{"parent", snapshot.Task.Parent}, {"found_from", snapshot.Task.FoundFrom}}
+		if snapshot.Task.Needs != nil {
+			for _, id := range *snapshot.Task.Needs {
+				links = append(links, struct{ kind, id string }{"needs", id})
+			}
+		}
+		for _, link := range links {
+			if link.id == "" {
+				continue
+			}
+			state := snapshot.TaskLinkState(link.id)
+			f := finding("task_link", state, "task_link_"+state, "Inspect the linked task reference")
+			f.Detail = link.kind + ": " + link.id
+			report.Task = append(report.Task, f)
+		}
 	}
 	resources := append([]store.Resource(nil), snapshot.Resources...)
 	sort.Slice(resources, func(i, j int) bool { return resources[i].ID < resources[j].ID })

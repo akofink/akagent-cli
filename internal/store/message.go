@@ -38,6 +38,8 @@ type Message struct {
 	Artifact  string     `json:"artifact,omitempty"`
 	AckedAt   *time.Time `json:"acked_at,omitempty"`
 	AckedBy   string     `json:"acked_by,omitempty"`
+	Revision  uint64     `json:"revision,omitempty"`
+	Changed   string     `json:"changed,omitempty"`
 }
 
 type messageEnvelope struct {
@@ -50,6 +52,15 @@ type messageEnvelope struct {
 // CreateMessage persists a message once by globally unique ID. An equivalent
 // retry returns created=false; reusing the ID with different content conflicts.
 func (s *Store) CreateMessage(message Message) (created bool, existing Message, err error) {
+	return s.createMessageGuarded(message, nil)
+}
+
+// CreateMessageIfUnchanged sends a reply only for the ask version read by its caller.
+func (s *Store) CreateMessageIfUnchanged(message Message, ask Message) (bool, Message, error) {
+	return s.createMessageGuarded(message, &ask)
+}
+
+func (s *Store) createMessageGuarded(message Message, ask *Message) (created bool, existing Message, err error) {
 	if err := validateMessage(message); err != nil {
 		return false, Message{}, err
 	}
@@ -59,6 +70,28 @@ func (s *Store) CreateMessage(message Message) (created bool, existing Message, 
 		message.CreatedAt = message.CreatedAt.UTC()
 	}
 	err = s.WithLock(messageLockID, func() error {
+		if ask != nil {
+			current, err := s.readMessageLocked(ask.ID)
+			if err != nil {
+				return err
+			}
+			if current.To != ask.To || current.AckedAt != nil || current.Revision != ask.Revision {
+				return newError(KindConflict, "The ask changed or closed", "Refresh the ask before responding")
+			}
+			for _, prefix := range []string{"ans-", "dis-", "exp-", "wd-"} {
+				id := prefix + ask.ID
+				if id == message.ID {
+					continue
+				}
+				_, err := s.readMessageLocked(id)
+				if err == nil {
+					return newError(KindConflict, "The ask is closing", "Inspect the existing reply")
+				}
+				if !IsKind(err, KindNotFound) {
+					return err
+				}
+			}
+		}
 		path := s.messagePath(message.ID)
 		data, readErr := s.readOwnedFile(path)
 		if readErr == nil {
@@ -90,6 +123,69 @@ func (s *Store) CreateMessage(message Message) (created bool, existing Message, 
 		return nil
 	})
 	return created, existing, err
+}
+
+// ReviseAskMessage atomically replaces an open ask after checking its sender and closure receipts.
+func (s *Store) ReviseAskMessage(inbox, id, from, text, artifact, changed string, expected uint64) (Message, error) {
+	var result Message
+	if err := validateMessageID(id); err != nil {
+		return result, err
+	}
+	err := s.WithLock(messageLockID, func() error {
+		current, err := s.readMessageLocked(id)
+		if err != nil {
+			return err
+		}
+		if current.To != inbox {
+			return newError(KindNotFound, "Ask not found", "Check the ask ID")
+		}
+		if current.From != from {
+			return newError(KindConflict, "Ask sender differs", "Use the original sender")
+		}
+		if current.AckedAt != nil {
+			return newError(KindConflict, "Ask is closed", "Create a new ask")
+		}
+		if current.Revision != expected {
+			return newError(KindConflict, "Ask changed", "Inspect the ask before retrying")
+		}
+		for _, prefix := range []string{"ans-", "dis-", "exp-", "wd-"} {
+			_, err := s.readMessageLocked(prefix + id)
+			if err == nil {
+				return newError(KindConflict, "Ask is closing or closed", "Inspect the ask before retrying")
+			}
+			if !IsKind(err, KindNotFound) {
+				return err
+			}
+		}
+		if current.Text == text && current.Artifact == artifact {
+			result = current
+			return nil
+		}
+		current.Text, current.Artifact, current.Changed = text, artifact, changed
+		current.Revision++
+		if err := validateMessage(current); err != nil {
+			return err
+		}
+		data, err := json.MarshalIndent(messageEnvelope{SchemaVersion: messageSchemaVersion, Kind: "message", ObservedAt: current.CreatedAt, Message: current}, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := s.atomicallyWrite(s.messagePath(id), append(data, '\n')); err != nil {
+			return err
+		}
+		result = current
+		return nil
+	})
+	return result, err
+}
+
+func (s *Store) readMessageLocked(id string) (Message, error) {
+	path := s.messagePath(id)
+	data, err := s.readOwnedFile(path)
+	if err != nil {
+		return Message{}, err
+	}
+	return decodeMessage(path, data)
 }
 
 // ReadMessage returns a message only when it belongs to the addressed inbox.
@@ -160,6 +256,15 @@ func (s *Store) PendingMessageBatch(inbox string, limit int) ([]Message, int, er
 // AcknowledgeMessage records the first explicit acknowledgement. Equivalent
 // retries are idempotent and preserve the original ack identity and time.
 func (s *Store) AcknowledgeMessage(inbox, id, by string, at time.Time) (Message, bool, error) {
+	return s.acknowledgeMessage(inbox, id, by, at, nil)
+}
+
+// AcknowledgeMessageIfUnchanged closes only the ask version inspected by the caller.
+func (s *Store) AcknowledgeMessageIfUnchanged(inbox, id, by string, at time.Time, expected uint64) (Message, bool, error) {
+	return s.acknowledgeMessage(inbox, id, by, at, &expected)
+}
+
+func (s *Store) acknowledgeMessage(inbox, id, by string, at time.Time, expected *uint64) (Message, bool, error) {
 	if err := validateMessageAddress("inbox", inbox); err != nil {
 		return Message{}, false, err
 	}
@@ -186,6 +291,9 @@ func (s *Store) AcknowledgeMessage(inbox, id, by string, at time.Time) (Message,
 		}
 		if message.AckedAt != nil {
 			return nil
+		}
+		if expected != nil && message.Revision != *expected {
+			return newError(KindConflict, "The ask changed", "Refresh the ask before responding")
 		}
 		if at.IsZero() {
 			at = time.Now().UTC()

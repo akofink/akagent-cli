@@ -41,6 +41,7 @@ func (s *Service) now() time.Time { return s.Now().UTC() }
 type AskInput struct {
 	From     string
 	ID       string
+	Revise   string
 	Artifact string
 	Envelope Envelope
 }
@@ -65,6 +66,9 @@ func (s *Service) Ask(in AskInput) (AskResult, error) {
 	text, err := env.Validate()
 	if err != nil {
 		return AskResult{}, err
+	}
+	if in.Revise != "" {
+		return s.revise(in, text)
 	}
 	id := in.ID
 	if id == "" {
@@ -134,6 +138,58 @@ func (s *Service) Ask(in AskInput) (AskResult, error) {
 	return result, nil
 }
 
+func (s *Service) revise(in AskInput, text string) (AskResult, error) {
+	if in.ID != "" {
+		return AskResult{}, usageErr("--id and --revise cannot be combined", "Use --revise with an existing ask ID")
+	}
+	if in.Envelope.Expires != "" {
+		at, _ := time.Parse(time.RFC3339, in.Envelope.Expires)
+		if !at.After(s.now()) {
+			return AskResult{}, usageErr("--expires is already in the past", "Choose a future absolute time")
+		}
+	}
+	old, err := s.Store.ReadMessage(s.Address, in.Revise)
+	if err != nil {
+		return AskResult{}, err
+	}
+	prior, ok := DecodeEnvelope(old.Text)
+	if !ok {
+		return AskResult{}, usageErr("The target is not a valid ask", "Use an open ask ID")
+	}
+	if expired(prior, s.now()) {
+		return AskResult{}, &Error{Category: "expired", Message: "The ask has expired", Recovery: "Create a new ask"}
+	}
+	var before, after map[string]json.RawMessage
+	_ = json.Unmarshal([]byte(strings.TrimPrefix(old.Text, AskTag)), &before)
+	_ = json.Unmarshal([]byte(strings.TrimPrefix(text, AskTag)), &after)
+	keys := map[string]bool{}
+	for key := range before {
+		keys[key] = true
+	}
+	for key := range after {
+		keys[key] = true
+	}
+	var changed []string
+	for key := range keys {
+		if string(before[key]) != string(after[key]) {
+			changed = append(changed, key)
+		}
+	}
+	if old.Artifact != in.Artifact {
+		changed = append(changed, "artifact")
+	}
+	sort.Strings(changed)
+	revised, err := s.Store.ReviseAskMessage(s.Address, in.Revise, in.From, text, in.Artifact, strings.Join(changed, ","), old.Revision)
+	if err != nil {
+		return AskResult{}, err
+	}
+	status := "revised"
+	if revised.Revision == old.Revision {
+		status = "already_open"
+	}
+	return AskResult{ID: in.Revise, Status: status, Operator: s.Address, Cap: MaxOpenPerSender}, nil
+}
+
 func (s *Service) existingAsk(existing store.Message, in AskInput, text string, result AskResult) (AskResult, error) {
 	same := existing.From == in.From && existing.Text == text && existing.Artifact == in.Artifact
 	switch {
@@ -157,6 +213,8 @@ func expired(e Envelope, now time.Time) bool {
 
 // Item is one pending ask as presented to the operator.
 type Item struct {
+	Revision    uint64
+	Changed     string
 	ID          string
 	From        string
 	FromName    string // readable name for From; From stays the raw address
@@ -223,7 +281,7 @@ func Rank(items []Item) {
 
 func toItem(m store.Message) Item {
 	env, ok := DecodeEnvelope(m.Text)
-	it := Item{ID: m.ID, From: m.From, Artifact: m.Artifact, CreatedAt: m.CreatedAt.UTC(), Envelope: env, Malformed: !ok}
+	it := Item{Revision: m.Revision, Changed: m.Changed, ID: m.ID, From: m.From, Artifact: m.Artifact, CreatedAt: m.CreatedAt.UTC(), Envelope: env, Malformed: !ok}
 	if !ok {
 		it.Type, it.Kind, it.Urgency = "text", "unknown", "normal"
 		it.Title = m.Text
@@ -346,21 +404,22 @@ func (s *Service) reap(m store.Message, env Envelope) error {
 		if err != nil {
 			return err
 		}
-		if _, _, err := s.Store.CreateMessage(store.Message{ID: "exp-" + m.ID, To: m.From, From: s.Address, Text: text, ReplyTo: m.ID, CreatedAt: s.now()}); err != nil {
+		if _, _, err := s.Store.CreateMessageIfUnchanged(store.Message{ID: "exp-" + m.ID, To: m.From, From: s.Address, Text: text, ReplyTo: m.ID, CreatedAt: s.now()}, m); err != nil {
 			return err
 		}
 	}
-	_, _, err := s.Store.AcknowledgeMessage(s.Address, m.ID, s.Address, s.now())
+	_, _, err := s.Store.AcknowledgeMessageIfUnchanged(s.Address, m.ID, s.Address, s.now(), m.Revision)
 	return err
 }
 
 // AnswerInput is the operator's reply to one ask.
 type AnswerInput struct {
-	ID      string
-	Choice  string
-	Choices []string
-	Text    string
-	Note    string
+	ExpectedRevision *uint64
+	ID               string
+	Choice           string
+	Choices          []string
+	Text             string
+	Note             string
 }
 
 // AnswerResult reports a sent answer.
@@ -380,6 +439,9 @@ func (s *Service) Answer(in AnswerInput) (AnswerResult, error) {
 	}
 	if m.AckedAt != nil {
 		return AnswerResult{}, s.alreadyClosed(m)
+	}
+	if in.ExpectedRevision != nil && *in.ExpectedRevision != m.Revision {
+		return AnswerResult{}, &Error{Category: "conflict", Message: "The ask changed since it was displayed", Recovery: "Refresh and review the latest revision"}
 	}
 	if gone, werr := s.closeIfWithdrawn(m); werr != nil {
 		return AnswerResult{}, werr
@@ -408,15 +470,11 @@ func (s *Service) Answer(in AnswerInput) (AnswerResult, error) {
 	if err != nil {
 		return AnswerResult{}, err
 	}
-	created, _, err := s.Store.CreateMessage(store.Message{ID: "ans-" + m.ID, To: m.From, From: s.Address, Text: text, ReplyTo: m.ID, CreatedAt: s.now()})
+	created, _, err := s.Store.CreateMessageIfUnchanged(store.Message{ID: "ans-" + m.ID, To: m.From, From: s.Address, Text: text, ReplyTo: m.ID, CreatedAt: s.now()}, m)
 	if err != nil {
-		var storeErr *store.Error
-		if errors.As(err, &storeErr) && storeErr.Kind == store.KindConflict {
-			return AnswerResult{}, &Error{Category: "conflict", Message: "A different answer was already sent for this ask", Recovery: "Run `akagent operator list`; the earlier answer stands"}
-		}
 		return AnswerResult{}, err
 	}
-	if _, _, err := s.Store.AcknowledgeMessage(s.Address, m.ID, s.Address, s.now()); err != nil {
+	if _, _, err := s.Store.AcknowledgeMessageIfUnchanged(s.Address, m.ID, s.Address, s.now(), m.Revision); err != nil {
 		return AnswerResult{}, err
 	}
 	return AnswerResult{ID: m.ID, AnswerID: "ans-" + m.ID, To: m.From, Created: created}, nil
@@ -511,7 +569,7 @@ func (s *Service) AckFYI(sender string) (AckResult, error) {
 		if !ok || env.Type != "ack" || env.Blocking || (sender != "" && m.From != sender) {
 			continue
 		}
-		if _, changed, aerr := s.Store.AcknowledgeMessage(s.Address, m.ID, s.Address, s.now()); aerr != nil {
+		if _, changed, aerr := s.Store.AcknowledgeMessageIfUnchanged(s.Address, m.ID, s.Address, s.now(), m.Revision); aerr != nil {
 			return res, aerr
 		} else if changed {
 			res.Acked++
@@ -568,16 +626,12 @@ func (s *Service) Dismiss(id, note string) (DismissResult, error) {
 			return DismissResult{}, terr
 		}
 		replyID := "dis-" + id
-		if _, _, err := s.Store.CreateMessage(store.Message{ID: replyID, To: m.From, From: s.Address, Text: text, ReplyTo: id, CreatedAt: s.now()}); err != nil {
-			var storeErr *store.Error
-			if errors.As(err, &storeErr) && storeErr.Kind == store.KindConflict {
-				return DismissResult{}, &Error{Category: "conflict", Message: "A different dismissal was already sent for this ask", Recovery: "Run `akagent operator list`; the earlier reply stands"}
-			}
+		if _, _, err := s.Store.CreateMessageIfUnchanged(store.Message{ID: replyID, To: m.From, From: s.Address, Text: text, ReplyTo: id, CreatedAt: s.now()}, m); err != nil {
 			return DismissResult{}, err
 		}
 		res.ReplyID, res.Replied = replyID, true
 	}
-	if _, _, err := s.Store.AcknowledgeMessage(s.Address, id, s.Address, s.now()); err != nil {
+	if _, _, err := s.Store.AcknowledgeMessageIfUnchanged(s.Address, id, s.Address, s.now(), m.Revision); err != nil {
 		return DismissResult{}, err
 	}
 	return res, nil
