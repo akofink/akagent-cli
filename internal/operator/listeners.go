@@ -53,6 +53,17 @@ const (
 // means the agent may not notice a message until its next turn.
 var armedWake = map[string]bool{"ready": true, "woke": true}
 
+// HasArmedWake reports whether the exact address has a current armed receiver.
+func HasArmedWake(address string) bool {
+	listeners, _ := NewListenerFinder().Find(nil)
+	for _, listener := range listeners {
+		if listener.Addr == address && listener.Listening && !listener.Superseded && armedWake[listener.Wake] {
+			return true
+		}
+	}
+	return false
+}
+
 // Listener is one inbox receiver registered by the agent inbox adapter.
 type Listener struct {
 	Addr      string
