@@ -60,6 +60,7 @@ type Manifest struct {
 	Parent                 string              `json:"parent,omitempty"`
 	Needs                  *[]string           `json:"needs,omitempty"`
 	FoundFrom              string              `json:"found_from,omitempty"`
+	Metadata               *map[string]string  `json:"metadata,omitempty"`
 	Provenance             string              `json:"provenance,omitempty"`
 	CallerID               string              `json:"caller_id,omitempty"`
 	Revision               uint64              `json:"revision,omitempty"`
@@ -103,6 +104,15 @@ type Manifest struct {
 	ExecutionIDs           string              `json:"execution_ids,omitempty"`
 	ExternalCompletion     *ExternalCompletion `json:"external_completion,omitempty"`
 	Receipts               string              `json:"receipts,omitempty"`
+}
+
+// TaskMetadata returns the recorded caller facts, or nil. The field is a
+// pointer, like Needs, so Manifest stays comparable.
+func (m Manifest) TaskMetadata() map[string]string {
+	if m.Metadata == nil {
+		return nil
+	}
+	return *m.Metadata
 }
 
 // GitFacts are non-secret observations captured for recovery and cleanup
@@ -213,6 +223,9 @@ func (e Envelope) DecodeManifest() (Manifest, error) {
 	}
 	if err := json.Unmarshal(e.Data, &manifest); err != nil {
 		return Manifest{}, malformedError("Malformed manifest payload", "Inspect and repair the manifest record")
+	}
+	if validateMetadataShape(manifest.TaskMetadata()) != nil {
+		return Manifest{}, malformedError("Manifest contains invalid metadata", "Inspect and repair the manifest record")
 	}
 	if manifest.Provenance == ProvenanceExternal {
 		if manifest.Revision == 0 || validateCallerID(manifest.CallerID) != nil {

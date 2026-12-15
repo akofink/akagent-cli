@@ -22,6 +22,7 @@ Legacy manifests, archives, event histories, credential metadata, and storage sc
 - The store owns restrictive paths, envelopes, atomic manifest replacement, append-only events, locks, archives, and store recovery.
 - External tools and skills own host observations, process lifecycle, Git and worktree operations, credentials, provider interpretation, cleanup, and delivery.
 - The core accepts redaction-safe caller facts and preserves uncertainty without inferring success.
+- Task metadata, including `route.*` model-routing facts, is stored and shown without interpretation.
 - Credential values, prompt content, provider session content, terminal output, and secret arguments never enter records, output, logs, or diagnostics.
 
 ## Recovery and compatibility

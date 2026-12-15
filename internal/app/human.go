@@ -99,6 +99,9 @@ func appendTaskFields(output *strings.Builder, indent string, task taskView) {
 	if task.ExternalCompletion != nil {
 		appendExternalCompletionFields(output, indent, task.ExternalCompletion)
 	}
+	if len(task.Metadata) > 0 {
+		appendStringMapFields(output, indent, "metadata", task.Metadata)
+	}
 }
 
 func appendResourceFields(output *strings.Builder, indent string, resource resourceListItem) {
