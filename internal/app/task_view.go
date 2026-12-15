@@ -245,6 +245,7 @@ type taskView struct {
 	PromptReference        string                  `json:"prompt_reference,omitempty"`
 	WorkingContext         string                  `json:"working_context,omitempty"`
 	Execution              string                  `json:"execution,omitempty"`
+	Metadata               map[string]string       `json:"metadata,omitempty"`
 }
 
 type taskListView struct {
@@ -415,7 +416,7 @@ func view(id string, manifest store.Manifest) taskView {
 	if manifest.Provenance == store.ProvenanceExternal && manifest.ExternalCompletion != nil {
 		taskStatus = "finished"
 	}
-	result := taskView{Parent: manifest.Parent, FoundFrom: manifest.FoundFrom, ID: id, Provenance: manifest.Provenance, CallerID: manifest.CallerID, Revision: manifest.Revision, ExternalCompletion: viewExternalCompletion(manifest.ExternalCompletion), Title: manifest.Title, Status: taskStatus, Worker: manifest.Worker, Branch: manifest.Branch, BaseRevision: manifest.BaseRevision, WorktreePath: manifest.WorktreePath, Condition: manifest.Condition, Reason: manifest.Reason, Activity: manifest.Activity, Result: manifest.Result, Committed: manifest.Committed, Dirty: manifest.Dirty, Untracked: manifest.Untracked, RecoveryDebt: manifest.RecoveryDebt, Warnings: manifest.Warnings, ArchiveState: taskState(manifest.ArchiveState), CleanupState: taskState(manifest.CleanupState), WorktreeCleanupState: taskState(manifest.WorktreeCleanupState), CredentialCleanupState: taskState(manifest.CredentialCleanupState), CleanupDebt: manifest.CleanupDebt}
+	result := taskView{Metadata: manifest.TaskMetadata(), Parent: manifest.Parent, FoundFrom: manifest.FoundFrom, ID: id, Provenance: manifest.Provenance, CallerID: manifest.CallerID, Revision: manifest.Revision, ExternalCompletion: viewExternalCompletion(manifest.ExternalCompletion), Title: manifest.Title, Status: taskStatus, Worker: manifest.Worker, Branch: manifest.Branch, BaseRevision: manifest.BaseRevision, WorktreePath: manifest.WorktreePath, Condition: manifest.Condition, Reason: manifest.Reason, Activity: manifest.Activity, Result: manifest.Result, Committed: manifest.Committed, Dirty: manifest.Dirty, Untracked: manifest.Untracked, RecoveryDebt: manifest.RecoveryDebt, Warnings: manifest.Warnings, ArchiveState: taskState(manifest.ArchiveState), CleanupState: taskState(manifest.CleanupState), WorktreeCleanupState: taskState(manifest.WorktreeCleanupState), CredentialCleanupState: taskState(manifest.CredentialCleanupState), CleanupDebt: manifest.CleanupDebt}
 	if manifest.Needs != nil {
 		result.Needs = *manifest.Needs
 	}

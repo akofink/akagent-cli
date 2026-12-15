@@ -15,7 +15,7 @@ Stdout uses TOON for data and structured errors. `task list` and `task inspect` 
 ```text
 akagent id generate
 akagent repository <register|list|inspect|update|unregister>
-akagent task create --title <title> [--task-id <id>] [--repository <name>] [--branch <branch>] [--base <revision>] [--worktree <path>] [--parent <id>] [--needs <id>]... [--found-from <id>] [--require <credential>] [--optional <credential>]
+akagent task create --title <title> [--task-id <id>] [--repository <name>] [--branch <branch>] [--base <revision>] [--worktree <path>] [--parent <id>] [--needs <id>]... [--found-from <id>] [--require <credential>] [--optional <credential>] [--metadata <key=value>]...
 akagent task begin <task-id> --title <title> --execution-id <id> --command <label> [--host <hostname>] [--tmux-pane <pane>]
 akagent task deliver <task-id> <execution-id> --contract <name> --result <succeeded|failed> --summary <text> --verified
 akagent task external create <task-id> --title <title> --caller-id <id> --operation-id <id>
@@ -112,7 +112,8 @@ A repository value also creates a durable `legacy` resource snapshot without ins
 `--require` and `--optional` store opaque historical credential IDs and never resolve, validate, or print credential values.
 
 ```text
-akagent task create --title <title> [--task-id <id>] [--repository <name>] [--branch <branch>] [--base <revision>] [--worktree <path>] [--parent <id>] [--needs <id>]... [--found-from <id>]
+akagent task create --title <title> [--task-id <id>] [--repository <name>] [--branch <branch>] [--base <revision>] [--worktree <path>] [--parent <id>] [--needs <id>]... [--found-from <id>] [--metadata <key=value>]...
+akagent task update <task-id> --metadata <key=value> [--metadata <key=value>]...
 akagent task resource create <task-id> --repository <name> [--resource-id <id>] [--branch <branch>] [--base <revision>] [--head <revision>] [--worktree <path>] [--metadata <key=value>] [--external-url <https-url>]
 akagent task resource list <task-id>
 akagent task resource inspect <task-id> [<resource-id>]
@@ -124,6 +125,32 @@ Resource creation records repository identity, branch, base, head, worktree refe
 It does not resolve a repository registration or change the filesystem.
 Resource Git facts are caller-declared or historical.
 A resource archive contains the durable resource and event history without terminal capture or Git inspection.
+
+## Task metadata and route facts
+
+Repeatable `--metadata <key=value>` on `task create` records caller facts on the task itself. `task update` adds facts later and replaces the value of a key already recorded. A task holds at most 64 entries. Keys are at most 256 bytes and values at most 4096 bytes, each a single line. A key that names a credential, or a key or value shaped like a well-known one, is refused without being repeated in the error. This screen is a guard against mistakes, not a secret scanner.
+
+Every task view, including `task inspect` and `task list`, shows a `metadata` object when the task has entries and omits it otherwise. A finished task still accepts facts. An archived or externally completed task refuses changes. Replaying `task create` for an existing task may repeat or omit its facts but cannot add or change one. An update that changes a value records a `metadata` event, which does not keep the previous value.
+
+The core stores and returns metadata without interpreting it. A dispatcher that records why a task got its model uses these keys by convention:
+
+| Key | Caller's meaning |
+| --- | --- |
+| `route.level_asked` | Capability level the dispatcher asked for |
+| `route.level_served` | Level that actually served the task, when different after a fallback |
+| `route.rule` | Rule that chose the level |
+| `route.model` | Model the caller started |
+| `route.effort` | Reasoning effort the caller started |
+| `route.reason` | Short non-secret explanation |
+
+`akagent` does not validate their values, require any of them, or choose a model or provider.
+
+```bash
+akagent task create --title "Fix login" --task-id fix-login \
+  --metadata route.level_asked=hard --metadata route.model=example-model
+akagent task update fix-login --metadata route.level_served=normal \
+  --metadata "route.reason=no hard model could serve"
+```
 
 ## Explicit external records
 

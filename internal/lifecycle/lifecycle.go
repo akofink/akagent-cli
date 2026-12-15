@@ -102,6 +102,7 @@ type CreateRequest struct {
 	WorktreePath string
 	Requirements []string
 	Optional     []string
+	Metadata     map[string]string
 }
 
 type ResourceRequest struct {

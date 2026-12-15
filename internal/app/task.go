@@ -15,7 +15,7 @@ import (
 
 var taskSubcommands = []string{
 	"begin", "deliver", "repair", "create", "external", "checkpoint", "resource", "execution",
-	"disposition", "list", "inspect", "events", "check", "publish", "finish", "archive", "reconcile",
+	"disposition", "update", "list", "inspect", "events", "check", "publish", "finish", "archive", "reconcile",
 }
 
 type taskEventsView struct {
@@ -76,7 +76,7 @@ func taskCommand(args []string, stdout io.Writer) int {
 	case "create":
 		request, ok := parseCreate(args[1:])
 		if !ok {
-			return writeError(stdout, "usage", "Usage: akagent task create --title <title> [--task-id <id>] [--repository <name>] [--branch <branch>] [--base <revision>] [--worktree <path>] [--parent <id>] [--needs <id>]... [--found-from <id>] [--require <credential>] [--optional <credential>]", false, "Create the task, then add resources with `akagent task resource create`")
+			return writeError(stdout, "usage", "Usage: akagent task create --title <title> [--task-id <id>] [--repository <name>] [--branch <branch>] [--base <revision>] [--worktree <path>] [--parent <id>] [--needs <id>]... [--found-from <id>] [--require <credential>] [--optional <credential>] [--metadata <key=value>]...", false, "Create the task, then add resources with `akagent task resource create`")
 		}
 		if request.ID == "" {
 			id, idErr := uuid.NewV7()
@@ -90,6 +90,16 @@ func taskCommand(args []string, stdout io.Writer) int {
 			return lifecycleError(stdout, err)
 		}
 		return write(stdout, taskDetailView{Task: view(request.ID, result.Manifest)})
+	case "update":
+		metadata, ok := parseTaskUpdate(args[1:])
+		if !ok {
+			return writeError(stdout, "usage", "Usage: akagent task update <task-id> --metadata <key=value> [--metadata <key=value>]...", false, "Record non-secret caller facts on the task")
+		}
+		manifest, err := manager.UpdateTaskMetadata(args[1], metadata)
+		if err != nil {
+			return lifecycleError(stdout, err)
+		}
+		return write(stdout, taskDetailView{Task: view(args[1], manifest)})
 	case "disposition":
 		if len(args) < 4 {
 			return writeError(stdout, "usage", "Usage: akagent task disposition <task-id> <in-flight|deferred|terminal> --reason <reason> [--expected-revision <revision>]", false, "Set record-only work disposition without changing process or Git state")
@@ -495,11 +505,41 @@ func parseCreate(args []string) (lifecycle.CreateRequest, bool) {
 			request.Requirements = append(request.Requirements, value)
 		case "--optional":
 			request.Optional = append(request.Optional, value)
+		case "--metadata":
+			if !addMetadata(&request.Metadata, value) {
+				return request, false
+			}
 		default:
 			return request, false
 		}
 	}
 	return request, request.Title != ""
+}
+
+// parseTaskUpdate reads `<task-id> --metadata <key=value>...`.
+func parseTaskUpdate(args []string) (map[string]string, bool) {
+	if len(args) < 3 || len(args)%2 == 0 {
+		return nil, false
+	}
+	var metadata map[string]string
+	for index := 1; index < len(args); index += 2 {
+		if args[index] != "--metadata" || !addMetadata(&metadata, args[index+1]) {
+			return nil, false
+		}
+	}
+	return metadata, true
+}
+
+func addMetadata(metadata *map[string]string, argument string) bool {
+	key, value, found := strings.Cut(argument, "=")
+	if !found || key == "" || value == "" {
+		return false
+	}
+	if *metadata == nil {
+		*metadata = map[string]string{}
+	}
+	(*metadata)[key] = value
+	return true
 }
 
 func parseDisposition(args []string) (lifecycle.WorkDisposition, string, *uint64, bool) {

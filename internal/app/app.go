@@ -66,6 +66,7 @@ func Run(args []string, stdout io.Writer) int {
 				"task checkpoint <write|inspect> <task-id> ...",
 				"task disposition <task-id> <in-flight|deferred|terminal> --reason <reason> [--expected-revision <revision>]",
 				"task list [keyword] [--view <in-flight|attention|maintenance|deferred|history>] [--all] [--format <toon|human|json>]",
+				"task update <task-id> --metadata <key=value>...",
 				"task events <task-id>",
 				"message send --to <recipient> --from <sender> --text <message> --id <message-id> [--reply-to <message-id>] [--artifact <reference>] [--format <toon|json>]",
 				"message listen --inbox <recipient> [--limit <1..100>] [--wait <0..5m>] [--format <toon|json>]",

@@ -107,6 +107,9 @@ func (m *Manager) CreateRecord(request CreateRequest) (StartResult, error) {
 			}
 		}
 	}
+	if err := store.ValidateTaskMetadata(request.Metadata); err != nil {
+		return StartResult{}, err
+	}
 	request.Requirements = unique(request.Requirements)
 	manifest := store.Manifest{
 		Title: request.Title, Parent: request.Parent, FoundFrom: request.FoundFrom, Worker: "local", Repository: request.Repository,
@@ -117,12 +120,16 @@ func (m *Manager) CreateRecord(request CreateRequest) (StartResult, error) {
 	if len(request.Needs) > 0 {
 		manifest.Needs = &request.Needs
 	}
+	if len(request.Metadata) > 0 {
+		metadata := cloneMetadata(request.Metadata)
+		manifest.Metadata = &metadata
+	}
 	created, existing, err := m.Store.CreateManifest(request.ID, manifest)
 	if err != nil {
 		return StartResult{}, err
 	}
 	if !created {
-		if existing.Parent != manifest.Parent || existing.FoundFrom != manifest.FoundFrom || !reflect.DeepEqual(existing.Needs, manifest.Needs) || existing.Title != manifest.Title || existing.Worker != manifest.Worker || existing.Repository != manifest.Repository || existing.Branch != manifest.Branch || existing.BaseRevision != manifest.BaseRevision || existing.WorktreePath != manifest.WorktreePath || existing.Requirements != manifest.Requirements {
+		if !containsMetadata(existing.TaskMetadata(), request.Metadata) || existing.Parent != manifest.Parent || existing.FoundFrom != manifest.FoundFrom || !reflect.DeepEqual(existing.Needs, manifest.Needs) || existing.Title != manifest.Title || existing.Worker != manifest.Worker || existing.Repository != manifest.Repository || existing.Branch != manifest.Branch || existing.BaseRevision != manifest.BaseRevision || existing.WorktreePath != manifest.WorktreePath || existing.Requirements != manifest.Requirements {
 			return StartResult{}, &store.Error{Kind: store.KindConflict, Message: "task inputs conflict with the existing task"}
 		}
 		return StartResult{Manifest: existing}, nil
@@ -152,6 +159,58 @@ func (m *Manager) CreateRecord(request CreateRequest) (StartResult, error) {
 		return StartResult{}, err
 	}
 	return StartResult{Manifest: manifest, Created: true}, nil
+}
+
+func containsMetadata(current, wanted map[string]string) bool {
+	for key, value := range wanted {
+		if stored, ok := current[key]; !ok || stored != value {
+			return false
+		}
+	}
+	return true
+}
+
+// UpdateTaskMetadata adds caller facts to a task, replacing the value of a key
+// already recorded. A finished task still accepts facts, so a caller can note
+// why it escalated; an archived or externally completed record does not.
+func (m *Manager) UpdateTaskMetadata(id string, metadata map[string]string) (store.Manifest, error) {
+	if len(metadata) == 0 {
+		return store.Manifest{}, validationError("task metadata is required")
+	}
+	if err := store.ValidateTaskMetadata(metadata); err != nil {
+		return store.Manifest{}, err
+	}
+	changed := false
+	manifest, err := m.Store.UpdateManifest(id, func(manifest *store.Manifest) error {
+		if containsMetadata(manifest.TaskMetadata(), metadata) {
+			return nil
+		}
+		if manifest.ExternalCompletion != nil || (manifest.ArchiveState != "" && manifest.ArchiveState != "none") {
+			return &store.Error{Kind: store.KindConflict, Message: fmt.Sprintf("task %s is terminal and immutable", id), Recovery: "Record the fact on a new task"}
+		}
+		merged := cloneMetadata(manifest.TaskMetadata())
+		if merged == nil {
+			merged = map[string]string{}
+		}
+		for key, value := range metadata {
+			merged[key] = value
+		}
+		// The entry bound applies to the merged record, not one call.
+		if err := store.ValidateTaskMetadata(merged); err != nil {
+			return err
+		}
+		manifest.Metadata, changed = &merged, true
+		return nil
+	})
+	if err != nil {
+		return store.Manifest{}, err
+	}
+	if changed {
+		if _, err := m.Store.AppendEvent(id, store.Event{Operation: "metadata", Outcome: "updated"}); err != nil {
+			return store.Manifest{}, err
+		}
+	}
+	return manifest, nil
 }
 
 // UpdateRepositoryRecord updates repository metadata without checking or

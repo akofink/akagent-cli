@@ -32,6 +32,8 @@ Use the returned IDs for later commands.
 Do not create a duplicate record when an adopted record already exists.
 Repository registration is optional metadata and does not validate or mutate a checkout.
 
+To record why a task got its model, pass non-secret `route.*` facts with repeatable `--metadata <key=value>` on `task create`, and add later facts such as an escalation with `akagent task update <task-id> --metadata <key=value>`. The keys are caller conventions that `akagent` never interprets: `route.level_asked`, `route.level_served`, `route.rule`, `route.model`, `route.effort`, and `route.reason`.
+
 ## Establish executions
 
 Record an execution when you need to identify an attempt. External tools launch and manage the process.

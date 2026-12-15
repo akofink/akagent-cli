@@ -21,7 +21,7 @@ Capabilities describe retained record operations, including local messaging, not
 
 | Record | Fields |
 | --- | --- |
-| Task | Immutable ID, title, condition, result, events, observations, checkpoints, disposition, resources, and executions |
+| Task | Immutable ID, title, caller metadata, condition, result, events, observations, checkpoints, disposition, resources, and executions |
 | Resource | Repository, branch, base and head revisions, worktree, Git facts, recovery debt, archive state, delivery metadata, and historical credential metadata |
 | Execution | Target, command metadata, optional resource ID, lifecycle facts, observations, recovery state, and session references |
 
@@ -82,6 +82,7 @@ Terminal records are never reopened; a terminal-mutation conflict says so instea
 akagent id generate
 akagent repository <register|list|inspect|update|unregister>
 akagent task create ...
+akagent task update <task-id> --metadata <key=value>...
 akagent task external <create|finish|resource|execution|archive> ...
 akagent task checkpoint <write|inspect> ...
 akagent task disposition ...
@@ -146,6 +147,7 @@ The migration preserves historical IDs and Git and session facts without implici
 Missing processes never reactivate or complete work.
 
 Adding optional observation metadata is compatible.
+The optional task `metadata` object is additive: it is absent from tasks without entries. An older binary that rewrites a manifest drops it. See [task metadata](task-cli.md#task-metadata-and-route-facts).
 External records use the existing schema-1 readable envelopes and add no host-side effects.
 Changing lifecycle meanings or removing record fields requires a later breaking protocol version.
 
