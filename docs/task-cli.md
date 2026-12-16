@@ -27,6 +27,9 @@ akagent task list [keyword] [--view <in-flight|attention|maintenance|deferred|hi
 akagent task inspect <task-id|keyword> [--format <toon|human|json>]
 akagent task events <task-id>
 akagent task check <task-id|keyword|--all> [--offline] [--format <toon|json>]
+akagent task cleanup add <task-id> (--pid <pid> | -- <command> [argument]...)
+akagent task cleanup list <task-id>
+akagent task cleanup run <task-id>
 akagent task stalled [--idle <duration>] [--format <toon|json>]
 akagent task publish <task-id> --condition <condition> [--reason <reason>] [--activity <activity>]
 akagent task finish <task-id> <succeeded|failed> <result>
@@ -270,6 +273,23 @@ Legacy unfinished and stopped tasks use explicit store-only migration or adoptio
 Task and resource IDs and historical Git and session facts are preserved.
 The core does not create duplicate tasks or worktrees and does not reactivate work implicitly.
 Legacy manifests, archives, events, credential metadata, and storage schema version `1` remain readable.
+
+## Cleanup at close
+
+A task can register what undoes something it started, when it starts it. `task deliver` and `task finish` run the registered steps after the close is recorded, newest first, and report them in a `cleanup` section.
+
+```sh
+akagent task cleanup add fix-login -- rm -rf "$PWD/.cache/fix-login"
+akagent task cleanup add fix-login --pid 4242
+```
+
+- A command is an argument vector, run without a shell in the directory where it was registered, with its output discarded and a one-minute timeout. It fails without running if that directory is gone.
+- `--pid` records the process start time and sends `SIGTERM` at close only if the same process is still running, so a reused PID is never signalled. Prefer it to registering `kill <pid>`.
+- A step that fails does not undo or fail the close. It stays `failed` until `akagent task cleanup run <task-id>`, which retries unfinished steps and exits 1 if any fail. Finished steps do not run again. Write steps so that a repeated run is harmless.
+- A step runs only on the host that registered it. Steps cannot be added to a closed task.
+- Commands are stored and shown as written. Keep credentials out of them.
+
+When a recorded worktree of the task still exists, the same report lists up to 20 processes with a working directory or open file under it (`holders`, from `lsof`), leaving out `akagent` and its ancestors. The list is information only: `akagent` never signals a process it found this way.
 
 ## Inventory and delivery
 

@@ -72,6 +72,8 @@ akagent task execution session add <task-id> <execution-id> \
 ```
 
 The core stores the reference but never opens or parses provider-owned state.
+When the task starts something that will outlive it, register what undoes it: `akagent task cleanup add <task-id> --pid <pid>` for a process, or `akagent task cleanup add <task-id> -- <command>` for anything else. `task deliver` and `task finish` run the steps and report them with any processes still holding the task's worktree. Retry a failed step with `akagent task cleanup run <task-id>`; never kill a listed holder you do not own.
+
 Record the delivery URL after using external forge tooling.
 The URL is a lookup hint. Use `task check` for PR and check state. Keep delivery state out of resource metadata.
 

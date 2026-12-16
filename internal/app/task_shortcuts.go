@@ -88,7 +88,7 @@ func taskBegin(args []string, stdout io.Writer, manager *lifecycle.Manager) int 
 	return write(stdout, detail)
 }
 
-func taskDeliver(args []string, stdout io.Writer, manager *lifecycle.Manager) int {
+func taskDeliver(args []string, stdout io.Writer, state *store.Store, manager *lifecycle.Manager) int {
 	if len(args) < 3 {
 		return writeError(stdout, "usage", deliverUsage, false, "Verify delivery independently before declaring completion")
 	}
@@ -153,6 +153,7 @@ func taskDeliver(args []string, stdout io.Writer, manager *lifecycle.Manager) in
 	if err != nil {
 		return lifecycleError(stdout, err)
 	}
+	detail.Cleanup = closeTaskCleanup(state, manager, id)
 	return write(stdout, detail)
 }
 

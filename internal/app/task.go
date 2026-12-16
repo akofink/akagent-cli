@@ -15,7 +15,7 @@ import (
 
 var taskSubcommands = []string{
 	"begin", "deliver", "repair", "create", "external", "checkpoint", "resource", "execution",
-	"disposition", "update", "list", "inspect", "events", "check", "stalled", "publish", "finish", "archive", "reconcile",
+	"disposition", "update", "cleanup", "list", "inspect", "events", "check", "stalled", "publish", "finish", "archive", "reconcile",
 }
 
 type taskEventsView struct {
@@ -59,6 +59,8 @@ func taskCommand(args []string, stdout io.Writer) int {
 	switch args[0] {
 	case "check":
 		return taskCheckCommand(args[1:], stdout, state, manager)
+	case "cleanup":
+		return taskCleanupCommand(args[1:], stdout, state, manager)
 	case "stalled":
 		return taskStalledCommand(args[1:], stdout, state, manager)
 	case "repair":
@@ -66,7 +68,7 @@ func taskCommand(args []string, stdout io.Writer) int {
 	case "begin":
 		return taskBegin(args[1:], stdout, manager)
 	case "deliver":
-		return taskDeliver(args[1:], stdout, manager)
+		return taskDeliver(args[1:], stdout, state, manager)
 	case "external":
 		return taskExternalCommand(args[1:], stdout, manager)
 	case "checkpoint":
@@ -253,7 +255,7 @@ func taskCommand(args []string, stdout io.Writer) int {
 		if err != nil {
 			return lifecycleError(stdout, err)
 		}
-		return write(stdout, taskDetailView{Task: view(args[1], manifest)})
+		return write(stdout, taskDetailView{Task: view(args[1], manifest), Cleanup: closeTaskCleanup(state, manager, args[1])})
 	case "archive":
 		if len(args) != 2 {
 			return writeError(stdout, "usage", "Usage: akagent task archive <task-id>", false, "Run `akagent task list`")
