@@ -16,7 +16,7 @@ type Backend interface {
 	List() (operator.ListResult, error)
 	Answer(operator.AnswerInput) error
 	AckFYI(sender string) (int, error)
-	Dismiss(id string) error
+	Dismiss(id string, revision uint64) error
 	Send(operator.SendInput) (operator.SendResult, error)
 	// Threads lists conversations (ingesting new incoming messages first).
 	Threads() (operator.ThreadList, error)
@@ -72,12 +72,12 @@ func (b ServiceBackend) AckFYI(sender string) (int, error) {
 	return res.Acked, err
 }
 
-func (b ServiceBackend) Dismiss(id string) error {
+func (b ServiceBackend) Dismiss(id string, revision uint64) error {
 	svc, err := b.Open()
 	if err != nil {
 		return err
 	}
-	_, err = svc.Dismiss(id, "")
+	_, err = svc.DismissRevision(id, "", &revision)
 	return err
 }
 
@@ -284,6 +284,16 @@ func (s *Session) mutate(e Effect) {
 	switch e.Kind {
 	case EffAnswer:
 		if err := s.B.Answer(e.Answer); err != nil {
+			// A card refusal leaves the ask open and on screen, and the line
+			// fits an 80 column footer.
+			switch {
+			case operator.IsCardChanged(err):
+				s.M.Message = "not answered: card changed; sender must revise it, or x dismisses"
+				return
+			case operator.IsCardUnreadable(err):
+				s.M.Message = "not answered: card unreadable; sender must revise it, or x dismisses"
+				return
+			}
 			s.M.Done("error: " + errText(err))
 			return
 		}
@@ -296,7 +306,7 @@ func (s *Session) mutate(e Effect) {
 		}
 		s.M.Done(fmt.Sprintf("acknowledged %d notices", n))
 	case EffDismiss:
-		if err := s.B.Dismiss(e.ID); err != nil {
+		if err := s.B.Dismiss(e.ID, e.Revision); err != nil {
 			s.M.Done("error: " + errText(err))
 			return
 		}

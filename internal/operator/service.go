@@ -121,7 +121,7 @@ func (s *Service) Ask(in AskInput) (AskResult, error) {
 	if len(open) >= MaxOpenPerSender {
 		return AskResult{}, &Error{Category: "ask_cap_reached", Message: fmt.Sprintf("%s already has %d open asks, the per-sender cap of %d: %s", in.From, len(open), MaxOpenPerSender, strings.Join(open, ", ")), Recovery: "Do not retry. Wait for the operator to answer an open ask, fold this question into one, or fall back to your normal escalation path such as report_up"}
 	}
-	created, _, err := s.Store.CreateMessage(store.Message{ID: id, To: s.Address, From: in.From, Text: text, Artifact: in.Artifact, CreatedAt: s.now()})
+	created, _, err := s.Store.CreateMessage(store.Message{ID: id, To: s.Address, From: in.From, Text: text, Artifact: in.Artifact, CardDigest: recordableCardDigest(in.Artifact), CreatedAt: s.now()})
 	if err != nil {
 		if errors.As(err, &storeErr) && storeErr.Kind == store.KindConflict {
 			result.Status = "already_open"
@@ -175,11 +175,14 @@ func (s *Service) revise(in AskInput, text string) (AskResult, error) {
 			changed = append(changed, key)
 		}
 	}
+	digest := recordableCardDigest(in.Artifact)
 	if old.Artifact != in.Artifact {
 		changed = append(changed, "artifact")
+	} else if old.CardDigest != digest {
+		changed = append(changed, "card")
 	}
 	sort.Strings(changed)
-	revised, err := s.Store.ReviseAskMessage(s.Address, in.Revise, in.From, text, in.Artifact, strings.Join(changed, ","), old.Revision)
+	revised, err := s.Store.ReviseAskMessage(s.Address, in.Revise, in.From, text, in.Artifact, digest, strings.Join(changed, ","), old.Revision)
 	if err != nil {
 		return AskResult{}, err
 	}
@@ -412,6 +415,10 @@ func (s *Service) reap(m store.Message, env Envelope) error {
 	return err
 }
 
+func changedSinceDisplayed() *Error {
+	return &Error{Category: "conflict", Message: "The ask changed since it was displayed", Recovery: "Refresh and review the latest revision"}
+}
+
 // AnswerInput is the operator's reply to one ask.
 type AnswerInput struct {
 	ExpectedRevision *uint64
@@ -441,7 +448,7 @@ func (s *Service) Answer(in AnswerInput) (AnswerResult, error) {
 		return AnswerResult{}, s.alreadyClosed(m)
 	}
 	if in.ExpectedRevision != nil && *in.ExpectedRevision != m.Revision {
-		return AnswerResult{}, &Error{Category: "conflict", Message: "The ask changed since it was displayed", Recovery: "Refresh and review the latest revision"}
+		return AnswerResult{}, changedSinceDisplayed()
 	}
 	if gone, werr := s.closeIfWithdrawn(m); werr != nil {
 		return AnswerResult{}, werr
@@ -464,6 +471,9 @@ func (s *Service) Answer(in AnswerInput) (AnswerResult, error) {
 	}
 	body.Note = in.Note
 	if err := validateAnswer(it, in, &body); err != nil {
+		return AnswerResult{}, err
+	}
+	if err := checkCard(m); err != nil {
 		return AnswerResult{}, err
 	}
 	text, err := answerText(body)
@@ -597,12 +607,22 @@ type DismissResult struct {
 // confirm first because an agent is waiting. An ack-type notice gets no reply.
 // Callers enforce the operator-only guard.
 func (s *Service) Dismiss(id, note string) (DismissResult, error) {
+	return s.DismissRevision(id, note, nil)
+}
+
+// DismissRevision is Dismiss, refused when expected is set and the ask is at
+// another revision. The card file is not checked: closing an ask whose card
+// changed or is gone must stay possible.
+func (s *Service) DismissRevision(id, note string, expected *uint64) (DismissResult, error) {
 	m, err := s.Store.ReadMessage(s.Address, id)
 	if err != nil {
 		return DismissResult{}, err
 	}
 	if m.AckedAt != nil {
 		return DismissResult{}, s.alreadyClosed(m)
+	}
+	if expected != nil && *expected != m.Revision {
+		return DismissResult{}, changedSinceDisplayed()
 	}
 	if gone, werr := s.closeIfWithdrawn(m); werr != nil {
 		return DismissResult{}, werr

@@ -39,3 +39,23 @@ func TestOperatorAskRevision(t *testing.T) {
 		t.Fatal("revised a closed ask")
 	}
 }
+
+func TestOperatorDismissExpectedRevision(t *testing.T) {
+	setupOperatorTest(t)
+	id := jsonOf(t, opAsk(t, "agent:one", "Ship now?"))["id"].(string)
+	if r := runCommand(t, []string{"operator", "ask", "--from", "agent:one", "--revise", id, "--type", "confirm", "--title", "Ship later?"}); r.code != 0 {
+		t.Fatal(r.stdout)
+	}
+	if r := runCommand(t, []string{"operator", "dismiss", id, "--expected-revision", "latest"}); r.code == 0 || !strings.Contains(r.stdout, "non-negative integer") {
+		t.Fatal(r.stdout)
+	}
+	if r := runCommand(t, []string{"operator", "dismiss", id, "--expected-revision", "0"}); r.code == 0 || !strings.Contains(r.stdout, "changed since it was displayed") {
+		t.Fatal(r.stdout)
+	}
+	if opList(t)["open"] != float64(1) {
+		t.Fatal("a refused dismiss closed the ask")
+	}
+	if r := runCommand(t, []string{"operator", "dismiss", id, "--expected-revision", "1"}); r.code != 0 {
+		t.Fatal(r.stdout)
+	}
+}

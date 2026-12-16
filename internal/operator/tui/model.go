@@ -120,12 +120,14 @@ const AddressHint = "letters, digits and . _ : @ + - only, up to 128 characters,
 
 // Effect is one requested side effect.
 type Effect struct {
-	Kind    EffectKind
-	Answer  operator.AnswerInput
-	Sender  string
-	ID      string
-	Summary string
-	Send    operator.SendInput
+	Kind   EffectKind
+	Answer operator.AnswerInput
+	// Revision is the ask revision on screen when a dismiss was requested.
+	Revision uint64
+	Sender   string
+	ID       string
+	Summary  string
+	Send     operator.SendInput
 }
 
 // sentEntry is a message the operator sent this session and where it stands.
@@ -199,6 +201,8 @@ type Model struct {
 	draft       string
 	inputErr    string
 	confirmID   string
+	// confirmRevision is the revision of confirmID when its confirm opened.
+	confirmRevision uint64
 
 	// Threads and the open conversation.
 	Threads      []operator.ThreadSummary
@@ -993,10 +997,10 @@ func (m *Model) dismiss(r row, have bool) {
 	}
 	if r.Item.Blocking {
 		// An agent is waiting on this ask: one extra Enter confirms.
-		m.prevMode, m.Mode, m.confirmID = m.Mode, ModeConfirm, r.Item.ID
+		m.prevMode, m.Mode, m.confirmID, m.confirmRevision = m.Mode, ModeConfirm, r.Item.ID, r.Item.Revision
 		return
 	}
-	m.emit(Effect{Kind: EffDismiss, ID: r.Item.ID})
+	m.emit(Effect{Kind: EffDismiss, ID: r.Item.ID, Revision: r.Item.Revision})
 }
 
 func (m *Model) keyConfirm(k Key) {
@@ -1015,7 +1019,7 @@ func (m *Model) keyConfirm(k Key) {
 	m.confirmID = ""
 	m.Mode = m.prevMode
 	if k.Special == KeyEnter {
-		m.emit(Effect{Kind: EffDismiss, ID: id})
+		m.emit(Effect{Kind: EffDismiss, ID: id, Revision: m.confirmRevision})
 		return
 	}
 	m.Message = "dismiss cancelled"

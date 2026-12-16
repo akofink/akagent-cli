@@ -21,7 +21,7 @@ const (
 	operatorListenersUsage = "Usage: akagent operator listeners [--all] [--format <toon|json>]"
 	operatorListUsage      = "Usage: akagent operator list [--format <toon|json>]"
 	operatorAnswerUsage    = "Usage: akagent operator answer <ask-id> (--choice <key> | --choices <key,key> | --text <answer>) [--note <note>] [--expected-revision <revision>] [--format <toon|json>]"
-	operatorDismissUsage   = "Usage: akagent operator dismiss <ask-id> [--note <note>] [--format <toon|json>]"
+	operatorDismissUsage   = "Usage: akagent operator dismiss <ask-id> [--note <note>] [--expected-revision <revision>] [--format <toon|json>]"
 	operatorSendUsage      = "Usage: akagent operator send --to <address> --text <message> [--reply-to <message-id>] [--id <message-id>] [--thread <thread-id> [--task <task-id>]] [--format <toon|json>]"
 	operatorThreadsUsage   = "Usage: akagent operator threads [--format <toon|json>]"
 	operatorThreadUsage    = "Usage: akagent operator thread <thread-id|name> [--limit <1..500>] [--format <toon|json>]"
@@ -463,6 +463,19 @@ func operatorAgentGuard(stdout io.Writer, what string) (int, bool) {
 	return 0, false
 }
 
+// expectedRevisionFlag parses the optional --expected-revision flag.
+func expectedRevisionFlag(flags operatorFlags) (*uint64, bool) {
+	raw := flags.one("--expected-revision")
+	if raw == "" {
+		return nil, true
+	}
+	revision, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil {
+		return nil, false
+	}
+	return &revision, true
+}
+
 func operatorAnswer(args []string, stdout io.Writer) int {
 	flags, ok := parseOperatorFlags(args, newSpec(1, []string{"--choice", "--choices", "--text", "--note", "--expected-revision"}, nil, nil))
 	if !ok || len(flags.args) != 1 {
@@ -472,13 +485,11 @@ func operatorAnswer(args []string, stdout io.Writer) int {
 		return code
 	}
 	in := operator.AnswerInput{ID: flags.args[0], Choice: flags.one("--choice"), Text: flags.one("--text"), Note: flags.one("--note")}
-	if raw := flags.one("--expected-revision"); raw != "" {
-		revision, err := strconv.ParseUint(raw, 10, 64)
-		if err != nil {
-			return writeError(stdout, "usage", operatorAnswerUsage, false, "Use a non-negative integer for --expected-revision")
-		}
-		in.ExpectedRevision = &revision
+	expected, valid := expectedRevisionFlag(flags)
+	if !valid {
+		return writeError(stdout, "usage", operatorAnswerUsage, false, "Use a non-negative integer for --expected-revision")
 	}
+	in.ExpectedRevision = expected
 	if raw := flags.one("--choices"); raw != "" {
 		in.Choices = strings.Split(raw, ",")
 	}
@@ -503,9 +514,13 @@ type operatorDismissView struct {
 }
 
 func operatorDismiss(args []string, stdout io.Writer) int {
-	flags, ok := parseOperatorFlags(args, newSpec(1, []string{"--note"}, nil, nil))
+	flags, ok := parseOperatorFlags(args, newSpec(1, []string{"--note", "--expected-revision"}, nil, nil))
 	if !ok || len(flags.args) != 1 {
-		return writeError(stdout, "usage", operatorDismissUsage, false, "Provide an ask id; --note is optional")
+		return writeError(stdout, "usage", operatorDismissUsage, false, "Provide an ask id; --note and --expected-revision are optional")
+	}
+	expected, valid := expectedRevisionFlag(flags)
+	if !valid {
+		return writeError(stdout, "usage", operatorDismissUsage, false, "Use a non-negative integer for --expected-revision")
 	}
 	if code, refused := operatorAgentGuard(stdout, "dismiss"); refused {
 		return code
@@ -514,7 +529,7 @@ func operatorDismiss(args []string, stdout io.Writer) int {
 	if err != nil {
 		return operatorError(stdout, err)
 	}
-	res, err := svc.Dismiss(flags.args[0], flags.one("--note"))
+	res, err := svc.DismissRevision(flags.args[0], flags.one("--note"), expected)
 	if err != nil {
 		return operatorError(stdout, err)
 	}

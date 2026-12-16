@@ -40,6 +40,9 @@ type Message struct {
 	AckedBy   string     `json:"acked_by,omitempty"`
 	Revision  uint64     `json:"revision,omitempty"`
 	Changed   string     `json:"changed,omitempty"`
+	// CardDigest fingerprints an ask's local artifact as of its last send or
+	// revision. It is not part of a message's identity for idempotent retries.
+	CardDigest string `json:"card_digest,omitempty"`
 }
 
 type messageEnvelope struct {
@@ -126,7 +129,7 @@ func (s *Store) createMessageGuarded(message Message, ask *Message) (created boo
 }
 
 // ReviseAskMessage atomically replaces an open ask after checking its sender and closure receipts.
-func (s *Store) ReviseAskMessage(inbox, id, from, text, artifact, changed string, expected uint64) (Message, error) {
+func (s *Store) ReviseAskMessage(inbox, id, from, text, artifact, cardDigest, changed string, expected uint64) (Message, error) {
 	var result Message
 	if err := validateMessageID(id); err != nil {
 		return result, err
@@ -157,11 +160,11 @@ func (s *Store) ReviseAskMessage(inbox, id, from, text, artifact, changed string
 				return err
 			}
 		}
-		if current.Text == text && current.Artifact == artifact {
+		if current.Text == text && current.Artifact == artifact && current.CardDigest == cardDigest {
 			result = current
 			return nil
 		}
-		current.Text, current.Artifact, current.Changed = text, artifact, changed
+		current.Text, current.Artifact, current.CardDigest, current.Changed = text, artifact, cardDigest, changed
 		current.Revision++
 		if err := validateMessage(current); err != nil {
 			return err

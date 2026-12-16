@@ -46,7 +46,7 @@ akagent operator [--once] [--refresh <1s..5m>] [--format toon|json]
 akagent operator list [--format toon|json]
 akagent operator withdraw <ask-id> [--from <addr>] [--reason <text>] [--format toon|json]
 akagent operator answer <ask-id> (--choice <key> | --choices <k,k> | --text <answer>) [--note <note>] [--expected-revision <revision>]
-akagent operator dismiss <ask-id> [--note <note>]
+akagent operator dismiss <ask-id> [--note <note>] [--expected-revision <revision>]
 akagent operator send --to <address> --text <message> [--reply-to <id>] [--id <id>] [--thread <id>] [--task <id>]
 akagent operator ack-fyi [--sender <addr>]
 akagent operator threads | thread <id|name> | listeners
@@ -70,7 +70,8 @@ The operator address is `operator:<short hostname>`, for example `operator:akwin
 - Ask ids are `ask-<sender>-<dedupe-key-or-uuid>`, with sender characters outside `A-Za-z0-9._+-` replaced by `-`.
 - `--expires` must be an absolute RFC3339 time with a zone offset. Relative or zoneless times are rejected, because they would change between retries.
 - Retrying with the same `--dedupe` key or `--id` returns `already_open` (or `already_closed` once answered) instead of an error. A new ask after close needs a new key.
-- Revise an open ask with `operator ask --revise <ask-id>` and the complete replacement ask flags, using the original sender. The ask ID stays the same; list and the interactive detail show its revision and the envelope fields changed in the latest revision. An artifact reference is compared as a reference, not file contents; if only the referenced file changes, update `--detail` with a revision summary. Closed, withdrawn, or expired asks cannot be revised. Refresh and review the latest revision before answering.
+- Revise an open ask with `operator ask --revise <ask-id>` and the complete replacement ask flags, using the original sender. The ask ID stays the same; list and the interactive detail show its revision and the fields changed in the latest revision. Closed, withdrawn, or expired asks cannot be revised. Refresh and review the latest revision before answering.
+- When `--artifact` is an absolute path to a readable file, the ask records a digest of that file and, for a `.md` file, of the local files its inline image links show. It is taken when the ask is sent and again when it is revised. After editing the card or a figure, revise the ask with the same flags; a file-only revision shows `changed: card`. Retrying the original ask does not record the edit. See [when the card changed](#when-the-card-changed).
 - Each sender may have 5 open asks. The 6th fails with `ask_cap_reached`, which names the open ids. Wait, merge questions, or use your normal escalation path; do not retry. There is no global cap or rate limit, because refusing asks can stall agents.
 - Secret asks and answers fail with `secret_refused`. Provision credentials out of band in the owning tool's store and ask only for confirmation. Never type a credential into an ask or answer.
 
@@ -91,7 +92,19 @@ Untrusted fields have control, escape, and invisible characters replaced with `?
 | `ack-fyi` | Acknowledges fyi notices, optionally from one `--sender`. |
 | `send` | Writes a plain message from the operator to any inbox. |
 
-Pass the revision shown by `operator list` as `--expected-revision` to refuse a changed ask. An unrevised ask omits the revision; pass `--expected-revision 0` for it. Omitting the flag preserves the older invocation. A stale or closed ask is not answered.
+Pass the revision shown by `operator list` as `--expected-revision` to `answer` or `dismiss` to refuse a changed ask. An unrevised ask omits the revision; pass `--expected-revision 0` for it. Omitting the flag preserves the older invocation. A stale or closed ask is not answered or dismissed. The interactive view always passes the revision on screen.
+
+### When the card changed
+
+`answer` checks the recorded card digest first. A refused answer sends nothing and the ask stays open.
+
+| On disk now | Result |
+| --- | --- |
+| Card and figures unchanged | Answered |
+| Card edited, or a figure edited, added, or removed | Refused with category `card_changed`; the sender revises the ask |
+| Card missing, not a regular file, unreadable, or over 16 MiB | Refused with category `card_unreadable`, because there is nothing to read; the sender revises the ask with a readable card |
+
+`dismiss` never checks the card, so the operator can always close the ask. Asks with no recorded digest are answered without the check: no artifact, a URL or relative reference, a file that was not readable when the ask was sent or revised, and asks stored by an older akagent. This catches accidental edits; it is not protection against tampering.
 
 `answer`, `dismiss`, `send`, and `ack-fyi` are refused with category `refused` when dispatched-agent markers are present: `AKAGENT_TASK_ID`, `AKAGENT_EXECUTION_ID`, or `AGENT_INBOX_MODE=unattended`. This is a guard rail against accidents, not security; any process can unset the markers, and there is no signing or verification. The operator can run from an agent pane with `env -u AKAGENT_TASK_ID -u AKAGENT_EXECUTION_ID akagent operator answer ...`.
 

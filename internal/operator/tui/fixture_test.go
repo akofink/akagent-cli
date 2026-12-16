@@ -70,8 +70,8 @@ func (f *fixture) raw(age time.Duration, from, id, text string) {
 func (f *fixture) Switch() operator.SwitchState         { return f.sw }
 func (f *fixture) Now() time.Time                       { return f.at }
 func (f *fixture) Answer(in operator.AnswerInput) error { _, err := f.svc.Answer(in); return err }
-func (f *fixture) Dismiss(id string) error {
-	_, err := f.svc.Dismiss(id, "")
+func (f *fixture) Dismiss(id string, revision uint64) error {
+	_, err := f.svc.DismissRevision(id, "", &revision)
 	return err
 }
 func (f *fixture) Send(in operator.SendInput) (operator.SendResult, error) {
