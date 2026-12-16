@@ -1,8 +1,10 @@
 package web
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -51,73 +53,122 @@ type drawnCard struct {
 	// Note says why there is no body, when an ask names a file that is not shown.
 	Note   string
 	Digest string
+	// TooLarge is a card that was read and is not shown.
+	TooLarge bool
 }
 
-// siblingName matches a file name with no path in it.
-var siblingName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+const tooLargeNote = "This card is too large to show here. Read it in the terminal with akagent operator: "
+
+// siblingName matches a file name with no path in it, and fileName finds such
+// names in card text.
+var (
+	siblingName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	fileName    = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9._-]*`)
+)
+
+// maxFigureNames bounds how many names in one card are looked up as figures.
+const maxFigureNames = 512
 
 var figureTypes = map[string]string{
 	".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
 }
 
-// drawCard reads and renders the card an ask's artifact names. Files are read
-// only from that card's own folder, and only when the folder is a snapshot
-// under snapshotRoot. Each file is read once, so the digest covers exactly the
-// bytes that were rendered.
-func drawCard(snapshotRoot string, it operator.Item) drawnCard {
+// loadedCard is what an ask's card is made of, read and not yet rendered.
+type loadedCard struct {
+	drawnCard
+	ok      bool
+	source  []byte
+	figures map[string]figure
+}
+
+type figure struct {
+	mime string
+	data []byte
+}
+
+// loadCard reads the card an ask's artifact names, and the figures it can
+// show. Files are read only from that card's own folder, and only when the
+// folder is a snapshot under snapshotRoot. Each file is read once, so the
+// digest covers exactly the bytes that will be rendered, and it is known
+// without rendering them.
+func loadCard(snapshotRoot string, it operator.Item) loadedCard {
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "%q\n", it.Artifact)
-	done := func(c drawnCard) drawnCard {
+	done := func(c loadedCard) loadedCard {
 		c.Digest = hex.EncodeToString(h.Sum(nil))
 		return c
 	}
+	note := func(text string) loadedCard { return done(loadedCard{drawnCard: drawnCard{Note: text}}) }
 	if it.Artifact == "" || it.Malformed {
-		return done(drawnCard{})
+		return done(loadedCard{})
 	}
 	dir, name, ok := snapshotLocation(snapshotRoot, it.Artifact)
 	if !ok {
-		return done(drawnCard{Note: "This ask points to something that is not a card snapshot, so it is not opened here: " + operator.Neutralize(it.Artifact, 400)})
+		return note("This ask points to something that is not a card snapshot, so it is not opened here: " + operator.Neutralize(it.Artifact, 400))
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		h.Write([]byte("unreadable"))
-		return done(drawnCard{Note: "The card file could not be read: " + operator.Neutralize(it.Artifact, 400)})
+		return note("The card file could not be read: " + operator.Neutralize(it.Artifact, 400))
 	}
 	defer func() { _ = root.Close() }()
 	source, err := readBounded(root, name, maxCardFileBytes)
 	if err != nil {
 		h.Write([]byte("unreadable"))
-		return done(drawnCard{Note: "The card file could not be read (" + operator.Neutralize(err.Error(), 200) + "): " + operator.Neutralize(it.Artifact, 400)})
+		return note("The card file could not be read (" + operator.Neutralize(err.Error(), 200) + "): " + operator.Neutralize(it.Artifact, 400))
 	}
 	sum := sha256.Sum256(source)
 	h.Write(sum[:])
-	type figure struct {
-		uri string
-		ok  bool
-	}
-	figures := map[string]figure{}
+	// Every name in the text that could be a figure's, in the order written.
+	figures, seen := map[string]figure{}, map[string]bool{}
 	total := len(source)
-	body := renderMarkdown(string(source), func(dest string) (string, bool) {
-		if f, seen := figures[dest]; seen {
-			return f.uri, f.ok
-		}
-		var f figure
+	for _, match := range fileName.FindAll(source, -1) {
+		dest := string(match)
 		mime, known := figureTypes[strings.ToLower(filepath.Ext(dest))]
-		if known && siblingName.MatchString(dest) && len(figures) < maxFigures {
+		if !known || seen[dest] || len(seen) >= maxFigureNames {
+			continue
+		}
+		seen[dest] = true
+		if len(figures) < maxFigures {
 			if data, ferr := readBounded(root, dest, maxFigureBytes); ferr == nil && total+len(data) <= maxCardTotalBytes && looksLike(mime, data) {
 				total += len(data)
 				fsum := sha256.Sum256(data)
 				_, _ = fmt.Fprintf(h, "%q %x\n", dest, fsum)
-				f = figure{uri: "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), ok: true}
+				figures[dest] = figure{mime: mime, data: data}
+				continue
 			}
 		}
-		if !f.ok {
-			_, _ = fmt.Fprintf(h, "%q unavailable\n", dest)
+		_, _ = fmt.Fprintf(h, "%q unavailable\n", dest)
+	}
+	return done(loadedCard{ok: true, source: source, figures: figures})
+}
+
+// render turns card text into HTML. Tests replace it to see when it runs.
+var render = renderMarkdown
+
+// drawCard loads and renders the card an ask's artifact names.
+func drawCard(snapshotRoot string, it operator.Item) drawnCard {
+	c := loadCard(snapshotRoot, it)
+	if !c.ok {
+		return c.drawnCard
+	}
+	uris := map[string]string{}
+	body, fits := render(string(c.source), func(dest string) (string, bool) {
+		f, ok := c.figures[dest]
+		if !ok {
+			return "", false
 		}
-		figures[dest] = f
-		return f.uri, f.ok
+		if uris[dest] == "" {
+			uris[dest] = "data:" + f.mime + ";base64," + base64.StdEncoding.EncodeToString(f.data)
+		}
+		return uris[dest], true
 	})
-	return done(drawnCard{HTML: body})
+	drawn := drawnCard{HTML: body, Digest: c.Digest}
+	if !fits {
+		drawn.TooLarge = true
+		drawn.Note = tooLargeNote + operator.Neutralize(it.Artifact, 400)
+	}
+	return drawn
 }
 
 // snapshotLocation splits an artifact path into its snapshot folder and file
@@ -170,14 +221,19 @@ func readBounded(root *os.Root, name string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
+// maxCheckReads bounds how many files one card check may open: the card and a
+// file for each image destination it names, however they are spelled.
+const maxCheckReads = 128
+
 // cardReader is how akagent's card check reads files for this page. It holds
 // the check to the same place and caps as drawCard: regular files inside the
 // card's own snapshot folder, reached without a symlink. Anything else is
-// refused unread, which refuses the answer.
+// refused unread, which refuses the answer. A reader serves one check.
 func cardReader(snapshotRoot, artifact string) operator.CardReader {
 	dir, _, snapshot := snapshotLocation(snapshotRoot, artifact)
+	reads := 0
 	return func(path string) ([]byte, error) {
-		if !snapshot {
+		if reads++; !snapshot || reads > maxCheckReads {
 			return nil, operator.ErrCardFileRefused
 		}
 		rel, err := filepath.Rel(dir, path)
@@ -225,10 +281,94 @@ func cardReader(snapshotRoot, artifact string) operator.CardReader {
 }
 
 // looksLike checks that a raster figure's bytes are the type its name says.
-// SVG has no signature; it is only ever loaded as an image.
+// SVG has no signature; it is only ever loaded as an image, and only when it
+// cannot multiply itself.
 func looksLike(mime string, data []byte) bool {
 	if mime == "image/svg+xml" {
-		return true
+		return svgIsBounded(data)
 	}
 	return http.DetectContentType(data) == mime
+}
+
+// maxSVGElements is how many elements one SVG figure may draw once its <use>
+// references are followed.
+const maxSVGElements = 200_000
+
+// svgIsBounded reports whether an SVG draws a bounded number of elements. A
+// <use> draws a copy of another element, so a few nested ones multiply into
+// billions and hang the tab. Text that could hold a <use> and cannot be read
+// as XML here is refused too: the browser might read it differently.
+func svgIsBounded(data []byte) bool {
+	if bytes.IndexByte(data, 0) >= 0 || bytes.Contains(data, []byte("<!ENTITY")) {
+		return false
+	}
+	if !bytes.Contains(data, []byte("use")) {
+		return true
+	}
+	type element struct {
+		children []int
+		href     string
+		size     int // 0 not counted yet, -1 being counted
+	}
+	all := []element{{}} // 0 is the document
+	ids := map[string]int{}
+	open := []int{0}
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return false
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			e, at := element{}, len(all)
+			for _, a := range t.Attr {
+				switch {
+				case a.Name.Local == "id":
+					if _, taken := ids[a.Value]; !taken {
+						ids[a.Value] = at
+					}
+				case a.Name.Local == "href" && t.Name.Local == "use":
+					if ref, local := strings.CutPrefix(strings.TrimSpace(a.Value), "#"); local {
+						if e.href != "" && e.href != ref {
+							return false
+						}
+						e.href = ref
+					}
+				}
+			}
+			all = append(all, e)
+			parent := open[len(open)-1]
+			all[parent].children = append(all[parent].children, at)
+			open = append(open, at)
+		case xml.EndElement:
+			open = open[:len(open)-1]
+		}
+	}
+	var size func(at, depth int) int
+	size = func(at, depth int) int {
+		e := &all[at]
+		if e.size < 0 || depth > 512 {
+			return maxSVGElements + 1 // a reference to itself, or absurdly deep
+		}
+		if e.size > 0 {
+			return e.size
+		}
+		e.size = -1
+		n := 1
+		for _, child := range e.children {
+			if n += size(child, depth+1); n > maxSVGElements {
+				break
+			}
+		}
+		if target, ok := ids[e.href]; ok && e.href != "" && n <= maxSVGElements {
+			n += size(target, depth+1)
+		}
+		e.size = min(n, maxSVGElements+1)
+		return e.size
+	}
+	return size(0, 0) <= maxSVGElements
 }

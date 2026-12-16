@@ -3,9 +3,11 @@ package web
 import (
 	"html"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Card text is written by agents. renderMarkdown is the only place it becomes
@@ -21,50 +23,123 @@ const maxDepth = 12
 // which keeps unclosed delimiters from making rendering quadratic.
 const maxSpan = 4096
 
+// What one card may cost to draw. A card over any of these is not drawn at
+// all, and the page says so: a partly drawn card could end before the sentence
+// that matters.
+const (
+	maxHTMLBytes     = 1 << 20 // markup and text, without figures
+	maxTags          = 40000   // opening and closing
+	maxFigureBytes64 = 4 << 20 // figures as written into the page
+	maxRenderTime    = 2 * time.Second
+)
+
+type tooLarge struct{}
+
 type renderer struct {
 	out strings.Builder
 	// figure returns the data: URL of an image destination, or false.
-	figure func(dest string) (string, bool)
+	figure   func(dest string) (string, bool)
+	figures  int // bytes of out that are data: URLs
+	deadline time.Time
+	steps    int
 }
 
-func renderMarkdown(src string, figure func(dest string) (string, bool)) string {
-	r := &renderer{figure: figure}
+// step is called from every loop whose length the card decides. It ends the
+// rendering once the card has cost too much.
+func (r *renderer) step() {
+	if r.out.Len()-r.figures > maxHTMLBytes || r.figures > maxFigureBytes64 {
+		panic(tooLarge{})
+	}
+	if r.steps++; r.steps%128 == 0 && time.Now().After(r.deadline) {
+		panic(tooLarge{})
+	}
+}
+
+// renderMarkdown returns the card as HTML, or false when it is too large to
+// show.
+func renderMarkdown(src string, figure func(dest string) (string, bool)) (out string, ok bool) {
+	defer func() {
+		if p := recover(); p != nil {
+			if _, over := p.(tooLarge); !over {
+				panic(p)
+			}
+			out, ok = "", false
+		}
+	}()
+	r := &renderer{figure: figure, deadline: time.Now().Add(maxRenderTime)}
 	src = strings.ReplaceAll(strings.ReplaceAll(src, "\r\n", "\n"), "\r", "\n")
 	lines := strings.Split(neutralize(src), "\n")
 	r.blocks(stripFrontMatter(lines), 0)
-	return r.out.String()
+	r.step()
+	out = r.out.String()
+	if strings.Count(out, "<") > maxTags {
+		return "", false
+	}
+	return out, true
 }
 
-var yamlLine = regexp.MustCompile(`^(\s*$|\s*#|\s+\S|\s*-(\s|$)|["']?[A-Za-z_][\w. -]*["']?\s*:(\s|$))`)
+// The front matter operator-cards writes: these keys, and the list of options.
+var (
+	frontMatterKey  = regexp.MustCompile(`^(title:( .*)?|(id|blocking|revision|recommended):( +[^ ]*)? *|(options|recommended):( +\[\])? *)$`)
+	frontMatterItem = regexp.MustCompile(`^ *- +["']?[A-Za-z0-9][A-Za-z0-9._+-]*(=.*)?$`)
+)
 
-// stripFrontMatter drops a leading YAML block. Text between two rules that
-// does not look like YAML is kept: hiding it would hide the card.
+// stripFrontMatter drops a leading block of card front matter. Anything else
+// between two rules is kept: hiding it would hide the card.
 func stripFrontMatter(lines []string) []string {
 	if len(lines) == 0 || strings.TrimRight(lines[0], " \t") != "---" {
 		return lines
 	}
+	list := false
 	for i := 1; i < len(lines); i++ {
-		if end := strings.TrimRight(lines[i], " \t"); end == "---" || end == "..." {
+		switch line := strings.TrimRight(lines[i], " \t"); {
+		case line == "---" || line == "...":
 			return lines[i+1:]
-		}
-		if !yamlLine.MatchString(lines[i]) {
-			break
+		case frontMatterKey.MatchString(line):
+			list = strings.HasSuffix(line, ":") && (line == "options:" || line == "recommended:")
+		case list && frontMatterItem.MatchString(line):
+		default:
+			return lines
 		}
 	}
 	return lines
 }
 
+// tagAttrs is what may follow the name in a recognized tag: "open", or
+// name="value" without spaces. A tag with other words in it is text.
+const tagAttrs = `((?:\s+(?:open|[a-z][a-z-]*=(?:"[^"<>\s]*"|'[^'<>\s]*'|[^"'<>=\s]+)))*)\s*>`
+
 var (
-	fenceOpen   = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
+	fenceOpen   = regexp.MustCompile("^ {0,3}(?:(`{3,})([^`]*)$|(~{3,})(.*)$)")
 	headingLine = regexp.MustCompile(`^ {0,3}(#{1,6})(?:[ \t]+(.*))?$`)
 	listItem    = regexp.MustCompile(`^( *)([-*+]|[0-9]{1,9}[.)])( +|$)`)
 	quoteLine   = regexp.MustCompile(`^ {0,3}> ?`)
 	tableRule   = regexp.MustCompile(`^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$`)
-	detailsOpen = regexp.MustCompile(`(?i)^\s*<details(\s[^<>]*)?>`)
-	detailsTag  = regexp.MustCompile(`(?i)</?details(\s[^<>]*)?>`)
-	summaryPart = regexp.MustCompile(`(?is)^\s*<summary(?:\s[^<>]*)?>(.*?)</summary>`)
+	detailsOpen = regexp.MustCompile(`(?i)^\s*<details` + tagAttrs)
+	detailsTag  = regexp.MustCompile(`(?i)<details` + tagAttrs + `|</details\s*>`)
+	summaryPart = regexp.MustCompile(`(?is)^\s*<summary` + tagAttrs + `(.*?)</summary\s*>`)
 	openAttr    = regexp.MustCompile(`(?i)\sopen(\s|=|$)`)
 )
+
+// fenceMark returns the run of backticks or tildes that opens a code block on
+// this line, and whatever else the line says.
+func fenceMark(line string) (mark, info string) {
+	m := fenceOpen.FindStringSubmatch(line)
+	if m == nil {
+		return "", ""
+	}
+	return m[1] + m[3], strings.TrimSpace(m[2] + m[4])
+}
+
+// languages are the words after a fence opening that only say how to color the
+// code. Anything else there is card text.
+var languages = func() map[string]bool {
+	set := map[string]bool{}
+	for _, l := range strings.Fields("bash c console cpp css csv diff dockerfile go golang html ini java javascript js json jsonc jsx makefile markdown md mermaid patch php plain plaintext powershell py python rb ruby rust rs sh shell sql swift text toml ts tsx txt typescript xml yaml yml zsh") {
+		set[l] = true
+	}
+	return set
+}()
 
 func isRule(line string) bool {
 	s := strings.ReplaceAll(strings.ReplaceAll(line, " ", ""), "\t", "")
@@ -93,6 +168,7 @@ func (r *renderer) blocks(lines []string, depth int) {
 		return
 	}
 	for i := 0; i < len(lines); {
+		r.step()
 		line := lines[i]
 		switch {
 		case isBlank(line):
@@ -154,8 +230,11 @@ func (r *renderer) paragraph(lines []string, wrap bool) {
 }
 
 func (r *renderer) fence(lines []string, i int) int {
-	mark := fenceOpen.FindStringSubmatch(lines[i])[1]
+	mark, info := fenceMark(lines[i])
 	var body []string
+	if info != "" && !languages[strings.ToLower(info)] {
+		body = append(body, info)
+	}
 	for i++; i < len(lines); i++ {
 		s := strings.TrimSpace(lines[i])
 		if len(s) >= len(mark) && strings.Count(s, mark[:1]) == len(s) {
@@ -174,6 +253,7 @@ func (r *renderer) details(lines []string, i, depth int) int {
 	rest := detailsOpen.ReplaceAllString(lines[i], "")
 	level, after := 1, ""
 	for {
+		r.step()
 		end := -1
 		for _, loc := range detailsTag.FindAllStringIndex(rest, -1) {
 			if rest[loc[0]+1] == '/' {
@@ -196,7 +276,7 @@ func (r *renderer) details(lines []string, i, depth int) int {
 		}
 		if fenceOpen.MatchString(lines[i]) {
 			// Tags inside a code block are text.
-			mark := fenceOpen.FindStringSubmatch(lines[i])[1]
+			mark, _ := fenceMark(lines[i])
 			for {
 				inner = append(inner, lines[i])
 				if i++; i >= len(lines) {
@@ -220,7 +300,7 @@ func (r *renderer) details(lines []string, i, depth int) int {
 	body := strings.Join(inner, "\n")
 	if m := summaryPart.FindStringSubmatchIndex(body); m != nil {
 		r.out.WriteString("<summary>")
-		r.inline(strings.Join(strings.Fields(body[m[2]:m[3]]), " "), 0)
+		r.inline(strings.Join(strings.Fields(body[m[4]:m[5]]), " "), 0)
 		r.out.WriteString("</summary>")
 		body = body[m[1]:]
 	} else {
@@ -274,15 +354,16 @@ func (r *renderer) table(lines []string, i int) int {
 			classes = append(classes, "")
 		}
 	}
+	// A row is written with the cells it has. Padding it to the header's width
+	// would make the output rows times columns.
 	row := func(tag string, cells []string) {
+		r.step()
 		r.out.WriteString("<tr>")
-		for n := 0; n < max(len(cells), len(head)); n++ {
-			class, text := "", ""
+		for n, text := range cells {
+			r.step()
+			class := ""
 			if n < len(classes) {
 				class = classes[n]
-			}
-			if n < len(cells) {
-				text = cells[n]
 			}
 			r.out.WriteString("<" + tag + class + ">")
 			r.inline(text, 0)
@@ -318,7 +399,9 @@ func (r *renderer) list(lines []string, i, depth int) int {
 	} else {
 		r.out.WriteString("<ul>")
 	}
+	text := 0 // the next line that is not blank, once it has been looked for
 	for i < len(lines) {
+		r.step()
 		m := listItem.FindStringSubmatch(lines[i])
 		if m == nil || len(m[1]) != indent || isRule(lines[i]) || (m[2][0] >= '0' && m[2][0] <= '9') != ordered {
 			break
@@ -329,12 +412,13 @@ func (r *renderer) list(lines []string, i, depth int) int {
 			l := lines[i]
 			lead := len(l) - len(strings.TrimLeft(l, " "))
 			if isBlank(l) {
-				// A blank line stays in the item only if indented text follows.
-				j := i + 1
-				for j < len(lines) && isBlank(lines[j]) {
-					j++
+				// A blank line stays in the item only if indented text follows. A run
+				// of them is scanned once.
+				if text <= i {
+					for text = i + 1; text < len(lines) && isBlank(lines[text]); text++ {
+					}
 				}
-				if j < len(lines) && len(lines[j])-len(strings.TrimLeft(lines[j], " ")) > indent {
+				if j := text; j < len(lines) && len(lines[j])-len(strings.TrimLeft(lines[j], " ")) > indent {
 					item = append(item, "")
 					continue
 				}
@@ -439,13 +523,19 @@ func linkAt(s string) (text, dest string, n int, ok bool) {
 func (r *renderer) image(alt, dest string) {
 	if r.figure != nil {
 		if uri, ok := r.figure(dest); ok {
-			r.out.WriteString(`<figure><img src="` + html.EscapeString(uri) + `" alt="` + html.EscapeString(alt) + `"></figure>`)
+			src := html.EscapeString(uri)
+			r.figures += len(src)
+			r.out.WriteString(`<figure><img src="` + src + `" alt="` + html.EscapeString(alt) + `"></figure>`)
 			return
 		}
 	}
+	// A destination that is not a file name is words somebody wrote.
 	text := alt
-	if text == "" {
+	switch {
+	case text == "":
 		text = dest
+	case dest != "" && (!siblingName.MatchString(dest) || figureTypes[strings.ToLower(filepath.Ext(dest))] == ""):
+		text += " (" + dest + ")"
 	}
 	r.out.WriteString(`<span class="missing">Figure unavailable: ` + html.EscapeString(text) + `</span>`)
 }
@@ -496,6 +586,7 @@ func (r *renderer) inline(s string, depth int) {
 	// noClose remembers code-span lengths with no closing run ahead.
 	noClose := map[int]bool{}
 	for i := 0; i < len(s); {
+		r.step()
 		c := s[i]
 		switch {
 		case c == '\\' && i+1 < len(s) && isPunct(s[i+1]):
@@ -553,6 +644,9 @@ func (r *renderer) inline(s string, depth int) {
 			if text, dest, n, ok := linkAt(s[i:min(len(s), i+maxSpan)]); ok {
 				flush(i)
 				if href, safe := webLink(dest); safe {
+					if strings.TrimSpace(text) == "" {
+						text = href
+					}
 					r.anchor(href, func() { r.out.WriteString(html.EscapeString(text)) })
 				} else {
 					// Not a web link: show the text and where it claims to go.

@@ -322,6 +322,7 @@ const (
 	whyCardChanged    = "card_changed"
 	whyCardUnreadable = "card_unreadable"
 	whyCardUnchecked  = "card_unchecked"
+	whyCardTooLarge   = "card_too_large"
 	whyConfirm        = "confirm"
 	whyDisabled       = "disabled"
 	whyError          = "error"
@@ -374,8 +375,8 @@ type cardView struct {
 	Default     string            `json:"default"`
 	HTML        string            `json:"html"`
 	Note        string            `json:"note"`
-	// Problem is whyCardChanged, whyCardUnreadable or whyCardUnchecked when an
-	// answer would be refused for the card file.
+	// Problem is whyCardChanged, whyCardUnreadable, whyCardUnchecked or
+	// whyCardTooLarge when an answer would be refused for the card file.
 	Problem string `json:"problem,omitempty"`
 }
 
@@ -451,7 +452,8 @@ func (s *Server) state(shown string) stateView {
 			view.Error, view.Shown = errMessage(lerr), nil
 			return view
 		}
-		view.Shown.Revision, view.Shown.Digest = it.Revision, drawCard(s.snapshotRoot, it).Digest
+		// Polled every second or two: the digest needs the files, not a rendering.
+		view.Shown.Revision, view.Shown.Digest = it.Revision, loadCard(s.snapshotRoot, it).Digest
 	}
 	return view
 }
@@ -526,6 +528,9 @@ func (s *Server) card(id string) cardResponse {
 		if view.Problem == whyCardUnchecked && it.Type == "ack" {
 			view.Problem = ""
 		}
+		if view.Problem == "" && drawn.TooLarge && it.Type != "ack" {
+			view.Problem = whyCardTooLarge
+		}
 	}
 	return cardResponse{Outcome: outcome, Card: view}
 }
@@ -596,25 +601,28 @@ func (s *Server) answer(req request) result {
 	if refused != nil {
 		return *refused
 	}
-	read := cardReader(s.snapshotRoot, it.Artifact)
 	if !it.Malformed {
-		if problem := cardProblem(it.CardProblem(read)); problem != "" {
+		if problem := cardProblem(it.CardProblem(cardReader(s.snapshotRoot, it.Artifact))); problem != "" {
 			return result{Why: problem}
 		}
 	}
 	asDrawn := func() error {
-		if drawCard(s.snapshotRoot, it).Digest != req.Digest {
+		if loadCard(s.snapshotRoot, it).Digest != req.Digest {
 			return errNotAsDrawn
 		}
 		return nil
 	}
-	if asDrawn() != nil {
+	drawn := drawCard(s.snapshotRoot, it)
+	if drawn.Digest != req.Digest {
 		return result{Why: whyChanged}
+	}
+	if drawn.TooLarge {
+		return result{Why: whyCardTooLarge}
 	}
 	if it.Blocking && it.Kind == "approval" && !s.confirmed("answer", req) {
 		return result{Why: whyConfirm, Confirm: s.confirmToken("answer", req)}
 	}
-	_, err := svc.Answer(operator.AnswerInput{ID: req.ID, ExpectedRevision: req.Revision, Choice: req.Choice, Choices: req.Choices, Text: req.Text, Note: req.Note, ReadCard: read, Precheck: asDrawn})
+	_, err := svc.Answer(operator.AnswerInput{ID: req.ID, ExpectedRevision: req.Revision, Choice: req.Choice, Choices: req.Choices, Text: req.Text, Note: req.Note, ReadCard: cardReader(s.snapshotRoot, it.Artifact), Precheck: asDrawn})
 	if err != nil {
 		return failure(svc, req, err)
 	}
@@ -629,7 +637,7 @@ func (s *Server) dismiss(req request) result {
 	if refused != nil {
 		return *refused
 	}
-	if req.Digest != "" && drawCard(s.snapshotRoot, it).Digest != req.Digest {
+	if req.Digest != "" && loadCard(s.snapshotRoot, it).Digest != req.Digest {
 		return result{Why: whyChanged}
 	}
 	if it.Blocking && !s.confirmed("dismiss", req) {

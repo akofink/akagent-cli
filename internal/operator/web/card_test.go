@@ -12,13 +12,14 @@ import (
 	"github.com/akofink/akagent-cli/internal/operator"
 )
 
-func render(src string) string {
-	return renderMarkdown(src, func(dest string) (string, bool) {
+func renderText(src string) string {
+	out, _ := renderMarkdown(src, func(dest string) (string, bool) {
 		if dest == "ok.svg" {
 			return "data:image/svg+xml;base64,AAAA", true
 		}
 		return "", false
 	})
+	return out
 }
 
 func TestMarkdown(t *testing.T) {
@@ -43,7 +44,7 @@ func TestMarkdown(t *testing.T) {
 		{"file link is text", "[notes](file:///etc/hosts)", "<p>notes (file:///etc/hosts)</p>"},
 		{"figure", "![A plan](ok.svg)", `<figure><img src="data:image/svg+xml;base64,AAAA" alt="A plan"></figure>`},
 		{"missing figure", "![A plan](gone.svg)", `<span class="missing">Figure unavailable: A plan</span>`},
-		{"remote image is not loaded", "![pixel](https://evil.example/p.png)", `<span class="missing">Figure unavailable: pixel</span>`},
+		{"remote image is not loaded", "![pixel](https://evil.example/p.png)", `<span class="missing">Figure unavailable: pixel (https://evil.example/p.png)</span>`},
 		{"quote", "> careful\n> now", "<blockquote><p>careful\nnow</p></blockquote>"},
 		{"rule", "a\n\n---\n\nb", "<p>a</p><hr><p>b</p>"},
 		{"list", "- one\n- two\n  continued\n- three", "<ul><li>one</li><li>two\ncontinued</li><li>three</li></ul>"},
@@ -66,7 +67,7 @@ func TestMarkdown(t *testing.T) {
 		{"invisible characters are marked", "pay \u202eno one\x1b[2J", "<p>pay ?no one?[2J</p>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := render(tc.in); got != tc.want {
+			if got := renderText(tc.in); got != tc.want {
 				t.Fatalf("render(%q)\n got %s\nwant %s", tc.in, got, tc.want)
 			}
 		})
@@ -115,7 +116,7 @@ var hostileCards = []string{
 
 func TestCardTextNeverBecomesMarkup(t *testing.T) {
 	for _, src := range hostileCards {
-		onlyAllowedTags(t, src, render(src))
+		onlyAllowedTags(t, src, renderText(src))
 	}
 }
 
@@ -123,7 +124,7 @@ func FuzzCardTextNeverBecomesMarkup(f *testing.F) {
 	for _, src := range hostileCards {
 		f.Add(src)
 	}
-	f.Fuzz(func(t *testing.T, src string) { onlyAllowedTags(t, src, render(src)) })
+	f.Fuzz(func(t *testing.T, src string) { onlyAllowedTags(t, src, renderText(src)) })
 }
 
 func TestRenderingIsBounded(t *testing.T) {
@@ -135,7 +136,7 @@ func TestRenderingIsBounded(t *testing.T) {
 		strings.Repeat("- a\n  ", maxCardFileBytes/6),
 	} {
 		start := time.Now()
-		render(src)
+		renderText(src)
 		if took := time.Since(start); took > 20*time.Second {
 			t.Fatalf("rendering %.20q… took %v", src, took)
 		}
@@ -304,5 +305,305 @@ func TestDigestFollowsWhatIsDrawn(t *testing.T) {
 	}
 	if gone := drawCard(root, item(card)).Digest; gone == edited || gone == first {
 		t.Fatal("a removed figure kept the digest")
+	}
+}
+
+// N4: a line that opens with inline triple backticks is text. CommonMark opens
+// no backtick fence when the info string holds a backtick.
+func TestInlineTripleBackticksAreNotAFence(t *testing.T) {
+	src := "Approve to rotate the logs tonight.\n\n```prod-db``` will be dropped first, and there is no backup.\n\nNothing else changes."
+	want := "<p>Approve to rotate the logs tonight.</p><p><code>prod-db</code> will be dropped first, and there is no backup.</p><p>Nothing else changes.</p>"
+	if got := renderText(src); got != want {
+		t.Fatalf("got %s\nwant %s", got, want)
+	}
+	// The same inside details, whose scanner looks for fences too.
+	inside := renderText("<details>\n<summary>More</summary>\n\n```prod-db``` will be dropped first.\n</details>\nafter")
+	if inside != "<details><summary>More</summary><p><code>prod-db</code> will be dropped first.</p></details><p>after</p>" {
+		t.Fatalf("got %s", inside)
+	}
+}
+
+// N2: a card cannot make the page wait for, or be sent, output out of
+// proportion to what a person can read. The first two are the reviewer's.
+func TestACardCannotBeSlowOrHuge(t *testing.T) {
+	figure := "![a](a.svg)\n\n"
+	for _, tc := range []struct{ name, src string }{
+		{"wide header over empty rows", "Rotate the logs?\n\n" + strings.Repeat("a|", 4500) + "\n|-|\n" + strings.Repeat("|\n", 4500)},
+		{"a blank run inside a list", "- a\n" + strings.Repeat("\n", 126000) + "  b\n"},
+		{"one figure shown thousands of times", strings.Repeat(figure, maxCardFileBytes/len(figure))},
+		{"more elements than a page can lay out", strings.Repeat("*a* ", maxCardFileBytes/4)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			card := f.snapshot("s1", tc.src, map[string]string{"a.svg": figureSVG + strings.Repeat(" ", 8<<10)})
+			start := time.Now()
+			drawn := drawCard(filepath.Join(f.root, "card-snapshots"), item(card))
+			if took := time.Since(start); took > 6*time.Second {
+				t.Errorf("drawing took %v", took)
+			}
+			if len(drawn.HTML) > 6<<20 {
+				t.Errorf("%d bytes of card became %d bytes of HTML", len(tc.src), len(drawn.HTML))
+			}
+			if n := strings.Count(drawn.HTML, "<"); n > 50000 {
+				t.Errorf("%d bytes of card became %d tags", len(tc.src), n)
+			}
+			if drawn.HTML == "" && !strings.Contains(drawn.Note, "too large to show here") {
+				t.Errorf("nothing is shown and the note does not say why: %q", drawn.Note)
+			}
+		})
+	}
+}
+
+// N2: the page polls every second and a half, and a poll only needs the digest.
+func TestPollsDoNotRenderTheCard(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask(f.snapshot("s1", "![a](a.svg)\n\nShip it?\n", map[string]string{"a.svg": figureSVG}), poll("Ship?"))
+	c := f.card(id)
+	renders, real := 0, render
+	render = func(src string, figure func(string) (string, bool)) (string, bool) {
+		renders++
+		return real(src, figure)
+	}
+	t.Cleanup(func() { render = real })
+	for i := 0; i < 5; i++ {
+		if got := f.state(id); got.Shown == nil || got.Shown.Digest != c.Digest {
+			t.Fatalf("the poll's digest is not the drawn card's: %+v", got.Shown)
+		}
+	}
+	if renders != 0 {
+		t.Fatalf("five polls rendered the card %d times", renders)
+	}
+}
+
+// N2: a card that is not shown is not answered from the page. A notice can
+// still be marked read.
+func TestACardTooLargeToShowIsNotAnswered(t *testing.T) {
+	f := newFixture(t)
+	src := strings.Repeat("*a* ", maxCardFileBytes/4)
+	id := f.ask(f.snapshot("s1", src, nil), poll("Ship?"))
+	c := f.card(id)
+	if c.Problem != "card_too_large" || c.HTML != "" || !strings.Contains(c.Note, "too large to show here") {
+		t.Fatalf("problem %q, note %q, %d bytes of HTML", c.Problem, c.Note, len(c.HTML))
+	}
+	if res := f.answer(c, nil); res.OK || res.Why != "card_too_large" {
+		t.Fatalf("an answer to a card that was not shown: %+v", res)
+	}
+	f.untouched(id)
+	if res := f.dismiss(c, nil); !res.OK {
+		t.Fatalf("it could not be dismissed: %+v", res)
+	}
+
+	note := f.ask(f.snapshot("s2", src, nil), operator.Envelope{Type: "ack", Title: "A long report"})
+	n := f.card(note)
+	if n.Problem != "" || !strings.Contains(n.Note, "too large to show here") {
+		t.Fatalf("notice: problem %q, note %q", n.Problem, n.Note)
+	}
+}
+
+// N2: the card check reads each figure a card names. One file named in
+// hundreds of ways is not read hundreds of times.
+func TestTheCardCheckReadsABoundedNumberOfFiles(t *testing.T) {
+	f := newFixture(t)
+	var src strings.Builder
+	for i := 0; i < 300; i++ {
+		src.WriteString("![a](" + strings.Repeat("./", i) + "a.svg)\n")
+	}
+	c := f.card(f.ask(f.snapshot("s1", src.String(), map[string]string{"a.svg": figureSVG}), poll("Ship?")))
+	if c.Problem != whyCardUnchecked {
+		t.Fatalf("problem %q, want the page to stop reading and say it cannot check the card", c.Problem)
+	}
+}
+
+// N4: card text is shown, or it is one of the few things that are markup.
+func TestCardTextIsNotDropped(t *testing.T) {
+	for _, tc := range []struct{ name, src, want string }{
+		{"text after a fence opening", "```DROP the prod database first\nsafe\n```", "DROP the prod database first"},
+		{"text after a tilde fence opening", "~~~ there is no backup\nsafe\n~~~", "there is no backup"},
+		{"one unknown word after a fence opening", "```irreversible\nsafe\n```", "irreversible"},
+		{"a fence opening inside details", "<details>\n\n``` there is no backup\nsafe\n```\n</details>", "there is no backup"},
+		{"a warning between rules at the top", "---\nWarning: the prod database is dropped first\n---\nApprove?", "the prod database is dropped first"},
+		{"a heading between rules at the top", "---\n# This deletes prod\n---\nApprove?", "This deletes prod"},
+		{"bullets between rules at the top", "---\n- there is no backup\n---\nApprove?", "there is no backup"},
+		{"an indented line between rules at the top", "---\n  there is no backup\n---\nApprove?", "there is no backup"},
+		{"an unknown key beside known ones", "---\nid: x\nalso: the bucket is emptied\n---\nApprove?", "the bucket is emptied"},
+		{"words in a details tag", "<details and this deletes prod>\nbody\n</details>", "and this deletes prod"},
+		{"words in a summary tag", "<details>\n<summary and drops the bucket>More</summary>\nbody\n</details>", "and drops the bucket"},
+		{"words in a closing details tag", "<details>\nbody\n</details and the bucket goes>", "and the bucket goes"},
+		{"a link with no label", "Approve [](https://ci.example/drop-prod)", ">https://ci.example/drop-prod<"},
+		{"a link with a blank label", "Approve [  ](https://ci.example/drop-prod)", ">https://ci.example/drop-prod<"},
+		{"words as a figure's destination", "![the plan](this drops prod)", "this drops prod"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := renderText(tc.src); !strings.Contains(got, tc.want) {
+				t.Fatalf("%q is not in\n%s", tc.want, got)
+			}
+		})
+	}
+}
+
+// What a card is allowed to keep out of sight stays out of sight.
+func TestCardMarkupIsStillMarkup(t *testing.T) {
+	for _, tc := range []struct{ name, src, want string }{
+		{"a language", "```bash\nls\n```", "<pre><code>ls</code></pre>"},
+		{"snapshot front matter", "---\nid: inbox-test\ntitle: How was it?\noptions:\n  - clear=It was easy\n  - hard=Something got in the way\nrecommended: clear\nblocking: false\nrevision: 2\n---\nBody", "<p>Body</p>"},
+		{"a note's front matter", "---\nid: done\ntitle: \"Done: all of it\"\noptions: []\nrecommended: null\nblocking: false\nrevision: 1\n---\nBody", "<p>Body</p>"},
+		{"details attributes", "<details class=\"x\" open><summary id='s'>S</summary>b</details>", "<details open><summary>S</summary><p>b</p></details>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := renderText(tc.src); got != tc.want {
+				t.Fatalf("got  %s\nwant %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// lostPieces are what FuzzCardTextIsNotLost builds cards from. Each § becomes a
+// word that must still be on the page.
+var lostPieces = []string{
+	"§", " §", "\n", "\n\n", " ", "  ", "    ", "\t", "\\", "`", "``", "```", "~~~", "*", "**", "_", "__", "~~",
+	"[", "]", "(", ")", "](", "![", "<", ">", "|", "#", "-", "- ", "1. ", "> ", "---", "...", ":",
+	"```§", "``` § §", "~~~§", "```sh", "```§`§`", "**§**", "`§`", "_§_", "~~§~~",
+	"[§](https://a.example/§)", "[§](§)", "[](https://a.example/§)", "[ ](https://a.example/§)",
+	"![§](§)", "![](§)", "![§](https://a.example/§)", "![§](§.txt)",
+	"<https://a.example/§>", "https://a.example/§", "<br>", "<b>§</b>", "<!-- § -->",
+	"<details>", "<details open>", "<details §>", "<details § §>", "</details>", "</details §>",
+	"<summary>", "</summary>", "<summary>§</summary>", "<summary §>", "</summary §>",
+	"---\n", "id: x\n", "options:\n", "  - a\n", "revision: 2\n", "§:", "§: §", "# §", "| § | § |", "|---|", "|-|",
+}
+
+var sentinel = regexp.MustCompile(`w[0-9]+z`)
+
+func buildLostCard(data []byte) string {
+	var b strings.Builder
+	n := 0
+	for _, c := range data {
+		piece := lostPieces[int(c)%len(lostPieces)]
+		for {
+			before, after, found := strings.Cut(piece, "§")
+			b.WriteString(before)
+			if !found {
+				break
+			}
+			n++
+			fmt.Fprintf(&b, "w%dz", n)
+			piece = after
+		}
+	}
+	return b.String()
+}
+
+// Whatever markup a card is made of, the words in it reach the page.
+func FuzzCardTextIsNotLost(f *testing.F) {
+	index := func(pieces ...string) []byte {
+		var out []byte
+		for _, p := range pieces {
+			for i, have := range lostPieces {
+				if have == p {
+					out = append(out, byte(i))
+					break
+				}
+			}
+		}
+		return out
+	}
+	for _, seed := range [][]string{
+		{"§", "\n\n", "```§`§`", " §", "\n\n", "§"},
+		{"``` § §", "\n", "§", "\n", "```", "\n", "§"},
+		{"---\n", "§: §", "\n", "---\n", "§"},
+		{"---\n", "# §", "\n", "---\n", "§"},
+		{"<details § §>", "\n", "§", "\n", "</details §>"},
+		{"<details>", "\n", "<summary §>", "§", "</summary>", "\n", "§", "\n", "</details>"},
+		{"[](https://a.example/§)", " §", "![§](§)", "\n", "| § | § |", "\n", "|-|", "\n", "| § | § |"},
+		{"- ", "§", "\n\n", "  ", "```§", "\n", "> ", "**§**", "~~§~~", "<!-- § -->"},
+	} {
+		f.Add(index(seed...))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 400 {
+			return
+		}
+		src := buildLostCard(data)
+		out, ok := renderMarkdown(src, nil)
+		if !ok {
+			t.Skip("too large to show, which the page says")
+		}
+		for _, word := range sentinel.FindAllString(src, -1) {
+			if !strings.Contains(out, word) {
+				t.Fatalf("%s is not on the page\ncard: %q\nhtml: %s", word, src, out)
+			}
+		}
+	})
+}
+
+// However a card is put together, drawing it takes bounded time and yields
+// bounded output. The card is prefix, then unit repeated up to the file cap,
+// then suffix.
+func FuzzCardRenderingIsBounded(f *testing.F) {
+	for _, unit := range []string{
+		"a|", "|\n", "\n", "[", "![", "<", "*a ", "**a ", "_a ", "~~a ", "`", "`a``", "> ", "- a\n", "- a\n\n", "  - a\n",
+		"1. a\n", "<details>\n", "<details>a</details>", "<details><summary>", "```\n", "~~~\n", "#\n", "---\n",
+		".http://%zz", "http://a ", "[a](", "[a](b)", "![a](a.svg)", "<br>", "\\*", "\"", "&",
+	} {
+		f.Add("", unit, "")
+		f.Add("- a\n", unit, "  b\n")
+		f.Add("a|a\n|-|\n", unit, "")
+		f.Add("<details>\n", unit, "</details>\n")
+	}
+	figure := func(string) (string, bool) { return "data:image/svg+xml;base64," + strings.Repeat("A", 16<<10), true }
+	f.Fuzz(func(t *testing.T, prefix, unit, suffix string) {
+		if unit == "" || len(prefix)+len(unit)+len(suffix) > maxCardFileBytes {
+			return
+		}
+		src := prefix + strings.Repeat(unit, (maxCardFileBytes-len(prefix)-len(suffix))/len(unit)) + suffix
+		start := time.Now()
+		out, ok := renderMarkdown(src, figure)
+		// The renderer stops itself at maxRenderTime; the rest is slack for a
+		// busy machine and the race detector.
+		if took := time.Since(start); took > maxRenderTime+8*time.Second {
+			t.Fatalf("%d bytes took %v (prefix %q, unit %q, suffix %q)", len(src), took, prefix, unit, suffix)
+		}
+		if !ok {
+			if out != "" {
+				t.Fatal("a card that is too large was partly drawn")
+			}
+			return
+		}
+		if len(out) > maxHTMLBytes+maxFigureBytes64+(1<<20) || strings.Count(out, "<") > maxTags {
+			t.Fatalf("%d bytes became %d bytes and %d tags (prefix %q, unit %q, suffix %q)", len(src), len(out), strings.Count(out, "<"), prefix, unit, suffix)
+		}
+	})
+}
+
+// svgBomb is a kilobyte of SVG that draws 8^9 rectangles.
+func svgBomb() string {
+	var b strings.Builder
+	b.WriteString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><defs><g id="l0"><rect width="1" height="1"/></g>`)
+	for i := 1; i <= 9; i++ {
+		fmt.Fprintf(&b, `<g id="l%d">%s</g>`, i, strings.Repeat(fmt.Sprintf(`<use href="#l%d"/>`, i-1), 8))
+	}
+	b.WriteString(`</defs><use href="#l9"/></svg>`)
+	return b.String()
+}
+
+// A figure that uses <use> the ordinary way is drawn; one that multiplies is not.
+func TestSVGFiguresAreBounded(t *testing.T) {
+	ns := `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">`
+	glyphs := ns + `<defs><path id="a" d="M0 0h1"/></defs>` + strings.Repeat(`<use xlink:href="#a"/>`, 3000) + `</svg>`
+	for name, tc := range map[string]struct {
+		svg  string
+		want bool
+	}{
+		"no use":           {figureSVG, true},
+		"glyphs by use":    {glyphs, true},
+		"nested use":       {svgBomb(), false},
+		"nested xlink":     {strings.ReplaceAll(strings.ReplaceAll(svgBomb(), "href=", "xlink:href="), `<svg `, `<svg xmlns:xlink="http://www.w3.org/1999/xlink" `), false},
+		"a use of itself":  {ns + `<g id="a"><use href="#a"/></g></svg>`, false},
+		"entities":         {`<!DOCTYPE svg [<!ENTITY a "b">]>` + figureSVG, false},
+		"use, unparseable": {ns + `<use href="#a">`, false},
+		"UTF-16":           {"\xff\xfe<\x00s\x00v\x00g\x00", false},
+	} {
+		if got := svgIsBounded([]byte(tc.svg)); got != tc.want {
+			t.Errorf("%s: bounded = %v, want %v", name, got, tc.want)
+		}
 	}
 }

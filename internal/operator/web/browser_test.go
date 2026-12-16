@@ -236,20 +236,38 @@ func (b *browser) showing(title string) {
 	b.t.Helper()
 	quoted, _ := json.Marshal(title)
 	b.waitFor("the card "+title, `!document.getElementById('stack').hidden && document.getElementById('title').textContent === `+string(quoted))
-	// Past the page's guard against the Enter that sent the previous card.
-	time.Sleep(450 * time.Millisecond)
+	settleDown()
 }
 
 func (b *browser) says(text string) {
 	b.t.Helper()
 	quoted, _ := json.Marshal(text)
 	b.waitFor("the banner to say "+text, `(`+banner+`).includes(`+string(quoted)+`)`)
+	settleDown()
+}
+
+// settleDown waits past the moment in which the page ignores input because
+// what is on screen has just changed.
+func settleDown() { time.Sleep(450 * time.Millisecond) }
+
+// confirms waits for the confirmation to be up and ready for input.
+func (b *browser) confirms() {
+	b.t.Helper()
+	b.waitFor("the confirm", confirmUp)
+	settleDown()
 }
 
 // openPage serves f and opens its launch address in Chrome.
 func openPage(t *testing.T, f *fixture) *browser {
 	t.Helper()
 	b := startBrowser(t)
+	serve(t, f, b)
+	return b
+}
+
+// serve runs f's server and opens its launch address in b.
+func serve(t *testing.T, f *fixture, b *browser) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -263,7 +281,6 @@ func openPage(t *testing.T, f *fixture) *browser {
 		<-done
 	})
 	b.call("Page.navigate", map[string]any{"url": f.srv.LaunchURL()}, nil)
-	return b
 }
 
 func waitReply(t *testing.T, f *fixture, id, want string) {
@@ -291,7 +308,7 @@ func TestBrowserApprovalNeedsY(t *testing.T) {
 	b.press("1", 0)
 	f.untouched(id)
 	b.press("Enter", 0)
-	b.waitFor("the confirm", `!document.getElementById('confirm').hidden`)
+	b.confirms()
 	f.untouched(id)
 
 	for i := 0; i < 3; i++ {
@@ -306,12 +323,13 @@ func TestBrowserApprovalNeedsY(t *testing.T) {
 
 	b.press("Escape", 0)
 	b.waitFor("the confirm to close", `document.getElementById('confirm').hidden`)
+	settleDown()
 	b.press("y", 0)
 	time.Sleep(400 * time.Millisecond)
 	f.untouched(id)
 
 	b.press("Enter", 0)
-	b.waitFor("the confirm again", `!document.getElementById('confirm').hidden`)
+	b.confirms()
 	b.press("y", 0)
 	waitReply(t, f, id, `"choice":"one"`)
 	b.waitFor("the empty page", `!document.getElementById('empty').hidden`)
@@ -392,7 +410,7 @@ func TestBrowserPicksSendsNotesAndDismisses(t *testing.T) {
 
 	b.showing("Order paper?")
 	b.press("x", 0)
-	b.waitFor("the dismiss confirm", `!document.getElementById('confirm').hidden`)
+	b.confirms()
 	b.press("Enter", 0)
 	time.Sleep(500 * time.Millisecond)
 	f.untouched(paper)
@@ -479,7 +497,7 @@ func TestBrowserEditedCardFile(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	f.untouched(id)
 	b.press("x", 0)
-	b.waitFor("the dismiss confirm", `!document.getElementById('confirm').hidden`)
+	b.confirms()
 	b.press("y", 0)
 	waitReply(t, f, id, `"dismissed":true`)
 }
@@ -558,7 +576,7 @@ func TestBrowserConfirmationStaysWithItsCard(t *testing.T) {
 	b.stays("another card was opened while an answer was in flight", titled("Delete the old exports?"))
 
 	b.release()
-	b.waitFor("the confirm", confirmUp)
+	b.confirms()
 	b.click(".dot:nth-child(2)")
 	b.stays("another card was opened under a pending confirmation", confirmUp+` && `+titled("Delete the old exports?"))
 	if got := b.eval(`document.getElementById('confirm-text').textContent`); got != "First" {
@@ -590,7 +608,7 @@ func TestBrowserNoteIsFrozenWhileSendingAndConfirming(t *testing.T) {
 		t.Fatalf("the note changed to %q while it was being sent", got)
 	}
 	b.release()
-	b.waitFor("the confirm", confirmUp)
+	b.confirms()
 	if got := b.eval(`document.getElementById('confirm-text').textContent`); got != "First · with your note: “keep June”" {
 		t.Fatalf("the confirmation says %q", got)
 	}
@@ -604,10 +622,11 @@ func TestBrowserNoteIsFrozenWhileSendingAndConfirming(t *testing.T) {
 	b.eval(`document.activeElement.blur()`)
 	b.press("Escape", 0)
 	b.waitFor("the confirm to close", `document.getElementById('confirm').hidden`)
+	settleDown()
 	b.eval(`(() => { const n = document.getElementById('note'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); })()`)
 	b.typeText(" only")
 	b.press("Enter", 4)
-	b.waitFor("the confirm again", confirmUp)
+	b.confirms()
 	b.eval(`document.activeElement && document.activeElement.blur()`)
 	b.press("y", 0)
 	waitReply(t, f, id, `"note":"keep June only"`)
@@ -642,7 +661,7 @@ func TestBrowserCannotGoBackFromAConfirmationThatIsSending(t *testing.T) {
 
 	b.press("1", 0)
 	b.press("Enter", 0)
-	b.waitFor("the confirm", confirmUp)
+	b.confirms()
 	b.hold()
 	b.press("y", 0)
 	b.waitHeld()
@@ -686,9 +705,7 @@ func TestBrowserDoubleClickAnswersOnce(t *testing.T) {
 	b := openPage(t, f)
 	b.showing("Battery is low")
 
-	click := func(detail int) {
-		b.eval(fmt.Sprintf(`document.getElementById('send').dispatchEvent(new MouseEvent('click', {bubbles: true, detail: %d}))`, detail))
-	}
+	click := func(count int) { b.mouseClick("#send", count) }
 	click(1)
 	b.showing("Disk is nearly full")
 	if outcome, err := f.svc.Outcome(one); err != nil || outcome != operator.OutcomeClosed {
@@ -701,12 +718,13 @@ func TestBrowserDoubleClickAnswersOnce(t *testing.T) {
 	// Confirm is the same: only a click of its own confirms.
 	id := f.ask("", approval())
 	b.waitFor("the approval in the queue", `document.querySelectorAll('.dot').length === 2`)
+	settleDown()
 	b.click(".dot:nth-child(1)")
 	b.showing("Delete the old exports?")
 	b.press("1", 0)
 	b.press("Enter", 0)
-	b.waitFor("the confirm", confirmUp)
-	b.eval(`document.getElementById('confirm-yes').dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 2}))`)
+	b.confirms()
+	b.mouseClick("#confirm-yes", 2)
 	time.Sleep(700 * time.Millisecond)
 	f.untouched(id)
 	b.press("y", 0)
@@ -787,4 +805,569 @@ func TestBrowserPickDoesNotFollowAnEditedCardFile(t *testing.T) {
 	b.press("Enter", 0)
 	time.Sleep(700 * time.Millisecond)
 	f.untouched(id)
+}
+
+// mouseClick is one real click on the middle of the element: a press and a
+// release through Chrome's input pipeline. count is Chrome's click count; 2 is
+// the second click of a double click.
+func (b *browser) mouseClick(selector string, count int) {
+	b.t.Helper()
+	x, y := b.centerOf(selector)
+	b.mouse("mousePressed", x, y, count)
+	b.mouse("mouseReleased", x, y, count)
+}
+
+func (b *browser) centerOf(selector string) (x, y float64) {
+	b.t.Helper()
+	quoted, _ := json.Marshal(selector)
+	got := b.eval(`(() => { const r = document.querySelector(` + string(quoted) + `).getBoundingClientRect(); return (r.left + r.width / 2) + ' ' + (r.top + r.height / 2); })()`)
+	if _, err := fmt.Sscan(got, &x, &y); err != nil {
+		b.t.Fatalf("no position for %s: %q", selector, got)
+	}
+	return x, y
+}
+
+func (b *browser) mouse(kind string, x, y float64, count int) {
+	b.t.Helper()
+	b.call("Input.dispatchMouseEvent", map[string]any{"type": kind, "x": x, "y": y, "button": "left", "clickCount": count}, nil)
+}
+
+// N1. Safety: words typed for one version of a question do not answer another.
+// The reviewer's first route: type, leave, the question is revised, come back.
+func TestBrowserTextDoesNotAnswerARevisedQuestion(t *testing.T) {
+	f := newFixture(t)
+	env := operator.Envelope{Type: "text", Title: "Which folder should I delete?", Urgency: "now"}
+	id := f.ask("", env)
+	f.ask("", poll("Order paper?"))
+	b := openPage(t, f)
+	b.showing("Which folder should I delete?")
+
+	b.press("i", 0)
+	b.typeText("old-exports")
+	b.press("Escape", 0)
+	b.press("j", 0)
+	b.showing("Order paper?")
+	env.Title = "Which folder should I keep? I will delete every other one."
+	f.revise(id, "", env)
+	b.press("k", 0)
+	b.showing(env.Title)
+
+	b.press("Enter", 0)
+	time.Sleep(700 * time.Millisecond)
+	f.untouched(id)
+}
+
+// N1, second route: revised on screen, Enter for the banner, Enter again. The
+// old words stay unsendable by every route until they are taken back.
+func TestBrowserTextDoesNotAnswerAQuestionRevisedOnScreen(t *testing.T) {
+	f := newFixture(t)
+	env := operator.Envelope{Type: "text", Title: "Which folder should I delete?"}
+	id := f.ask("", env)
+	b := openPage(t, f)
+	b.showing("Which folder should I delete?")
+
+	b.press("i", 0)
+	b.typeText("old-exports")
+	b.press("Escape", 0)
+	env.Title = "Which folder should I keep? I will delete every other one."
+	f.revise(id, "", env)
+	b.says("The agent changed this card while you were reading it.")
+	time.Sleep(450 * time.Millisecond)
+	b.press("Enter", 0)
+	b.showing(env.Title)
+
+	b.press("Enter", 0)
+	time.Sleep(700 * time.Millisecond)
+	f.untouched(id)
+
+	// Not with ⌘⏎ from inside the box either, nor with the button.
+	b.eval(`document.getElementById('text').focus()`)
+	b.press("Enter", 4)
+	time.Sleep(500 * time.Millisecond)
+	f.untouched(id)
+	b.click("#send")
+	time.Sleep(500 * time.Millisecond)
+	f.untouched(id)
+	if got := b.eval(`document.getElementById('send').disabled`); got != "true" {
+		t.Fatal("Send is enabled for words typed for the old question")
+	}
+
+	// Taking the words back is an explicit act, and then they are sent.
+	b.mouseClick("#stale-keep", 1)
+	b.waitFor("Send to be enabled", `!document.getElementById('send').disabled`)
+	b.eval(`document.getElementById('text').focus()`)
+	b.press("Enter", 4)
+	waitReply(t, f, id, `"text":"old-exports"`)
+}
+
+// N1: editing the words is the other way to make them an answer.
+func TestBrowserEditedTextAnswersTheRevisedQuestion(t *testing.T) {
+	f := newFixture(t)
+	env := operator.Envelope{Type: "text", Title: "Which folder should I delete?"}
+	id := f.ask("", env)
+	b := openPage(t, f)
+	b.showing("Which folder should I delete?")
+
+	b.press("i", 0)
+	b.typeText("old-exports")
+	b.press("Escape", 0)
+	env.Title = "Which folder should I keep?"
+	f.revise(id, "", env)
+	b.says("The agent changed this card while you were reading it.")
+	time.Sleep(450 * time.Millisecond)
+	b.press("Enter", 0)
+	b.showing(env.Title)
+	b.waitFor("Send to wait", `document.getElementById('send').disabled`)
+
+	b.press("i", 0)
+	b.typeText("-keep")
+	b.press("Enter", 4)
+	waitReply(t, f, id, `-keep"`)
+}
+
+// N1: a note is typed text too, and it goes with an answer and with a
+// dismissal.
+func TestBrowserNoteDoesNotFollowARevision(t *testing.T) {
+	f := newFixture(t)
+	env := poll("Delete the March exports?")
+	id := f.ask("", env)
+	b := openPage(t, f)
+	b.showing("Delete the March exports?")
+
+	b.press("n", 0)
+	b.typeText("yes, all of them")
+	b.press("Escape", 0)
+	env.Title = "Delete the whole bucket?"
+	f.revise(id, "", env)
+	b.says("The agent changed this card while you were reading it.")
+	time.Sleep(450 * time.Millisecond)
+	b.press("Enter", 0)
+	b.showing(env.Title)
+
+	b.press("1", 0)
+	b.press("Enter", 0)
+	time.Sleep(700 * time.Millisecond)
+	f.untouched(id)
+	b.press("x", 0)
+	time.Sleep(500 * time.Millisecond)
+	if b.eval(confirmUp) == "true" {
+		t.Fatal("a dismissal carrying the old note was offered")
+	}
+
+	// Clearing it is one click, and then the answer goes without it.
+	b.mouseClick("#stale-clear", 1)
+	time.Sleep(450 * time.Millisecond)
+	b.press("Enter", 0)
+	waitReply(t, f, id, `"choice":"one"`)
+	if got := f.reply(id); strings.Contains(got, "all of them") {
+		t.Fatalf("the old note was sent: %s", got)
+	}
+}
+
+// N1: a plain Enter on a text question goes to the box, as the docs say.
+func TestBrowserEnterOnATextQuestionGoesToTheBox(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask("", operator.Envelope{Type: "text", Title: "What name?"})
+	b := openPage(t, f)
+	b.showing("What name?")
+
+	b.press("i", 0)
+	b.typeText("akmac")
+	b.press("Escape", 0)
+	b.press("Enter", 0)
+	time.Sleep(700 * time.Millisecond)
+	f.untouched(id)
+	if got := b.eval(`document.activeElement && document.activeElement.id`); got != "text" {
+		t.Fatalf("Enter left the focus on %q, want the box", got)
+	}
+	b.press("Enter", 4)
+	waitReply(t, f, id, `"text":"akmac"`)
+}
+
+// N2: a card that cannot be shown does not stop the page from showing or
+// answering the ones behind it.
+func TestBrowserAHugeCardDoesNotHideTheOthers(t *testing.T) {
+	for name, src := range map[string]string{
+		"wide table": "Rotate the logs?\n\n" + strings.Repeat("a|", 4500) + "\n|-|\n" + strings.Repeat("|\n", 4500),
+		"blank run":  "- a\n" + strings.Repeat("\n", 126000) + "  b\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			env := poll("Rotate the logs?")
+			env.Urgency = "now"
+			heavy := f.ask(f.snapshot("heavy", src, nil), env)
+			paper := f.ask("", poll("Order paper?"))
+			b := openPage(t, f)
+			start := time.Now()
+			b.waitFor("the first card", `!document.getElementById('stack').hidden && document.getElementById('title').textContent === 'Rotate the logs?'`)
+			if took := time.Since(start); took > 8*time.Second {
+				t.Fatalf("the heavy card took %v to appear", took)
+			}
+			time.Sleep(450 * time.Millisecond)
+			b.press("j", 0)
+			b.showing("Order paper?")
+			b.press("2", 0)
+			b.press("Enter", 0)
+			waitReply(t, f, paper, `"choice":"two"`)
+			f.untouched(heavy)
+		})
+	}
+}
+
+// N2: whatever goes wrong with one card's response, the queue stays usable.
+func TestBrowserACardThatFailsToLoadDoesNotHideTheOthers(t *testing.T) {
+	for name, response := range map[string]string{
+		"not JSON":        `new Response('{"card":', {status: 200})`,
+		"server error":    `new Response('{}', {status: 500})`,
+		"card error":      `new Response('{"error":"disk on fire"}', {status: 200})`,
+		"dropped":         `Promise.reject(new TypeError('Failed to fetch'))`,
+		"no answer":       `new Promise((_, no) => init.signal && init.signal.addEventListener('abort', () => no(init.signal.reason)))`,
+		"cannot be drawn": `new Response(JSON.stringify({card: {id: 'BAD', options: null}}), {status: 200})`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			env := poll("Rotate the logs?")
+			env.Urgency = "now"
+			bad := f.ask("", env)
+			paper := f.ask("", poll("Order paper?"))
+			b := startBrowser(t)
+			quoted, _ := json.Marshal(bad)
+			b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `(() => {
+  const real = window.fetch.bind(window), timeout = AbortSignal.timeout.bind(AbortSignal);
+  AbortSignal.timeout = () => timeout(500);
+  window.fetch = (path, init) => String(path) === '/api/card?id=' + encodeURIComponent(` + string(quoted) + `)
+    ? Promise.resolve().then(() => ` + strings.ReplaceAll(response, "'BAD'", string(quoted)) + `)
+    : real(path, init);
+})()`}, nil)
+			serve(t, f, b)
+			b.showing("Rotate the logs?")
+			b.says("This card could not be shown here.")
+			b.press("j", 0)
+			b.showing("Order paper?")
+			b.press("2", 0)
+			b.press("Enter", 0)
+			waitReply(t, f, paper, `"choice":"two"`)
+			f.untouched(bad)
+		})
+	}
+}
+
+// N3. The reviewer's reproduction, with real mouse events: the second click of
+// a double click on Send lands on an option of the next card.
+func TestBrowserDoubleClickDoesNotPickOnTheNextCard(t *testing.T) {
+	f := newFixture(t)
+	day := poll("Which day?")
+	day.Urgency = "now"
+	first := f.ask("", day)
+	many := operator.Envelope{Type: "multi", Title: "Which exports should I delete?"}
+	for _, month := range []string{"january", "february", "march", "april", "may", "june", "july"} {
+		many.Options = append(many.Options, operator.Option{Key: month, Label: month})
+	}
+	second := f.ask("", many)
+	b := openPage(t, f)
+	b.showing("Which day?")
+
+	b.press("1", 0)
+	x, y := b.centerOf("#send")
+	b.mouse("mousePressed", x, y, 1)
+	b.mouse("mouseReleased", x, y, 1)
+	waitReply(t, f, first, `"choice":"one"`)
+	b.waitFor("the next card", titled("Which exports should I delete?"))
+	if got := b.eval(fmt.Sprintf(`!!document.elementFromPoint(%f, %f).closest('.option')`, x, y)); got != "true" {
+		t.Fatal("no option is under the pointer; the test is not testing anything")
+	}
+	b.mouse("mousePressed", x, y, 2)
+	b.mouse("mouseReleased", x, y, 2)
+	b.stays("the second click picked an option on the next card", `document.querySelectorAll('.option.picked').length === 0`)
+
+	b.press("1", 0)
+	b.press("Enter", 0)
+	waitReply(t, f, second, `"choices":["january"]`)
+}
+
+// N3. Input aimed at what was on screen before does not act on what replaced
+// it, whichever control it reaches. Each case stretches the page's settling
+// time so that "right after" does not depend on how fast Chrome is.
+func TestBrowserInputAimedAtTheCardBefore(t *testing.T) {
+	const slow = `settle = 2500`
+	// answered sets up a poll that the operator answers, with next behind it,
+	// and returns once next has just been drawn.
+	answered := func(t *testing.T, artifact func(*fixture) string, next operator.Envelope) (*fixture, *browser, string) {
+		f := newFixture(t)
+		day := poll("Which day?")
+		day.Urgency = "now"
+		first := f.ask("", day)
+		path := ""
+		if artifact != nil {
+			path = artifact(f)
+		}
+		id := f.ask(path, next)
+		b := openPage(t, f)
+		b.showing("Which day?")
+		b.press("1", 0)
+		b.press("Enter", 0)
+		b.eval(slow)
+		waitReply(t, f, first, `"choice":"one"`)
+		b.waitFor("the next card", titled(next.Title))
+		return f, b, id
+	}
+	notice := operator.Envelope{Type: "ack", Title: "Disk is nearly full", Urgency: "low"}
+
+	t.Run("Send", func(t *testing.T) {
+		f, b, id := answered(t, nil, notice)
+		b.mouseClick("#send", 1)
+		time.Sleep(700 * time.Millisecond)
+		f.untouched(id)
+	})
+	t.Run("Enter", func(t *testing.T) {
+		f, b, id := answered(t, nil, notice)
+		time.Sleep(600 * time.Millisecond)
+		b.press("Enter", 0)
+		time.Sleep(700 * time.Millisecond)
+		f.untouched(id)
+	})
+	t.Run("an option", func(t *testing.T) {
+		_, b, _ := answered(t, nil, poll("Order paper?"))
+		b.mouseClick(".option", 1)
+		b.stays("a click picked an option on a card that had just appeared", `document.querySelectorAll('.option.picked').length === 0`)
+	})
+	t.Run("a digit", func(t *testing.T) {
+		_, b, _ := answered(t, nil, poll("Order paper?"))
+		b.press("2", 0)
+		b.stays("a digit picked an option on a card that had just appeared", `document.querySelectorAll('.option.picked').length === 0`)
+	})
+	t.Run("Add a note", func(t *testing.T) {
+		_, b, _ := answered(t, nil, poll("Order paper?"))
+		b.mouseClick("#note-button", 1)
+		b.stays("a click opened a note on a card that had just appeared", `document.getElementById('note').hidden`)
+	})
+	t.Run("n", func(t *testing.T) {
+		_, b, _ := answered(t, nil, poll("Order paper?"))
+		b.press("n", 0)
+		b.stays("n opened a note on a card that had just appeared", `document.getElementById('note').hidden`)
+	})
+	t.Run("i and the text box", func(t *testing.T) {
+		_, b, _ := answered(t, nil, operator.Envelope{Type: "text", Title: "What name?"})
+		b.press("i", 0)
+		b.stays("i focused the box of a card that had just appeared", `document.activeElement.id !== 'text'`)
+		b.mouseClick("#text", 1)
+		b.stays("a click focused the box of a card that had just appeared", `document.activeElement.id !== 'text'`)
+	})
+	t.Run("Dismiss", func(t *testing.T) {
+		_, b, _ := answered(t, nil, poll("Order paper?"))
+		b.mouseClick("#dismiss", 1)
+		b.stays("a click offered to dismiss a card that had just appeared", `document.getElementById('confirm').hidden`)
+	})
+	t.Run("x then y", func(t *testing.T) {
+		f, b, id := answered(t, nil, poll("Order paper?"))
+		b.press("x", 0)
+		time.Sleep(300 * time.Millisecond)
+		b.press("y", 0)
+		time.Sleep(700 * time.Millisecond)
+		f.untouched(id)
+	})
+	t.Run("typing that runs on", func(t *testing.T) {
+		f, b, id := answered(t, nil, poll("Order paper?"))
+		b.eval(`settle = 700`)
+		// The rest of a word the operator was still typing when the card changed.
+		for _, k := range strings.Split("thatisexactlyright", "") {
+			b.press(k, 0)
+			time.Sleep(120 * time.Millisecond)
+		}
+		time.Sleep(700 * time.Millisecond)
+		f.untouched(id)
+		if b.eval(confirmUp) == "true" {
+			t.Fatal("running text opened a dismissal")
+		}
+	})
+	t.Run("a details section", func(t *testing.T) {
+		_, b, _ := answered(t, func(f *fixture) string {
+			return f.snapshot("s1", "<details>\n<summary>More</summary>\n\nInside.\n</details>\n", nil)
+		}, poll("Order paper?"))
+		b.mouseClick("#body summary", 1)
+		b.stays("a click opened a section of a card that had just appeared", `!document.querySelector('#body details').open`)
+		b.press("o", 0)
+		b.stays("o opened a section of a card that had just appeared", `!document.querySelector('#body details').open`)
+	})
+	t.Run("a link", func(t *testing.T) {
+		_, b, _ := answered(t, func(f *fixture) string {
+			return f.snapshot("s1", "[the run](https://ci.invalid/9)\n", nil)
+		}, poll("Order paper?"))
+		b.eval(`window.followed = 0; document.addEventListener('click', (e) => { if (e.target.closest('a')) { window.followed++; e.preventDefault(); } })`)
+		b.mouseClick("#body a", 1)
+		b.stays("a click followed a link on a card that had just appeared", `window.followed === 0`)
+	})
+	t.Run("a queue dot", func(t *testing.T) {
+		f := newFixture(t)
+		a := poll("Which day?")
+		a.Urgency = "high"
+		f.ask("", a)
+		f.ask("", poll("Order paper?"))
+		b := openPage(t, f)
+		b.showing("Which day?")
+		b.press("j", 0)
+		b.showing("Order paper?")
+		x, y := b.centerOf(".dot:nth-child(1)")
+		b.eval(slow)
+		urgent := poll("Is the building on fire?")
+		urgent.Urgency = "now"
+		f.ask("", urgent)
+		b.waitFor("a third dot", `document.querySelectorAll('.dot').length === 3`)
+		b.mouse("mousePressed", x, y, 1)
+		b.mouse("mouseReleased", x, y, 1)
+		b.stays("a click on a dot that had just moved opened another card", titled("Order paper?"))
+	})
+	t.Run("a press held across the change", func(t *testing.T) {
+		f := newFixture(t)
+		first := notice
+		first.Title, first.Urgency = "Battery is low", "now"
+		f.ask("", first)
+		id := f.ask("", notice)
+		b := openPage(t, f)
+		b.showing("Battery is low")
+		x, y := b.centerOf("#send")
+		b.mouse("mousePressed", x, y, 1)
+		b.press("j", 0)
+		b.showing("Disk is nearly full")
+		b.mouse("mouseReleased", x, y, 1)
+		time.Sleep(700 * time.Millisecond)
+		f.untouched(id)
+	})
+	t.Run("j", func(t *testing.T) {
+		f, b, _ := answered(t, nil, poll("Order paper?"))
+		f.ask("", poll("Buy a disk?"))
+		b.waitFor("a second dot", `document.querySelectorAll('.dot').length === 2`)
+		b.press("j", 0)
+		b.stays("j skipped a card that had just appeared", titled("Order paper?"))
+	})
+	t.Run("y before the confirmation was seen", func(t *testing.T) {
+		f := newFixture(t)
+		id := f.ask("", approval())
+		b := openPage(t, f)
+		b.showing("Delete the old exports?")
+		b.press("1", 0)
+		b.press("Enter", 0)
+		b.eval(slow)
+		b.waitFor("the confirm", confirmUp)
+		b.press("y", 0)
+		time.Sleep(700 * time.Millisecond)
+		f.untouched(id)
+	})
+	t.Run("Confirm before it was seen", func(t *testing.T) {
+		f := newFixture(t)
+		id := f.ask("", approval())
+		b := openPage(t, f)
+		b.showing("Delete the old exports?")
+		b.press("1", 0)
+		b.press("Enter", 0)
+		b.eval(slow)
+		b.waitFor("the confirm", confirmUp)
+		b.mouseClick("#confirm-yes", 1)
+		time.Sleep(700 * time.Millisecond)
+		f.untouched(id)
+	})
+	t.Run("Enter as the banner appears", func(t *testing.T) {
+		f := newFixture(t)
+		env := poll("Ship on Friday?")
+		id := f.ask("", env)
+		b := openPage(t, f)
+		b.showing("Ship on Friday?")
+		b.eval(slow)
+		env.Title = "Ship on Friday and delete the bucket?"
+		f.revise(id, "", env)
+		b.says("The agent changed this card while you were reading it.")
+		b.press("Enter", 0)
+		b.stays("Enter dismissed a banner that had just appeared", titled("Ship on Friday?"))
+	})
+}
+
+// Safety: Enter acts on the control the operator has put the focus on. It does
+// not send the pick while another option, or Dismiss, shows the focus ring.
+func TestBrowserEnterActsOnTheFocusedControl(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask("", poll("Which day?"))
+	b := openPage(t, f)
+	b.showing("Which day?")
+
+	b.press("1", 0)
+	b.eval(`document.querySelectorAll('.option')[1].focus()`)
+	b.press("Enter", 0)
+	time.Sleep(700 * time.Millisecond)
+	f.untouched(id)
+	if got := b.eval(`[...document.querySelectorAll('.option.picked .label')].map(x => x.textContent).join()`); got != "Second" {
+		t.Fatalf("Enter on the focused Second left %q picked", got)
+	}
+
+	b.eval(`document.getElementById('dismiss').focus()`)
+	b.press("Enter", 0)
+	b.confirms()
+	f.untouched(id)
+	b.press("Escape", 0)
+	b.waitFor("the confirm to close", `document.getElementById('confirm').hidden`)
+	settleDown()
+
+	// The page rebuilds the options when another card arrives; the focus stays.
+	b.eval(`document.querySelectorAll('.option')[0].focus()`)
+	f.ask("", poll("Order paper?"))
+	b.waitFor("the second dot", `document.querySelectorAll('.dot').length === 2`)
+	b.press("Enter", 0)
+	time.Sleep(700 * time.Millisecond)
+	f.untouched(id)
+
+	// With nothing focused, Enter sends the pick.
+	b.press("Enter", 0)
+	waitReply(t, f, id, `"choice":"one"`)
+}
+
+// N2, in a figure: nested <use> elements multiply, and a kilobyte of them is
+// enough to hang the tab.
+func TestBrowserAFigureCannotFreezeThePage(t *testing.T) {
+	f := newFixture(t)
+	env := poll("Rotate the logs?")
+	env.Urgency = "now"
+	heavy := f.ask(f.snapshot("s1", "![The plan](b.svg)\n", map[string]string{"b.svg": svgBomb()}), env)
+	paper := f.ask("", poll("Order paper?"))
+	b := openPage(t, f)
+	b.showing("Rotate the logs?")
+	b.waitFor("the figure to be named as not shown", `document.getElementById('body').textContent.includes('Figure unavailable: The plan')`)
+	b.press("j", 0)
+	b.showing("Order paper?")
+	b.press("2", 0)
+	b.press("Enter", 0)
+	waitReply(t, f, paper, `"choice":"two"`)
+	f.untouched(heavy)
+}
+
+// A notice has no note box, so it sends no note, even one typed while the ask
+// was still a question.
+func TestBrowserANoteDoesNotRideOnANotice(t *testing.T) {
+	f := newFixture(t)
+	card := f.snapshot("s1", "March is done.\n", nil)
+	id := f.ask(card, poll("Delete the March exports?"))
+	b := openPage(t, f)
+	b.showing("Delete the March exports?")
+
+	b.press("n", 0)
+	b.typeText("yes, all of them")
+	b.press("Escape", 0)
+	f.revise(id, card, operator.Envelope{Type: "ack", Title: "I deleted the March exports"})
+	b.says("The agent changed this card while you were reading it.")
+	b.press("Enter", 0)
+	b.showing("I deleted the March exports")
+	f.write(card, "March and April are done.\n")
+	b.says("The agent changed this card while you were reading it.")
+	b.press("Enter", 0)
+	b.says("without a revision, so it cannot be answered")
+	b.eval(`(() => {
+  const real = window.fetch.bind(window);
+  window.fetch = (path, init) => {
+    if (String(path) === '/api/dismiss') window.dismissal = JSON.parse(init.body);
+    return real(path, init);
+  };
+})()`)
+	b.press("x", 0)
+	b.waitFor("the dismissal to be sent", `!!window.dismissal`)
+	if got := b.eval(`window.dismissal.note`); got != "" {
+		t.Fatalf("a note with no box on screen was sent: %q", got)
+	}
 }
