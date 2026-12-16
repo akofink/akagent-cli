@@ -19,7 +19,18 @@ const maxCardBytes = 16 << 20
 const (
 	categoryCardChanged    = "card_changed"
 	categoryCardUnreadable = "card_unreadable"
+	categoryCardUnchecked  = "card_unchecked"
 )
+
+// CardReader reads one file for the card check: the card itself, or a file one
+// of its inline images shows. An error that wraps ErrCardFileRefused says the
+// reader will not read that path, and the check then refuses the answer. Any
+// other error means the file is missing or cannot be read.
+type CardReader func(path string) ([]byte, error)
+
+// ErrCardFileRefused is returned by a CardReader for a path outside what its
+// view may read.
+var ErrCardFileRefused = errors.New("this view does not read that file")
 
 // figurePattern matches an inline Markdown image and captures its destination.
 var figurePattern = regexp.MustCompile(`!\[[^\]\n]*\]\(\s*(<[^>\n]+>|[^)\s]+)`)
@@ -29,11 +40,11 @@ var figurePattern = regexp.MustCompile(`!\[[^\]\n]*\]\(\s*(<[^>\n]+>|[^)\s]+)`)
 // artifact is not an absolute path: URLs and relative references cannot be
 // re-read reliably from the operator's process. A figure that cannot be read
 // is part of the digest, so its appearance or disappearance is a change.
-func cardDigest(artifact string) (string, error) {
+func cardDigest(artifact string, read CardReader) (string, error) {
 	if !filepath.IsAbs(artifact) {
 		return "", nil
 	}
-	card, err := readCardFile(artifact)
+	card, err := read(artifact)
 	if err != nil {
 		return "", err
 	}
@@ -54,7 +65,11 @@ func cardDigest(artifact string) (string, error) {
 				path = filepath.Join(filepath.Dir(artifact), path)
 			}
 			state := "unreadable"
-			if data, ferr := readCardFile(path); ferr == nil {
+			data, ferr := read(path)
+			switch {
+			case errors.Is(ferr, ErrCardFileRefused):
+				return "", ferr
+			case ferr == nil:
 				sum := sha256.Sum256(data)
 				state = hex.EncodeToString(sum[:])
 			}
@@ -90,7 +105,7 @@ func readCardFile(path string) ([]byte, error) {
 // recordableCardDigest is the digest stored with a new or revised ask. A card
 // that cannot be read at that moment is stored unguarded, as before.
 func recordableCardDigest(artifact string) string {
-	digest, err := cardDigest(artifact)
+	digest, err := cardDigest(artifact, readCardFile)
 	if err != nil {
 		return ""
 	}
@@ -100,13 +115,21 @@ func recordableCardDigest(artifact string) string {
 // checkCard refuses an answer when the card recorded with the ask is no longer
 // what is on disk. Asks without a recorded digest (no local card, or stored by
 // an older version) pass. Dismiss does not call it, so an ask whose card is
-// gone can always be closed.
-func checkCard(m store.Message) error {
+// gone can always be closed. A nil read is the terminal's: it reads every file
+// the digest was taken from. A view that reads less passes its own reader and
+// gets a refusal where it cannot compare.
+func checkCard(m store.Message, read CardReader) error {
 	if m.CardDigest == "" {
 		return nil
 	}
+	if read == nil {
+		read = readCardFile
+	}
 	fix := "The sender fixes this by revising the ask (akagent operator ask --revise " + m.ID + " with its full flags and a readable --artifact); read the new revision, then answer. To close it without answering, run akagent operator dismiss " + m.ID
-	digest, err := cardDigest(m.Artifact)
+	digest, err := cardDigest(m.Artifact, read)
+	if errors.Is(err, ErrCardFileRefused) {
+		return &Error{Category: categoryCardUnchecked, Message: "Not answered: the card file for this ask, or a figure it shows, is a file this view does not read, so it cannot check that the card is unchanged. The ask is still open", Recovery: "Answer it with akagent operator in the terminal. To close it without answering, run akagent operator dismiss " + m.ID}
+	}
 	if err != nil {
 		return &Error{Category: categoryCardUnreadable, Message: "Not answered: the card file for this ask is missing or cannot be read (" + Neutralize(err.Error(), 300) + "). The ask is still open", Recovery: fix}
 	}
@@ -116,9 +139,11 @@ func checkCard(m store.Message) error {
 	return nil
 }
 
-// IsCardChanged and IsCardUnreadable classify an answer refused by the card check.
+// IsCardChanged, IsCardUnreadable and IsCardUnchecked classify an answer refused
+// by the card check.
 func IsCardChanged(err error) bool    { return hasCategory(err, categoryCardChanged) }
 func IsCardUnreadable(err error) bool { return hasCategory(err, categoryCardUnreadable) }
+func IsCardUnchecked(err error) bool  { return hasCategory(err, categoryCardUnchecked) }
 
 func hasCategory(err error, category string) bool {
 	var e *Error

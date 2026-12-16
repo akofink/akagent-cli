@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -171,6 +172,11 @@ func run(sourceDir, executable string, runner commandRunner) (Result, *Error) {
 	}
 	defer func() { _ = removeWorktree() }()
 
+	// Asked before building, because this is what selects or downloads the Go
+	// that go.mod requires, and a host that cannot provide it needs to hear which.
+	if _, commandErr := runner(worktreeDir, sanitizedGoEnvironment(), "go", "env", "GOVERSION"); commandErr != nil {
+		return Result{}, goUnavailableError(filepath.Join(worktreeDir, "go.mod"))
+	}
 	if _, commandErr := runner(worktreeDir, sanitizedGoEnvironment(), "go", "build", "-ldflags", buildRevisionFlag+after, "-o", temporaryPath, "./cmd/akagent"); commandErr != nil {
 		return Result{}, &Error{
 			Category: "internal",
@@ -221,6 +227,34 @@ func executeWithTimeout(timeout time.Duration, dir string, env []string, name st
 	return command.CombinedOutput()
 }
 
+// goLine matches the go directive of a go.mod. Only a plain version is taken
+// from it, because it ends up in a command the operator may paste.
+var goLine = regexp.MustCompile(`(?m)^go ([0-9]+\.[0-9]+(?:\.[0-9]+)?)[ \t\r]*$`)
+
+// goUnavailableError leaves out the go command's own output, which can carry a
+// proxy address with credentials.
+func goUnavailableError(goMod string) *Error {
+	data, _ := os.ReadFile(goMod)
+	match := goLine.FindSubmatch(data)
+	if match == nil {
+		return &Error{
+			Category: "capability",
+			Message:  "This host has no Go that can build the updated akagent; the installed binary is unchanged",
+			Recovery: "Install the Go version that akagent's go.mod requires from https://go.dev/dl/, put it first on PATH, then retry `akagent update`",
+		}
+	}
+	return &Error{
+		Category: "capability",
+		Message:  fmt.Sprintf("The updated akagent builds with Go %s or newer, and this host could not provide it; the installed binary is unchanged", match[1]),
+		Recovery: fmt.Sprintf("Install Go %[1]s or newer from https://go.dev/dl/, put it first on PATH, then retry `akagent update`. With Go 1.21 or newer and access to the Go module proxy, run `PATH=\"$(GOTOOLCHAIN=go%[1]s go env GOROOT)/bin:$PATH\" akagent update`", match[1]),
+	}
+}
+
+// sanitizedGoEnvironment drops inherited Go root and toolchain settings, which
+// can make a go binary compile against another version's standard library. The
+// only choice left open is the one go.mod makes: with GOTOOLCHAIN=auto, a host
+// Go older than the go line is replaced by a complete toolchain of that
+// version, compiler and standard library together.
 func sanitizedGoEnvironment() []string {
 	environment := os.Environ()
 	sanitized := make([]string, 0, len(environment)+2)
@@ -233,7 +267,7 @@ func sanitizedGoEnvironment() []string {
 			sanitized = append(sanitized, entry)
 		}
 	}
-	return append(sanitized, "GOENV=off", "GOTOOLCHAIN=local")
+	return append(sanitized, "GOENV=off", "GOTOOLCHAIN=auto")
 }
 
 func revision(sourceDir string, runner commandRunner) (string, error) {

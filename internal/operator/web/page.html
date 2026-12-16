@@ -175,8 +175,11 @@ let notice = '';
 let shown = null;       // the card on screen, frozen as it was drawn
 let problem = null;     // why the shown card cannot be answered as it is
 let problemText = '';
-let confirming = null;  // {action, body}: waiting for y
+let confirming = null;  // {action, card, req}: waiting for y
 let busy = false, loading = false, loaded = false, shownAt = 0, active = true;
+// While something is being sent or waits for y, the card on screen, its picks,
+// its note and its text stay as they are, so they are what is sent.
+const locked = () => busy || !!confirming;
 const drafts = new Map(); // ask id -> {picked:Set, note, noteOpen, text}
 
 function draft(id) {
@@ -216,7 +219,8 @@ const gone = (p) => p === 'withdrawn' || p === 'closed' || p === 'expired';
 function setProblem(why, text) {
   problem = why;
   problemText = text || '';
-  confirming = null;
+  // A confirmation that is already being sent stays up until the reply.
+  if (!busy) confirming = null;
 }
 
 function draw(card) {
@@ -233,6 +237,11 @@ function draw(card) {
     $('filenote').textContent = card.note || '';
     $('filenote').hidden = !card.note;
     const d = draft(card.id);
+    // A pick is for the text it was made on, however the card is reached again.
+    // Typed words stay.
+    const text = card.revision + ' ' + card.digest;
+    if (d.drawn !== text) d.picked.clear();
+    d.drawn = text;
     $('note').value = d.note;
     $('text').value = d.text;
   }
@@ -244,7 +253,7 @@ function draw(card) {
 // open reads one card from the server and draws it. An ask that closed in the
 // meantime is dropped from the queue and the next one is opened.
 async function open(id) {
-  if (loading) return;
+  if (loading || locked()) return;
   loading = true;
   try {
     while (id) {
@@ -326,19 +335,23 @@ function render() {
     return b;
   }));
   $('text').hidden = !isText(c) || c.secret;
+  $('text').readOnly = $('note').readOnly = locked();
   // A note goes with an answer or with a dismissal that tells the agent.
   $('note').hidden = !(d.noteOpen || d.note) || isNotice(c);
   $('note-button').hidden = isNotice(c) || !$('note').hidden;
   $('confirm').hidden = !confirming;
   $('actions').hidden = !!confirming;
   if (confirming) {
-    const note = d.note.trim() ? ` · with your note: “${d.note.trim()}”` : '';
+    // Described from the request y will send, not from the page's state.
+    const sent = confirming.req.body;
+    const note = sent.note ? ` · with your note: “${sent.note}”` : '';
     if (confirming.action === 'dismiss') {
       $('confirm-title').textContent = c.blocking ? 'An agent is waiting on this. Dismiss it without answering?' : 'Dismiss this without answering?';
       $('confirm-text').textContent = 'The agent is told that no answer will come.' + note;
     } else {
       $('confirm-title').textContent = 'This is an approval. You are about to answer:';
-      $('confirm-text').textContent = c.options.filter(o => d.picked.has(o.key)).map(o => o.label).join(', ') + (isText(c) ? d.text : '') + note;
+      const keys = sent.choices || (sent.choice ? [sent.choice] : []);
+      $('confirm-text').textContent = confirming.card.options.filter(o => keys.includes(o.key)).map(o => o.label).join(', ') + (sent.text || '') + note;
     }
   }
   const send = $('send');
@@ -361,6 +374,7 @@ const words = {
   expired: ['This card expired. Nothing was sent from here.', 'Next card  ⏎'],
   card_changed: ['The card file or one of its figures was edited after the agent sent it, without a revision, so it cannot be answered. The agent has to revise it. You can dismiss it with x.', 'Check again  ⏎'],
   card_unreadable: ['The card file or one of its figures is missing or cannot be read, so it cannot be answered. The agent has to revise it. You can dismiss it with x.', 'Check again  ⏎'],
+  card_unchecked: ['The card file or one of its figures is outside the card’s snapshot folder or too large for this page, so the page cannot check that it is unchanged and will not answer it. Answer it in the terminal with akagent operator. You can dismiss it here with x.', 'Check again  ⏎'],
   disabled: ['The operator inbox is turned off.', 'Try again'],
   error: ['akagent could not read the inbox.', 'Try again'],
   offline: ['This page’s server is not running. It stops when idle or on Ctrl-C; run akagent operator web again.', 'Try again'],
@@ -384,8 +398,11 @@ function ready() {
   return d.picked.size === 1;
 }
 
+// Problems with the card file alone: the ask is open and can be dismissed.
+const fileProblem = (p) => p === 'card_changed' || p === 'card_unreadable' || p === 'card_unchecked';
+
 function dismissible() {
-  return !!shown && !busy && !loading && (!problem || problem === 'card_changed' || problem === 'card_unreadable');
+  return !!shown && !busy && !loading && (!problem || fileProblem(problem));
 }
 
 function pick(i) {
@@ -404,7 +421,7 @@ function pick(i) {
 }
 
 function step(by) {
-  if (!queue.length || busy) return;
+  if (!queue.length || locked()) return;
   const at = queue.findIndex(x => shown && x.id === shown.id);
   open(queue[((at < 0 ? 0 : at + by) + queue.length) % queue.length].id);
 }
@@ -448,7 +465,8 @@ async function submit(action, req) {
     else draw(null);
   } else if (result.why === 'confirm') {
     if (document.activeElement) document.activeElement.blur();
-    confirming = { action, req: { path: req.path, body: { ...req.body, confirm: result.confirm } } };
+    // Only ever shown over the card the request was made from.
+    if (shown === c) confirming = { action, card: c, req: { path: req.path, body: { ...req.body, confirm: result.confirm } } };
     render();
   } else if (result.why === 'error') {
     toast(result.message);
@@ -472,17 +490,24 @@ function dismiss() {
   // confirmed here, because a dismissal cannot be undone.
   if (shown.blocking || (isNotice(shown) && problem)) return submit('dismiss', req);
   if (document.activeElement) document.activeElement.blur();
-  confirming = { action: 'dismiss', req };
+  confirming = { action: 'dismiss', card: shown, req };
+  render();
+}
+
+function goBack() {
+  if (busy) return; // it is already on its way
+  confirming = null;
   render();
 }
 
 function confirmYes() {
-  if (!confirming || busy) return;
+  if (!confirming || busy || loading || confirming.card !== shown) return;
   const { action, req } = confirming;
   submit(action, req);
 }
 
 function resolveProblem() {
+  if (locked()) return;
   const p = problem, id = shown && shown.id;
   if (gone(p)) {
     drafts.delete(id);
@@ -494,7 +519,7 @@ function resolveProblem() {
     draft(id).picked.clear(); // a pick made for the old text does not carry over; the note does
     return open(id);
   }
-  if ((p === 'card_changed' || p === 'card_unreadable') && id) return open(id);
+  if (fileProblem(p) && id) return open(id);
   setProblem(null);
   render();
   refresh();
@@ -536,12 +561,17 @@ async function refresh() {
   } finally { reading = false; }
 }
 
-$('send').onclick = () => { $('send').blur(); send(); };
-$('dismiss').onclick = () => { $('dismiss').blur(); dismiss(); };
-$('confirm-yes').onclick = () => { $('confirm-yes').blur(); confirmYes(); };
-$('confirm-no').onclick = () => { confirming = null; render(); };
-$('banner-button').onclick = () => { $('banner-button').blur(); resolveProblem(); };
-$('note-button').onclick = () => { draft(shown.id).noteOpen = true; render(); $('note').focus(); };
+// A button that can change what is under the pointer acts on a click of its
+// own: the second click of a double click was aimed at the card before.
+function onClick(id, act) {
+  $(id).onclick = (e) => { $(id).blur(); if (e.detail < 2) act(); };
+}
+onClick('send', send);
+onClick('dismiss', dismiss);
+onClick('confirm-yes', confirmYes);
+onClick('confirm-no', goBack);
+onClick('banner-button', resolveProblem);
+$('note-button').onclick = () => { if (locked()) return; draft(shown.id).noteOpen = true; render(); $('note').focus(); };
 $('note').oninput = () => { draft(shown.id).note = $('note').value; };
 $('text').oninput = () => { draft(shown.id).text = $('text').value; $('send').disabled = !ready(); };
 
@@ -561,7 +591,7 @@ document.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'TEXTAREA') {
     if (e.key === 'Escape') {
       e.target.blur();
-      if (!e.target.value && e.target.id === 'note') { draft(shown.id).noteOpen = false; render(); }
+      if (!e.target.value && e.target.id === 'note' && !locked()) { draft(shown.id).noteOpen = false; render(); }
     } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
       send();
@@ -579,7 +609,7 @@ document.addEventListener('keydown', (e) => {
     // focused button.
     if (e.key === 'Enter' || e.key === ' ') return e.preventDefault();
     if (e.key === 'y') return confirmYes();
-    if (e.key === 'Escape') { confirming = null; return render(); }
+    if (e.key === 'Escape') return goBack();
     return;
   }
   if (e.key === 'Enter') {

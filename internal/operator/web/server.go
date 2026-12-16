@@ -321,6 +321,7 @@ const (
 	whyExpired        = "expired"
 	whyCardChanged    = "card_changed"
 	whyCardUnreadable = "card_unreadable"
+	whyCardUnchecked  = "card_unchecked"
 	whyConfirm        = "confirm"
 	whyDisabled       = "disabled"
 	whyError          = "error"
@@ -373,8 +374,8 @@ type cardView struct {
 	Default     string            `json:"default"`
 	HTML        string            `json:"html"`
 	Note        string            `json:"note"`
-	// Problem is whyCardChanged or whyCardUnreadable when an answer would be
-	// refused for the card file.
+	// Problem is whyCardChanged, whyCardUnreadable or whyCardUnchecked when an
+	// answer would be refused for the card file.
 	Problem string `json:"problem,omitempty"`
 }
 
@@ -476,6 +477,8 @@ func cardProblem(err error) string {
 		return whyCardChanged
 	case operator.IsCardUnreadable(err):
 		return whyCardUnreadable
+	case operator.IsCardUnchecked(err):
+		return whyCardUnchecked
 	}
 	return ""
 }
@@ -517,7 +520,12 @@ func (s *Server) card(id string) cardResponse {
 		// The whole message is all there is to read.
 		view.Detail = neutralize(it.Title)
 	} else {
-		view.Problem = cardProblem(it.CardProblem())
+		view.Problem = cardProblem(it.CardProblem(cardReader(s.snapshotRoot, it.Artifact)))
+		// A notice is marked read, not answered, so a file the page cannot
+		// check does not hold it, as in the terminal.
+		if view.Problem == whyCardUnchecked && it.Type == "ack" {
+			view.Problem = ""
+		}
 	}
 	return cardResponse{Outcome: outcome, Card: view}
 }
@@ -588,8 +596,9 @@ func (s *Server) answer(req request) result {
 	if refused != nil {
 		return *refused
 	}
+	read := cardReader(s.snapshotRoot, it.Artifact)
 	if !it.Malformed {
-		if problem := cardProblem(it.CardProblem()); problem != "" {
+		if problem := cardProblem(it.CardProblem(read)); problem != "" {
 			return result{Why: problem}
 		}
 	}
@@ -605,7 +614,7 @@ func (s *Server) answer(req request) result {
 	if it.Blocking && it.Kind == "approval" && !s.confirmed("answer", req) {
 		return result{Why: whyConfirm, Confirm: s.confirmToken("answer", req)}
 	}
-	_, err := svc.Answer(operator.AnswerInput{ID: req.ID, ExpectedRevision: req.Revision, Choice: req.Choice, Choices: req.Choices, Text: req.Text, Note: req.Note, Precheck: asDrawn})
+	_, err := svc.Answer(operator.AnswerInput{ID: req.ID, ExpectedRevision: req.Revision, Choice: req.Choice, Choices: req.Choices, Text: req.Text, Note: req.Note, ReadCard: read, Precheck: asDrawn})
 	if err != nil {
 		return failure(svc, req, err)
 	}

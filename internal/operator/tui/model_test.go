@@ -344,7 +344,7 @@ func TestComposeNewlinesLimitAndCancel(t *testing.T) {
 	s.keys("mline one\\<Enter>line two<C-j>line three<Enter>")
 	msgs, _ := f.st.PendingMessages("agent:a", 10)
 	if len(msgs) != 1 || msgs[0].Text != "line one\nline two\nline three" {
-		t.Fatalf("text = %q", msgs)
+		t.Fatalf("messages = %+v", msgs)
 	}
 	s.keys("m<Enter>")
 	if s.M.Mode != ModeInput || !strings.Contains(s.M.inputErr, "type a message") {

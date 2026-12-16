@@ -1,6 +1,6 @@
 module github.com/akofink/akagent-cli
 
-go 1.25.0
+go 1.26.12
 
 require (
 	github.com/gofrs/flock v0.13.1

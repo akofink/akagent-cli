@@ -433,6 +433,9 @@ type AnswerInput struct {
 	Choices          []string
 	Text             string
 	Note             string
+	// ReadCard, when set, is how the card check reads the card and its figures,
+	// for a view that may not read every path. The check itself always runs.
+	ReadCard CardReader
 	// Precheck, when set, runs after the ask and its recorded card passed every
 	// check and before anything is sent. An error refuses the answer and is
 	// returned as is. A view uses it to compare what it drew with what is there
@@ -484,7 +487,7 @@ func (s *Service) Answer(in AnswerInput) (AnswerResult, error) {
 	if err := validateAnswer(it, in, &body); err != nil {
 		return AnswerResult{}, err
 	}
-	if err := checkCard(m); err != nil {
+	if err := checkCard(m, in.ReadCard); err != nil {
 		return AnswerResult{}, err
 	}
 	if in.Precheck != nil {

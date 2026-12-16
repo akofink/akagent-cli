@@ -2,6 +2,7 @@ package update
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -33,7 +34,7 @@ func TestSanitizedGoEnvironmentRemovesAmbientToolchainSettings(t *testing.T) {
 	if hasEnvironmentKey(environment, "GOROOT") || hasEnvironmentKey(environment, "GOTOOLDIR") {
 		t.Fatalf("sanitized environment retains toolchain paths: %q", environment)
 	}
-	if !hasEnvironment(environment, "GOENV=off") || !hasEnvironment(environment, "GOTOOLCHAIN=local") {
+	if !hasEnvironment(environment, "GOENV=off") || !hasEnvironment(environment, "GOTOOLCHAIN=auto") || hasEnvironment(environment, "GOTOOLCHAIN=go1.25.0+auto") {
 		t.Fatalf("sanitized environment = %q", environment)
 	}
 }
@@ -108,8 +109,10 @@ func successfulUpdateRunner(t *testing.T) commandRunner {
 			return nil, os.MkdirAll(command[4], 0o700)
 		case len(command) == 5 && reflect.DeepEqual(command[:4], []string{"git", "worktree", "remove", "--force"}):
 			return nil, nil
+		case reflect.DeepEqual(command, []string{"go", "env", "GOVERSION"}):
+			return []byte("go1.26.12\n"), nil
 		case len(command) == 7 && reflect.DeepEqual(command[:3], []string{"go", "build", "-ldflags"}):
-			if !hasEnvironment(env, "GOENV=off") || !hasEnvironment(env, "GOTOOLCHAIN=local") || hasEnvironmentKey(env, "GOROOT") || hasEnvironmentKey(env, "GOTOOLDIR") {
+			if !hasEnvironment(env, "GOENV=off") || !hasEnvironment(env, "GOTOOLCHAIN=auto") || hasEnvironmentKey(env, "GOROOT") || hasEnvironmentKey(env, "GOTOOLDIR") {
 				t.Fatalf("go build environment = %q", env)
 			}
 			if command[3] != buildRevisionFlag+"after" || command[4] != "-o" {
@@ -223,6 +226,8 @@ func TestRunPreservesBinaryWhenBuildFails(t *testing.T) {
 			return nil, os.MkdirAll(command[4], 0o700)
 		case len(command) == 5 && reflect.DeepEqual(command[:4], []string{"git", "worktree", "remove", "--force"}):
 			return nil, nil
+		case reflect.DeepEqual(command, []string{"go", "env", "GOVERSION"}):
+			return []byte("go1.26.12\n"), nil
 		case len(command) >= 2 && command[0] == "go" && command[1] == "build":
 			return nil, errors.New("build failed")
 		default:
@@ -243,5 +248,99 @@ func TestRunPreservesBinaryWhenBuildFails(t *testing.T) {
 	}
 	if string(installed) != "old" {
 		t.Fatalf("installed binary = %q, want old", installed)
+	}
+}
+
+// The build runs on whatever Go the source requires, even where the host's
+// default is older. A stand-in toolchain on PATH takes the place of a download.
+func TestBuildUsesTheToolchainTheSourceRequires(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in toolchain is a shell script")
+	}
+	bin, module := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "go1.99.0"), []byte("#!/bin/sh\necho switched to go1.99.0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(module, "go.mod"), []byte("module probe\n\ngo 1.99.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GOPROXY", "off")
+	t.Setenv("GOTOOLCHAIN", "local")
+	output, err := execute(module, sanitizedGoEnvironment(), "go", "build", "./...")
+	if err != nil || !strings.Contains(string(output), "switched to go1.99.0") {
+		t.Fatalf("go build did not run on the required toolchain: %v\n%s", err, output)
+	}
+}
+
+func TestRunNamesTheGoItNeedsWhenTheHostCannotProvideIt(t *testing.T) {
+	sourceDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(sourceDir, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	executable := filepath.Join(t.TempDir(), "akagent")
+	if err := os.WriteFile(executable, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	succeed := successfulUpdateRunner(t)
+	runner := func(dir string, env []string, name string, args ...string) ([]byte, error) {
+		switch {
+		case name == "go" && args[0] == "env":
+			return []byte("go: download go1.26.12 for darwin/arm64: toolchain not available\n"), errors.New("exit status 1")
+		case name == "go":
+			t.Fatalf("go %q ran although no suitable Go is available", args)
+		case name == "git" && args[0] == "worktree" && args[1] == "add":
+			if err := os.MkdirAll(args[3], 0o700); err != nil {
+				return nil, err
+			}
+			return nil, os.WriteFile(filepath.Join(args[3], "go.mod"), []byte("module example\n\ngo 1.26.12\n\nrequire example.com/x v1.0.0\n"), 0o600)
+		}
+		return succeed(dir, env, name, args...)
+	}
+
+	_, updateErr := run(sourceDir, executable, runner)
+	if updateErr == nil {
+		t.Fatal("run() succeeded without a Go that can build the source")
+	}
+	if updateErr.Category != "capability" || !strings.Contains(updateErr.Message, "Go 1.26.12 or newer") {
+		t.Fatalf("run() error = %#v, want the required Go version", updateErr)
+	}
+	if !strings.Contains(updateErr.Recovery, `PATH="$(GOTOOLCHAIN=go1.26.12 go env GOROOT)/bin:$PATH" akagent update`) {
+		t.Fatalf("run() recovery = %q, want a command to run", updateErr.Recovery)
+	}
+	installed, err := os.ReadFile(executable)
+	if err != nil || string(installed) != "old" {
+		t.Fatalf("installed binary = %q, %v; want it unchanged", installed, err)
+	}
+}
+
+// The go line is what stops an older Go from building akagent, including under
+// an already installed updater that pins GOTOOLCHAIN=local. It is raised for
+// security fixes in net/http, which `akagent operator web` serves with, and CI
+// reads its Go version from the same line.
+func TestSourceRequiresThePatchedGoThatCIChecks(t *testing.T) {
+	mod, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var major, minor, patch int
+	for _, line := range strings.Split(string(mod), "\n") {
+		if version, ok := strings.CutPrefix(line, "go "); ok {
+			if _, err := fmt.Sscanf(version, "%d.%d.%d", &major, &minor, &patch); err != nil {
+				t.Fatalf("go.mod go line %q: %v", line, err)
+			}
+		}
+	}
+	if major*1_000_000+minor*1_000+patch < 1_026_012 {
+		t.Fatalf("go.mod requires go %d.%d.%d, want 1.26.12 or newer", major, minor, patch)
+	}
+	for _, name := range []string{"check.yml", "coverage.yml"} {
+		workflow, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(workflow), "go-version-file: go.mod") || strings.Contains(string(workflow), "go-version:") {
+			t.Errorf("%s must take its Go version from go.mod", name)
+		}
 	}
 }

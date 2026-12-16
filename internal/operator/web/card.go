@@ -170,6 +170,60 @@ func readBounded(root *os.Root, name string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
+// cardReader is how akagent's card check reads files for this page. It holds
+// the check to the same place and caps as drawCard: regular files inside the
+// card's own snapshot folder, reached without a symlink. Anything else is
+// refused unread, which refuses the answer.
+func cardReader(snapshotRoot, artifact string) operator.CardReader {
+	dir, _, snapshot := snapshotLocation(snapshotRoot, artifact)
+	return func(path string) ([]byte, error) {
+		if !snapshot {
+			return nil, operator.ErrCardFileRefused
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil || !filepath.IsLocal(rel) {
+			return nil, operator.ErrCardFileRefused
+		}
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = root.Close() }()
+		var info os.FileInfo
+		for i, c := range rel + string(filepath.Separator) {
+			if c != filepath.Separator {
+				continue
+			}
+			if info, err = root.Lstat(rel[:i]); err != nil {
+				return nil, err
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				return nil, operator.ErrCardFileRefused
+			}
+		}
+		if !info.Mode().IsRegular() {
+			return nil, errors.New("it is not a regular file")
+		}
+		limit := int64(maxFigureBytes)
+		if path == artifact {
+			limit = maxCardFileBytes
+		}
+		if info.Size() > limit {
+			return nil, operator.ErrCardFileRefused
+		}
+		f, err := root.Open(rel)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = f.Close() }()
+		data, err := io.ReadAll(io.LimitReader(f, limit+1))
+		if err == nil && int64(len(data)) > limit {
+			return nil, operator.ErrCardFileRefused
+		}
+		return data, err
+	}
+}
+
 // looksLike checks that a raster figure's bytes are the type its name says.
 // SVG has no signature; it is only ever loaded as an image.
 func looksLike(mime string, data []byte) bool {

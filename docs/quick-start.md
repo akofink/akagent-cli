@@ -4,6 +4,8 @@ Install `akagent`, then record a task and its checkout. Git and your terminal st
 
 ## Install or update
 
+akagent builds with the Go version on the `go` line of `go.mod` or newer. That line is raised for security fixes in Go's standard library, so an older Go refuses to build it. With its default `GOTOOLCHAIN=auto`, Go 1.21 or newer downloads the required version by itself.
+
 Build the binary from a public source checkout:
 
 ```bash
@@ -20,6 +22,14 @@ akagent update --source /path/to/akagent-cli
 
 The update command is an explicit installation operation outside task lifecycle.
 On macOS and Linux, the updater fetches `origin`, fast-forwards to `origin/main`, builds from a temporary detached worktree, and replaces the binary atomically. Run updates explicitly and keep them separate from task recovery.
+
+The build ignores inherited `GOROOT`, `GOTOOLDIR`, `GOTOOLCHAIN` and `GOENV`. When the `go` on `PATH` is older than `go.mod` requires, the updater lets Go download the required toolchain. If the host cannot get it, the update stops, names the version, and leaves the installed binary as it was.
+
+An akagent installed before the updater could select a toolchain pins the build to the `go` on `PATH`. Its first update past this change fails with `Failed to build the updated akagent binary` wherever that `go` is older than the `go` line. Run that one update with the required Go first on `PATH`, for example:
+
+```bash
+PATH="$(GOTOOLCHAIN=go1.26.12 go env GOROOT)/bin:$PATH" akagent update
+```
 
 ## Create durable records
 

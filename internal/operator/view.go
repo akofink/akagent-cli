@@ -58,7 +58,8 @@ func (s *Service) Outcome(id string) (Outcome, error) {
 }
 
 // CardProblem reports why an answer to this ask would be refused for its card
-// file, or nil. A view uses it to say so before the operator picks an answer.
-func (it Item) CardProblem() error {
-	return checkCard(it.message())
+// file, or nil. A view uses it to say so before the operator picks an answer,
+// and passes the reader it will give Answer as ReadCard.
+func (it Item) CardProblem(read CardReader) error {
+	return checkCard(it.message(), read)
 }

@@ -2,6 +2,9 @@ package operator
 
 import (
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -89,5 +92,41 @@ func TestAnswerPrecheckRefusesBeforeAnythingIsSent(t *testing.T) {
 	}
 	if got, _ := f.svc.Outcome(id); got != OutcomeOpen {
 		t.Fatalf("outcome = %q, want open", got)
+	}
+}
+
+// A view that reads less than the terminal cannot skip the card check with its
+// reader: where it will not read, the answer is refused.
+func TestAnswerIsRefusedWhenTheViewWillNotReadTheCard(t *testing.T) {
+	card := filepath.Join(t.TempDir(), "card.md")
+	figure := filepath.Join(t.TempDir(), "plan.svg")
+	if err := os.WriteFile(figure, []byte("<svg/>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(card, []byte("Ship\n\n![plan]("+figure+")\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, refused := range []string{card, figure} {
+		f := newFixture(t)
+		res, err := f.svc.Ask(AskInput{From: "agent:a", Artifact: card, Envelope: Envelope{Type: "poll", Title: "go?", Options: []Option{{Key: "y", Label: "Yes"}, {Key: "n", Label: "No"}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := func(path string) ([]byte, error) {
+			if path == refused {
+				return nil, fmt.Errorf("%s: %w", path, ErrCardFileRefused)
+			}
+			return os.ReadFile(path)
+		}
+		if _, err := f.svc.Answer(AnswerInput{ID: res.ID, Choice: "y", ReadCard: read}); !IsCardUnchecked(err) {
+			t.Fatalf("with %s refused: %v, want card_unchecked", filepath.Base(refused), err)
+		}
+		if outcome, err := f.svc.Outcome(res.ID); err != nil || outcome != OutcomeOpen {
+			t.Fatalf("the ask is %q, %v", outcome, err)
+		}
+		// The terminal's check reads both and answers.
+		if _, err := f.svc.Answer(AnswerInput{ID: res.ID, Choice: "y"}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

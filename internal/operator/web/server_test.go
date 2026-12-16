@@ -1016,3 +1016,141 @@ func TestOnlyUseResetsTheIdleClock(t *testing.T) {
 		t.Fatal("a poll after a key press did not count as use")
 	}
 }
+
+// Safety: every card read the page triggers stays inside the card's snapshot
+// folder. A file outside it can be unchanged, edited or gone, and the page's
+// answer to all three is the same, because it never looks. The ask has a
+// recorded card digest, so it is not answered without the check either.
+func TestCardOutsideTheSnapshotsIsNeitherReadNorAnswered(t *testing.T) {
+	f := newFixture(t)
+	outside := filepath.Join(t.TempDir(), "plan.md")
+	f.write(outside, "Ship on Friday\n")
+	id := f.ask(outside, poll("go?"))
+	states := []struct {
+		name  string
+		apply func()
+	}{
+		{"unchanged", func() {}},
+		{"edited", func() { f.write(outside, "Ship on Friday AND delete the old bucket\n") }},
+		{"deleted", func() {
+			if err := os.Remove(outside); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, state := range states {
+		state.apply()
+		c := f.card(id)
+		if c.Problem != "card_unchecked" {
+			t.Errorf("%s: the card view says %q, want card_unchecked", state.name, c.Problem)
+		}
+		if got := f.answer(c, nil); got.OK || got.Why != "card_unchecked" {
+			t.Fatalf("%s: answer = %+v, want card_unchecked", state.name, got)
+		}
+		f.untouched(id)
+	}
+	if got := f.dismiss(f.card(id), nil); !got.OK {
+		t.Fatalf("it must stay dismissible: %+v", got)
+	}
+}
+
+func TestFiguresTheCheckWouldReadOutsideTheSnapshotFolder(t *testing.T) {
+	outsideDir := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		// figure prepares the snapshot folder and returns the image destination.
+		figure func(t *testing.T, f *fixture, dir string) string
+	}{
+		{"absolute path", func(t *testing.T, f *fixture, dir string) string {
+			path := filepath.Join(outsideDir, "absolute.svg")
+			f.write(path, figureSVG)
+			return path
+		}},
+		{"parent path", func(t *testing.T, f *fixture, dir string) string {
+			f.write(filepath.Join(filepath.Dir(dir), "neighbor.svg"), figureSVG)
+			return "../neighbor.svg"
+		}},
+		{"missing parent path", func(t *testing.T, f *fixture, dir string) string {
+			return "../nothing.svg"
+		}},
+		{"symlink out", func(t *testing.T, f *fixture, dir string) string {
+			path := filepath.Join(outsideDir, "target.svg")
+			f.write(path, figureSVG)
+			if err := os.Symlink(path, filepath.Join(dir, "link.svg")); err != nil {
+				t.Fatal(err)
+			}
+			return "link.svg"
+		}},
+		{"symlinked folder out", func(t *testing.T, f *fixture, dir string) string {
+			f.write(filepath.Join(outsideDir, "nested.svg"), figureSVG)
+			if err := os.Symlink(outsideDir, filepath.Join(dir, "sub")); err != nil {
+				t.Fatal(err)
+			}
+			return "sub/nested.svg"
+		}},
+		{"over the page's cap", func(t *testing.T, f *fixture, dir string) string {
+			f.write(filepath.Join(dir, "big.svg"), figureSVG+strings.Repeat(" ", maxFigureBytes))
+			return "big.svg"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			dir := filepath.Join(f.root, "card-snapshots", "s1")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			card := f.snapshot("s1", "Ship on Friday\n\n![plan]("+tc.figure(t, f, dir)+")\n", nil)
+			id := f.ask(card, poll("go?"))
+			c := f.card(id)
+			if c.Problem != "card_unchecked" {
+				t.Errorf("the card view says %q, want card_unchecked", c.Problem)
+			}
+			if got := f.answer(c, nil); got.OK || got.Why != "card_unchecked" {
+				t.Fatalf("answer = %+v, want card_unchecked", got)
+			}
+			f.untouched(id)
+		})
+	}
+}
+
+// The check still passes for everything that is inside the folder, including a
+// figure in a subfolder and one that was already missing when the ask was sent.
+func TestFiguresInsideTheSnapshotFolderStillAnswer(t *testing.T) {
+	f := newFixture(t)
+	dir := filepath.Join(f.root, "card-snapshots", "s1")
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.write(filepath.Join(dir, "sub", "deep.svg"), figureSVG)
+	card := f.snapshot("s1", "![a](plan.svg) ![b](./sub/deep.svg) ![c](never.svg) ![d](https://example.com/x.svg) ![e]("+filepath.Join(dir, "plan.svg")+")\n", map[string]string{"plan.svg": figureSVG})
+	id := f.ask(card, poll("go?"))
+	c := f.card(id)
+	if c.Problem != "" {
+		t.Fatalf("the card view says %q", c.Problem)
+	}
+	f.write(filepath.Join(dir, "sub", "deep.svg"), figureSVG+"<!-- edited -->")
+	if got := f.answer(c, nil); got.OK || got.Why != whyCardChanged {
+		t.Fatalf("an edited figure in a subfolder: %+v", got)
+	}
+	f.write(filepath.Join(dir, "sub", "deep.svg"), figureSVG)
+	if got := f.answer(f.card(id), nil); !got.OK {
+		t.Fatalf("answer: %+v", got)
+	}
+}
+
+// A notice is closed, not answered, and the terminal does not check its card
+// either. "Got it" keeps working for one that names a file elsewhere.
+func TestNoticeWithACardOutsideTheSnapshotsIsStillMarkedRead(t *testing.T) {
+	f := newFixture(t)
+	outside := filepath.Join(t.TempDir(), "report.md")
+	f.write(outside, "Disk is fine\n")
+	id := f.ask(outside, operator.Envelope{Type: "ack", Title: "Disk"})
+	f.write(outside, "Disk is failing\n")
+	c := f.card(id)
+	if c.Problem != "" {
+		t.Fatalf("the page looked at the file: %q", c.Problem)
+	}
+	if got := f.dismiss(c, func(r *request) { r.Digest = c.Digest }); !got.OK {
+		t.Fatalf("Got it: %+v", got)
+	}
+}

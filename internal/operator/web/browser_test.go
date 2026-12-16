@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -481,4 +482,309 @@ func TestBrowserEditedCardFile(t *testing.T) {
 	b.waitFor("the dismiss confirm", `!document.getElementById('confirm').hidden`)
 	b.press("y", 0)
 	waitReply(t, f, id, `"dismissed":true`)
+}
+
+// holdReplies lets a test act while an answer or a dismissal is in flight:
+// after hold, the page does not see the server's reply to the next one until
+// release is called.
+func (b *browser) hold() {
+	b.t.Helper()
+	b.eval(`(() => {
+  if (!window.holdInstalled) {
+    window.holdInstalled = true;
+    const real = window.fetch.bind(window);
+    window.fetch = async (path, init) => {
+      const r = await real(path, init);
+      if (window.holding && /^\/api\/(answer|dismiss)$/.test(String(path))) {
+        window.holding = false;
+        await new Promise(done => { window.held = done; });
+      }
+      return r;
+    };
+  }
+  window.holding = true;
+  window.held = null;
+})()`)
+}
+
+func (b *browser) waitHeld() {
+	b.t.Helper()
+	b.waitFor("the request to be in flight", `!!window.held`)
+}
+
+func (b *browser) release() {
+	b.t.Helper()
+	b.eval(`window.held(); window.held = null`)
+}
+
+func (b *browser) click(selector string) {
+	b.t.Helper()
+	quoted, _ := json.Marshal(selector)
+	b.eval(`document.querySelector(` + string(quoted) + `).click()`)
+}
+
+// stays checks, after giving the page time to do otherwise, that expression
+// still holds.
+func (b *browser) stays(what, expression string) {
+	b.t.Helper()
+	time.Sleep(700 * time.Millisecond)
+	if b.eval(expression) != "true" {
+		b.t.Fatalf("%s\npage says:\n%s", what, b.eval("document.body.innerText"))
+	}
+}
+
+func titled(title string) string {
+	quoted, _ := json.Marshal(title)
+	return `document.getElementById('title').textContent === ` + string(quoted)
+}
+
+const confirmUp = `!document.getElementById('confirm').hidden`
+
+// Safety: a confirmation is only ever shown over the card it will answer.
+func TestBrowserConfirmationStaysWithItsCard(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask("", approval())
+	paper := poll("Order paper?")
+	paper.Options[0].Label, paper.Options[1].Label = "A ream", "A box"
+	other := f.ask("", paper)
+	b := openPage(t, f)
+	b.showing("Delete the old exports?")
+
+	b.press("1", 0)
+	b.hold()
+	b.press("Enter", 0)
+	b.waitHeld()
+	b.click(".dot:nth-child(2)")
+	b.stays("another card was opened while an answer was in flight", titled("Delete the old exports?"))
+
+	b.release()
+	b.waitFor("the confirm", confirmUp)
+	b.click(".dot:nth-child(2)")
+	b.stays("another card was opened under a pending confirmation", confirmUp+` && `+titled("Delete the old exports?"))
+	if got := b.eval(`document.getElementById('confirm-text').textContent`); got != "First" {
+		t.Fatalf("the confirmation describes %q, and y would send First", got)
+	}
+	b.press("y", 0)
+	waitReply(t, f, id, `"choice":"one"`)
+
+	// The queue is free again afterwards.
+	b.showing("Order paper?")
+	f.untouched(other)
+}
+
+// Safety: what the confirmation says is what y sends, note included.
+func TestBrowserNoteIsFrozenWhileSendingAndConfirming(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask("", approval())
+	b := openPage(t, f)
+	b.showing("Delete the old exports?")
+
+	b.press("1", 0)
+	b.press("n", 0)
+	b.typeText("keep June")
+	b.hold()
+	b.press("Enter", 4)
+	b.waitHeld()
+	b.typeText(" and delete July")
+	if got := b.eval(`document.getElementById('note').value`); got != "keep June" {
+		t.Fatalf("the note changed to %q while it was being sent", got)
+	}
+	b.release()
+	b.waitFor("the confirm", confirmUp)
+	if got := b.eval(`document.getElementById('confirm-text').textContent`); got != "First · with your note: “keep June”" {
+		t.Fatalf("the confirmation says %q", got)
+	}
+	b.eval(`document.getElementById('note').focus()`)
+	b.typeText(" and July")
+	if got := b.eval(`document.getElementById('note').value`); got != "keep June" {
+		t.Fatalf("the note changed to %q under the confirmation", got)
+	}
+
+	// Going back gives the note back for editing.
+	b.eval(`document.activeElement.blur()`)
+	b.press("Escape", 0)
+	b.waitFor("the confirm to close", `document.getElementById('confirm').hidden`)
+	b.eval(`(() => { const n = document.getElementById('note'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); })()`)
+	b.typeText(" only")
+	b.press("Enter", 4)
+	b.waitFor("the confirm again", confirmUp)
+	b.eval(`document.activeElement && document.activeElement.blur()`)
+	b.press("y", 0)
+	waitReply(t, f, id, `"note":"keep June only"`)
+}
+
+// A free-text answer is locked the same way.
+func TestBrowserTextAnswerIsFrozenWhileSending(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask("", operator.Envelope{Type: "text", Title: "What name?"})
+	b := openPage(t, f)
+	b.showing("What name?")
+
+	b.press("i", 0)
+	b.typeText("akmac")
+	b.hold()
+	b.press("Enter", 4)
+	b.waitHeld()
+	b.typeText("-2")
+	if got := b.eval(`document.getElementById('text').value`); got != "akmac" {
+		t.Fatalf("the answer changed to %q while it was being sent", got)
+	}
+	b.release()
+	waitReply(t, f, id, `"text":"akmac"`)
+}
+
+// Once y is pressed the answer is on its way, so going back would be a lie.
+func TestBrowserCannotGoBackFromAConfirmationThatIsSending(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask("", approval())
+	b := openPage(t, f)
+	b.showing("Delete the old exports?")
+
+	b.press("1", 0)
+	b.press("Enter", 0)
+	b.waitFor("the confirm", confirmUp)
+	b.hold()
+	b.press("y", 0)
+	b.waitHeld()
+	b.press("Escape", 0)
+	b.stays("Esc took the confirmation down while its answer was being sent", confirmUp)
+	b.click("#confirm-no")
+	b.stays("Go back took the confirmation down while its answer was being sent", confirmUp)
+	b.release()
+	waitReply(t, f, id, `"choice":"one"`)
+}
+
+// The banner's button redraws the card, so it waits for a submission too.
+func TestBrowserBannerWaitsForASubmission(t *testing.T) {
+	f := newFixture(t)
+	card := f.snapshot("s1", "Ship on Friday\n", nil)
+	env := poll("Ship?")
+	env.Blocking = true
+	id := f.ask(card, env)
+	f.write(card, "Ship on Friday, edited\n")
+	b := openPage(t, f)
+	b.showing("Ship?")
+	b.says("without a revision, so it cannot be answered")
+
+	b.hold()
+	b.press("x", 0)
+	b.waitHeld()
+	env.Title = "Ship, and delete the bucket?"
+	f.revise(id, card, env)
+	b.click("#banner-button")
+	b.stays("the banner redrew the card while a dismissal was in flight", titled("Ship?"))
+	b.release()
+	f.untouched(id)
+}
+
+// The second click of a double click lands on whatever the first one brought up.
+func TestBrowserDoubleClickAnswersOnce(t *testing.T) {
+	f := newFixture(t)
+	first := operator.Envelope{Type: "ack", Title: "Battery is low", Urgency: "now"}
+	one := f.ask("", first)
+	two := f.ask("", operator.Envelope{Type: "ack", Title: "Disk is nearly full", Urgency: "low"})
+	b := openPage(t, f)
+	b.showing("Battery is low")
+
+	click := func(detail int) {
+		b.eval(fmt.Sprintf(`document.getElementById('send').dispatchEvent(new MouseEvent('click', {bubbles: true, detail: %d}))`, detail))
+	}
+	click(1)
+	b.showing("Disk is nearly full")
+	if outcome, err := f.svc.Outcome(one); err != nil || outcome != operator.OutcomeClosed {
+		t.Fatalf("the first notice is %q, %v", outcome, err)
+	}
+	click(2)
+	time.Sleep(700 * time.Millisecond)
+	f.untouched(two)
+
+	// Confirm is the same: only a click of its own confirms.
+	id := f.ask("", approval())
+	b.waitFor("the approval in the queue", `document.querySelectorAll('.dot').length === 2`)
+	b.click(".dot:nth-child(1)")
+	b.showing("Delete the old exports?")
+	b.press("1", 0)
+	b.press("Enter", 0)
+	b.waitFor("the confirm", confirmUp)
+	b.eval(`document.getElementById('confirm-yes').dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 2}))`)
+	time.Sleep(700 * time.Millisecond)
+	f.untouched(id)
+	b.press("y", 0)
+	waitReply(t, f, id, `"choice":"one"`)
+}
+
+// Safety: a pick is for the text it was made on, however the operator gets back
+// to the card.
+func TestBrowserPickDoesNotFollowARevision(t *testing.T) {
+	f := newFixture(t)
+	env := poll("What about the old exports?")
+	env.Urgency = "now"
+	env.Options[0].Label = "Keep them"
+	id := f.ask("", env)
+	f.ask("", poll("Order paper?"))
+	b := openPage(t, f)
+	b.showing("What about the old exports?")
+
+	b.press("1", 0)
+	b.press("n", 0)
+	b.typeText("after the backup")
+	b.press("Escape", 0)
+	b.press("j", 0)
+	b.showing("Order paper?")
+
+	// Coming back to the same text keeps the pick.
+	b.press("k", 0)
+	b.showing("What about the old exports?")
+	if got := b.eval(`document.querySelectorAll('.option.picked').length`); got != "1" {
+		t.Fatalf("%s options picked on coming back to an unchanged card, want 1", got)
+	}
+
+	b.press("j", 0)
+	b.showing("Order paper?")
+	env.Options[0].Label = "Delete them"
+	f.revise(id, "", env)
+	b.press("k", 0)
+	b.showing("What about the old exports?")
+	b.waitFor("the new label", `document.querySelector('.option .label').textContent === 'Delete them'`)
+	if got := b.eval(`document.querySelectorAll('.option.picked').length`); got != "0" {
+		t.Fatalf("%s options picked on a revised card, want none", got)
+	}
+	b.press("Enter", 0)
+	time.Sleep(700 * time.Millisecond)
+	f.untouched(id)
+	if got := b.eval(`document.getElementById('note').value`); got != "after the backup" {
+		t.Fatalf("the typed note was not kept: %q", got)
+	}
+}
+
+// The same holds when only the card file changed, on an ask with no recorded
+// card digest.
+func TestBrowserPickDoesNotFollowAnEditedCardFile(t *testing.T) {
+	f := newFixture(t)
+	dir := filepath.Join(f.root, "card-snapshots", "late")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	card := filepath.Join(dir, "card.md")
+	env := poll("What about the old exports?")
+	env.Urgency = "now"
+	id := f.ask(card, env)
+	f.write(card, "First keeps them.\n")
+	f.ask("", poll("Order paper?"))
+	b := openPage(t, f)
+	b.showing("What about the old exports?")
+
+	b.press("1", 0)
+	b.press("j", 0)
+	b.showing("Order paper?")
+	f.write(card, "First deletes them.\n")
+	b.press("k", 0)
+	b.showing("What about the old exports?")
+	b.waitFor("the new card text", `document.getElementById('body').textContent.includes('deletes')`)
+	if got := b.eval(`document.querySelectorAll('.option.picked').length`); got != "0" {
+		t.Fatalf("%s options picked on an edited card, want none", got)
+	}
+	b.press("Enter", 0)
+	time.Sleep(700 * time.Millisecond)
+	f.untouched(id)
 }
