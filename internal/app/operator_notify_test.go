@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // notifyEnv is a temporary store with notifications on and a stub
@@ -121,6 +123,14 @@ func (n *notifyEnv) revise(id, title string, extra ...string) {
 	n.run(append([]string{"ask", "--from", "agent:one", "--type", "confirm", "--title", title, "--revise", id}, extra...)...)
 }
 
+// click is the command a notification for id runs, for a store that is not the
+// user's own.
+func (n *notifyEnv) click(id string) string {
+	return `for a in '/opt/akagent' ` + shellQuote(filepath.Join(n.state, "nobody", ".local", "bin", "akagent")) +
+		`; do if [ -f "$a" ] && [ -x "$a" ]; then exec /usr/bin/env ` + shellQuote("XDG_STATE_HOME="+n.state) +
+		` "$a" operator web --detach --card '` + id + `'; fi; done; exit 127`
+}
+
 // posted asserts that exactly one notification was shown since the last look.
 func (n *notifyEnv) posted(id, title string) {
 	n.t.Helper()
@@ -128,7 +138,7 @@ func (n *notifyEnv) posted(id, title string) {
 	if len(calls) != 1 {
 		n.t.Fatalf("the notifier ran %d times, want once: %+v", len(calls), calls)
 	}
-	click := "exec /usr/bin/env " + shellQuote("XDG_STATE_HOME="+n.state) + " '/opt/akagent' operator web --detach --card '" + id + "'"
+	click := n.click(id)
 	want := []string{"-title", "An agent is waiting for you", "-subtitle", "from agent:one", "-group", "akagent-ask-" + notifyKey(id), "-execute", click}
 	if !slices.Equal(calls[0].args, want) || calls[0].stdin != title {
 		n.t.Fatalf("notifier got args %q and message %q\nwant args %q and message %q", calls[0].args, calls[0].stdin, want, title)
@@ -355,7 +365,9 @@ func TestOperatorNotifyOnByDefaultForTheUsersOwnStore(t *testing.T) {
 	n.ownTheStore(t)
 	n.ask("merge", "Merge?", "--blocking")
 	calls := n.calls()
-	if len(calls) != 1 || calls[0].args[len(calls[0].args)-1] != "exec '/opt/akagent' operator web --detach --card 'ask-agent-one-merge'" {
+	home, _ := notifyUserHome()
+	click := "for a in " + shellQuote(filepath.Join(home, ".local", "bin", "akagent")) + ` '/opt/akagent'; do if [ -f "$a" ] && [ -x "$a" ]; then exec "$a" operator web --detach --card 'ask-agent-one-merge'; fi; done; exit 127`
+	if len(calls) != 1 || calls[0].args[len(calls[0].args)-1] != click {
 		t.Fatalf("got %+v", calls)
 	}
 
@@ -425,7 +437,7 @@ func TestOperatorNotifyLaunchesAnAppBundleThroughLaunchServices(t *testing.T) {
 	if split != 10 || !slices.Equal(got[:4], []string{"-W", "-n", "-g", "--stdout"}) || got[5] != "--stderr" || got[7] != "--stdin" || got[9] != bundle {
 		t.Fatalf("open got %q", got)
 	}
-	click := "exec /usr/bin/env " + shellQuote("XDG_STATE_HOME="+n.state) + " '/opt/akagent' operator web --detach --card '" + id + "'"
+	click := n.click(id)
 	if want := []string{"-title", "An agent is waiting for you", "-subtitle", "from agent:one", "-group", "akagent-ask-" + notifyKey(id), "-execute", click}; !slices.Equal(got[split+1:], want) {
 		t.Fatalf("the app got %q\nwant %q", got[split+1:], want)
 	}
@@ -563,6 +575,138 @@ func TestOperatorNotifyClickRunsWithAShortPATH(t *testing.T) {
 	}
 	if want := "operator\nweb\n--detach\n--card\nask-agent-one-merge\nstore=" + n.state + "\n"; string(data) != want {
 		t.Fatalf("the click ran akagent with\n%s\nwant\n%s", data, want)
+	}
+}
+
+// The akagent that sent the ask may be a build that is gone by the time of the
+// click. The installed one, in the logged-in user's ~/.local/bin, stands in for
+// it, and is preferred for the user's own inbox.
+func TestOperatorNotifyClickFindsAnAkagentToRun(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		own               bool
+		sender, installed bool // which exist when the click happens
+		want              string
+	}{
+		{"own store, the sender is gone", true, false, true, "installed"},
+		{"own store, both are there", true, true, true, "installed"},
+		{"own store, nothing is installed", true, true, false, "sender"},
+		{"another store, the sender is gone", false, false, true, "installed"},
+		{"another store, both are there", false, true, true, "sender"},
+		{"neither is there", true, false, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := newNotifyEnv(t)
+			var home string
+			if tc.own {
+				n.ownTheStore(t)
+				home, _ = notifyUserHome()
+			} else {
+				home = filepath.Join(t.TempDir(), "it's a $HOME; home")
+				notifyUserHome = func() (string, error) { return home, nil }
+			}
+			got := filepath.Join(n.log, "clicked")
+			akagent := func(path, who string) {
+				t.Helper()
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				script := "#!/bin/sh\n{ echo " + who + "; for a in \"$@\"; do echo \"$a\"; done; echo \"store=$XDG_STATE_HOME\"; } > " + shellQuote(got) + "\n"
+				if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sender := filepath.Join(t.TempDir(), "worktree", "akagent")
+			akagent(sender, "sender")
+			if tc.installed {
+				akagent(filepath.Join(home, ".local", "bin", "akagent"), "installed")
+			}
+			selfPath = func() (string, error) { return sender, nil }
+			command, err := clickCommand(n.root, "ask-agent-one-merge")
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The notification outlives the build that posted it.
+			if !tc.sender {
+				if err := os.RemoveAll(filepath.Dir(sender)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.Command("/bin/sh", "-c", command)
+			cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin"}
+			cmd.Dir = "/"
+			out, err := cmd.CombinedOutput()
+			if tc.want == "" {
+				if err == nil {
+					t.Fatalf("a click with no akagent to run reported success: %s", out)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("%v: %s\nthe command was %s", err, out, command)
+			}
+			data, err := os.ReadFile(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			store := ""
+			if !tc.own {
+				store = n.state
+			}
+			if want := tc.want + "\noperator\nweb\n--detach\n--card\nask-agent-one-merge\nstore=" + store + "\n"; string(data) != want {
+				t.Fatalf("the click ran\n%s\nwant\n%s", data, want)
+			}
+		})
+	}
+}
+
+// A descriptor the caller inherited is not the helper's: whoever waits for its
+// end, or for a lock on it, is not kept waiting until the helper finishes.
+func TestOperatorNotifyHelperDoesNotHoldTheCallersDescriptors(t *testing.T) {
+	// Without close-on-exec, as a descriptor from a parent process arrives.
+	var pipe [2]int
+	if err := unix.Pipe(pipe[:]); err != nil {
+		t.Fatal(err)
+	}
+	read, write := pipe[0], pipe[1]
+	defer func() { _ = unix.Close(read) }()
+	closed := false
+	defer func() {
+		if !closed {
+			_ = unix.Close(write)
+		}
+	}()
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	if err := startDetachedProcess([]string{"/bin/sh", "-c", "echo $$ > " + shellQuote(pidFile+".tmp") + "; mv " + shellQuote(pidFile+".tmp") + " " + shellQuote(pidFile) + "; exec sleep 60"}); err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	for deadline := time.Now().Add(10 * time.Second); pid == 0; time.Sleep(20 * time.Millisecond) {
+		if data, err := os.ReadFile(pidFile); err == nil {
+			pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the helper never started")
+		}
+	}
+	defer func() { _ = syscall.Kill(pid, syscall.SIGKILL) }()
+	flags, err := unix.FcntlInt(uintptr(write), unix.F_GETFD, 0)
+	if err != nil || flags&unix.FD_CLOEXEC != 0 {
+		t.Fatalf("the caller's own descriptor was left changed: flags %#x, %v", flags, err)
+	}
+	if err := unix.Close(write); err != nil {
+		t.Fatal(err)
+	}
+	closed = true
+	ready, err := unix.Poll([]unix.PollFd{{Fd: int32(read), Events: unix.POLLIN}}, 5000)
+	for err == unix.EINTR {
+		ready, err = unix.Poll([]unix.PollFd{{Fd: int32(read), Events: unix.POLLIN}}, 5000)
+	}
+	if err != nil || ready == 0 {
+		t.Fatalf("the pipe did not end while the helper ran, so the helper holds it: %v", err)
+	}
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("the helper should still be running: %v", err)
 	}
 }
 

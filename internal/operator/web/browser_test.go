@@ -1924,7 +1924,7 @@ func TestBrowserEnterSendsAfterASectionIsOpenedWithTheMouse(t *testing.T) {
 }
 
 // A notification's click names a card. The page opens on it, ahead of the cards
-// that rank before it, and says so when it is no longer waiting.
+// that rank before it, whether or not it is among the cards the page lists.
 func TestBrowserOpensOnTheNamedCard(t *testing.T) {
 	t.Parallel()
 	t.Run("a card behind another", func(t *testing.T) {
@@ -1941,27 +1941,225 @@ func TestBrowserOpensOnTheNamedCard(t *testing.T) {
 		b.press("Enter", 0)
 		waitReply(t, f, paper, `"choice":"two"`)
 	})
-	t.Run("a card that was withdrawn", func(t *testing.T) {
+	t.Run("a card newer than the 100 that are listed", func(t *testing.T) {
 		f := newFixture(t)
-		f.ask("", poll("Which day?"))
+		for i := 0; i < operator.MaxVisible; i++ {
+			// One sender may have only a few asks open.
+			f.advance(time.Second)
+			note := operator.AskInput{From: fmt.Sprintf("agent:n%d", i/5), Envelope: operator.Envelope{Type: "ack", Title: fmt.Sprintf("Note %d", i)}}
+			if _, err := f.svc.Ask(note); err != nil {
+				t.Fatal(err)
+			}
+		}
 		paper := f.ask("", poll("Order paper?"))
-		if _, err := f.svc.Withdraw(operator.WithdrawInput{From: "agent:a", AskID: paper}); err != nil {
+		list, err := f.svc.List()
+		if err != nil {
 			t.Fatal(err)
+		}
+		for _, it := range list.Items {
+			if it.ID == paper {
+				t.Fatal("the card is listed, so this shows nothing")
+			}
 		}
 		f.srv.cfg.Card = paper
 		b := openPage(t, f)
-		b.waitFor("the page to say so", `document.getElementById('toast').textContent === 'That card is no longer waiting.'`)
-		b.showing("Which day?")
+		b.showing("Order paper?")
+		b.press("2", 0)
+		b.press("Enter", 0)
+		waitReply(t, f, paper, `"choice":"two"`)
 	})
-	t.Run("a card that was the last one", func(t *testing.T) {
+}
+
+// askToDelete stores a blocking yes-or-no ask. Such asks look alike, which is
+// what makes answering the wrong one easy.
+func (f *fixture) askToDelete(from, branch string, edit func(*operator.Envelope)) string {
+	f.t.Helper()
+	f.advance(time.Second)
+	env := operator.Envelope{Type: "poll", Title: "Delete branch " + branch + "?", Blocking: true,
+		Options: []operator.Option{{Key: "y", Label: "yes"}, {Key: "n", Label: "no"}}}
+	if edit != nil {
+		edit(&env)
+	}
+	res, err := f.svc.Ask(operator.AskInput{From: from, Envelope: env})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return res.ID
+}
+
+// untouchedFrom is untouched for an ask that from sent.
+func (f *fixture) untouchedFrom(from, id string) {
+	f.t.Helper()
+	for _, prefix := range []string{"ans-", "dis-"} {
+		if m, err := f.svc.Store.ReadMessage(from, prefix+id); err == nil {
+			f.t.Fatalf("%s was sent an answer meant for another card: %s", from, m.Text)
+		}
+	}
+	m, err := f.svc.Store.ReadMessage(f.svc.Address, id)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if m.AckedAt != nil {
+		f.t.Fatalf("the ask from %s was closed", from)
+	}
+}
+
+const (
+	// pageArrived is a page that has drawn what it opens on, whatever that is.
+	pageArrived = `!document.getElementById('stack').hidden || !document.getElementById('banner').hidden`
+	clickedGone = "The card you clicked is no longer waiting."
+)
+
+// Safety: a notification stays up after its card has closed. A click on it
+// opens the page on no card at all, so the keys and clicks meant for that card
+// answer nothing, and moving on to another card is a step of its own.
+func TestBrowserNotificationClickOnAClosedCard(t *testing.T) {
+	t.Parallel()
+	closings := []struct {
+		name  string
+		close func(t *testing.T, f *fixture) string // returns the id the click names
+	}{
+		{"withdrawn", func(t *testing.T, f *fixture) string {
+			id := f.askToDelete("agent:one", "release-1", nil)
+			if _, err := f.svc.Withdraw(operator.WithdrawInput{From: "agent:one", AskID: id}); err != nil {
+				t.Fatal(err)
+			}
+			return id
+		}},
+		{"answered", func(t *testing.T, f *fixture) string {
+			id := f.askToDelete("agent:one", "release-1", nil)
+			if _, err := f.svc.Answer(operator.AnswerInput{ID: id, Choice: "n"}); err != nil {
+				t.Fatal(err)
+			}
+			return id
+		}},
+		{"expired with the notification still up", func(t *testing.T, f *fixture) string {
+			id := f.askToDelete("agent:one", "release-1", func(e *operator.Envelope) {
+				e.Expires = f.svc.Now().Add(time.Minute).Format(time.RFC3339)
+			})
+			f.advance(2 * time.Minute)
+			// Nothing has read the inbox since, which is why it is still up.
+			if m, err := f.svc.Store.ReadMessage(f.svc.Address, id); err != nil || m.AckedAt != nil {
+				t.Fatalf("the ask should be expired and not yet closed: %v", err)
+			}
+			return id
+		}},
+		{"an id that never existed", func(t *testing.T, f *fixture) string {
+			return "ask-agent-one-never"
+		}},
+	}
+	for _, closing := range closings {
+		setup := func(t *testing.T) (f *fixture, other string) {
+			f = newFixture(t)
+			clicked := closing.close(t, f)
+			other = f.askToDelete("agent:two", "release-2", nil)
+			f.srv.cfg.Card = clicked
+			return f, other
+		}
+		t.Run(closing.name+", then 1 and Enter", func(t *testing.T) {
+			f, other := setup(t)
+			b := openPage(t, f)
+			b.waitFor("the page to arrive", pageArrived)
+			settleDown()
+			said, title := b.eval(banner), b.eval(`document.getElementById('stack').hidden ? '' : document.getElementById('title').textContent`)
+			b.press("1", 0)
+			b.press("Enter", 0)
+			time.Sleep(1200 * time.Millisecond)
+			f.untouchedFrom("agent:two", other)
+			if !strings.Contains(said, clickedGone) || title != "" {
+				t.Fatalf("the page opened on %q, saying %q", title, said)
+			}
+			// That Enter was for the banner. The other card is now up, with nothing
+			// picked, and is answered as any card is.
+			b.showing("Delete branch release-2?")
+			if got := b.eval(`document.querySelectorAll('.option.picked').length`); got != "0" {
+				t.Fatalf("the other card arrived with %s options picked", got)
+			}
+			b.press("Enter", 0)
+			time.Sleep(700 * time.Millisecond)
+			f.untouchedFrom("agent:two", other)
+		})
+		t.Run(closing.name+", then the mouse", func(t *testing.T) {
+			// Where the first option and Send are when the other card is up: that
+			// is where a hand that expects the clicked card goes.
+			ref := newFixture(t)
+			ref.askToDelete("agent:two", "release-2", nil)
+			b := openPage(t, ref)
+			b.showing("Delete branch release-2?")
+			optionX, optionY := b.centerOf(".option:nth-child(1)")
+			sendX, sendY := b.centerOf("#send")
+
+			f, other := setup(t)
+			serve(t, f, b)
+			b.waitFor("the new page to arrive", `location.port === '`+f.srv.host[strings.LastIndex(f.srv.host, ":")+1:]+`' && (`+pageArrived+`)`)
+			settleDown()
+			said, title := b.eval(banner), b.eval(`document.getElementById('stack').hidden ? '' : document.getElementById('title').textContent`)
+			for _, at := range [][2]float64{{optionX, optionY}, {sendX, sendY}} {
+				b.mouse("mousePressed", at[0], at[1], 1)
+				b.mouse("mouseReleased", at[0], at[1], 1)
+				time.Sleep(600 * time.Millisecond)
+			}
+			time.Sleep(600 * time.Millisecond)
+			f.untouchedFrom("agent:two", other)
+			if !strings.Contains(said, clickedGone) || title != "" {
+				t.Fatalf("the page opened on %q, saying %q", title, said)
+			}
+			b.says(clickedGone)
+			b.mouseClick("#banner-button", 1)
+			b.showing("Delete branch release-2?")
+			f.untouchedFrom("agent:two", other)
+		})
+	}
+
+	t.Run("nothing else was waiting, then a card arrives", func(t *testing.T) {
 		f := newFixture(t)
-		paper := f.ask("", poll("Order paper?"))
-		if _, err := f.svc.Withdraw(operator.WithdrawInput{From: "agent:a", AskID: paper}); err != nil {
+		clicked := f.askToDelete("agent:one", "release-1", nil)
+		if _, err := f.svc.Withdraw(operator.WithdrawInput{From: "agent:one", AskID: clicked}); err != nil {
 			t.Fatal(err)
 		}
-		f.srv.cfg.Card = paper
+		f.srv.cfg.Card = clicked
 		b := openPage(t, f)
-		b.waitFor("the page to say so", `document.getElementById('toast').textContent === 'That card is no longer waiting.'`)
-		b.waitFor("the empty page", `!document.getElementById('empty').hidden`)
+		b.waitFor("the page to say so", `document.body.innerText.includes('no longer waiting')`)
+		other := f.askToDelete("agent:two", "release-2", nil)
+		b.waitFor("the page to have listed the new card", `document.title === '(1) Cards'`)
+		settleDown()
+		said := b.eval(banner)
+		b.press("1", 0)
+		b.press("Enter", 0)
+		time.Sleep(1200 * time.Millisecond)
+		f.untouchedFrom("agent:two", other)
+		if !strings.Contains(said, clickedGone) {
+			t.Fatalf("the page says %q", said)
+		}
+		b.showing("Delete branch release-2?")
+	})
+
+	t.Run("nothing else is waiting", func(t *testing.T) {
+		f := newFixture(t)
+		f.srv.cfg.Card = "ask-agent-one-never"
+		b := openPage(t, f)
+		b.says(clickedGone)
+		b.press("Enter", 0)
+		b.waitFor("the empty page", `!document.getElementById('empty').hidden && document.getElementById('banner').hidden`)
+	})
+
+	t.Run("the page is reloaded", func(t *testing.T) {
+		f, other := func() (*fixture, string) {
+			f := newFixture(t)
+			other := f.askToDelete("agent:two", "release-2", nil)
+			f.srv.cfg.Card = "ask-agent-one-never"
+			return f, other
+		}()
+		b := openPage(t, f)
+		b.says(clickedGone)
+		b.eval(`window.beforeReload = true`)
+		b.call("Page.reload", nil, nil)
+		b.waitFor("the reloaded page to arrive", `!window.beforeReload && (`+pageArrived+`)`)
+		settleDown()
+		b.press("1", 0)
+		b.press("Enter", 0)
+		time.Sleep(1200 * time.Millisecond)
+		f.untouchedFrom("agent:two", other)
+		b.showing("Delete branch release-2?")
 	})
 }

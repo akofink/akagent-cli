@@ -256,7 +256,7 @@ akagent operator web --detach      # starts the page on its own and returns
 
 `operator web` serves the same inbox as a page on this machine and shows one ask at a time, with its card and figures. It runs in the foreground until Ctrl-C, or until nobody has used the page for the idle time. An open tab that nobody touches does not count as use.
 
-`--card <ask-id>` opens the page on that ask. If it is no longer waiting, the page says so and opens on the first one. `--detach` starts the same page in a process of its own, which opens the browser and stops by itself after the idle time, and returns at once. It is what a click on a [notification](#notifications) runs. Each run is a separate server on its own port with its own tab; a page that is already open keeps working.
+`--card <ask-id>` opens the page on that ask, including one newer than the 100 the page lists. If it is no longer waiting, the page says so and shows no card until the operator presses Enter or **Next card**, so keys and clicks meant for that ask cannot answer another. `--detach` starts the same page in a process of its own, which opens the browser and stops by itself after the idle time, and returns at once. It is what a click on a [notification](#notifications) runs. Each run is a separate server on its own port with its own tab; a page that is already open keeps working.
 
 | Key | Action |
 | --- | --- |
@@ -301,6 +301,7 @@ On a Mac with [`terminal-notifier`](https://github.com/julienXX/terminal-notifie
 - It reads "An agent is waiting for you", the sender's [name](#readable-names), and the ask's title. It never shows the detail, the options or the card, because a notification can be read on a locked or shared screen.
 - A click runs `akagent operator web --detach --card <ask-id>`: the [browser page](#browser-page) opens on that ask, in a new tab. No page or service has to be running first.
 - A new blocking ask gets one notification, and so does each revision that is blocking, which replaces the previous one. A retried send of the same revision gets none. Asks that are not blocking get none.
+- Clicking it opens the [page](#browser) on the ask. The click runs the installed `~/.local/bin/akagent`, or the akagent that sent the ask if nothing is installed there. For a store other than the user's own, the sender comes first.
 - The notification is removed when the ask is answered, dismissed or withdrawn through `akagent`, or revised to be non-blocking. An expired ask's is removed when an operator command closes it. Removal is best effort.
 
 The command that stored or closed the ask starts a short-lived helper and does not wait for it, so a slow, failing or missing notifier never delays the command or changes its output or exit code. The helper gives the notifier 10 seconds, and runs it without the asking agent's environment. It launches the `terminal-notifier` app through `open`, because macOS refuses the notifier permission when it is run directly from an agent's terminal.

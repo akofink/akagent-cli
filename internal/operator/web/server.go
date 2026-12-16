@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/akofink/akagent-cli/internal/operator"
+	"github.com/akofink/akagent-cli/internal/store"
 )
 
 //go:embed page.html
@@ -54,8 +55,9 @@ type Config struct {
 	StateRoot string
 	// Idle is how long the server runs with nobody using the page.
 	Idle time.Duration
-	// Card, when set, is the id of the ask the page opens on. An ask that is no
-	// longer open by then is said so, and the page opens on the first one.
+	// Card, when set, is the id of the ask the page opens on. When that ask is
+	// no longer open, the page says so and opens no other card until the
+	// operator asks for one.
 	Card string
 }
 
@@ -389,6 +391,9 @@ type cardView struct {
 	Problem string `json:"problem,omitempty"`
 }
 
+// outcomeUnknown is an id with no ask behind it in this inbox.
+const outcomeUnknown operator.Outcome = "unknown"
+
 type cardResponse struct {
 	Disabled string           `json:"disabled,omitempty"`
 	Error    string           `json:"error,omitempty"`
@@ -503,6 +508,9 @@ func (s *Server) card(id string) cardResponse {
 		return cardResponse{Error: errMessage(err)}
 	}
 	outcome, err := svc.Outcome(id)
+	if store.IsKind(err, store.KindNotFound) {
+		return cardResponse{Outcome: outcomeUnknown}
+	}
 	if err != nil {
 		return cardResponse{Error: errMessage(err)}
 	}

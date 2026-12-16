@@ -180,7 +180,12 @@ const $ = (id) => document.getElementById(id);
 let key = sessionStorage.getItem('akagent-key') || '';
 const launch = new URLSearchParams(location.hash.slice(1));
 let ticket = launch.get('t');
-let wanted = launch.get('c'); // the ask to open on, until the first list is read
+// The ask a notification's click named, until the page has opened on it or the
+// operator has moved on from hearing that it cannot. Until then no other card
+// is opened. It is kept for a reload, which the fragment does not survive.
+let wanted = launch.get('c') || sessionStorage.getItem('akagent-card');
+if (wanted) sessionStorage.setItem('akagent-card', wanted);
+let missed = null;      // {why, text}: why the named ask was not opened
 if (location.hash) history.replaceState(null, '', '/');
 
 let queue = [];         // open asks, as last listed
@@ -372,6 +377,54 @@ async function open(id) {
   }
 }
 
+function clicked() {
+  wanted = missed = null;
+  sessionStorage.removeItem('akagent-card');
+}
+
+// openWanted opens on the ask a click named. It asks about that ask itself,
+// because the list holds only the oldest ones. One that is not waiting is not
+// replaced by another card: the keys and clicks on their way were meant for it.
+async function openWanted() {
+  const id = wanted;
+  loading = true;
+  render();
+  try {
+    let r = {};
+    try {
+      r = await api('/api/card?id=' + encodeURIComponent(id));
+    } catch (e) {
+      if (e.message === 'key') return setProblem('key');
+      if (e.name === 'TypeError') return setProblem('offline');
+    }
+    if (r.disabled) return setProblem('disabled', r.disabled);
+    if (r.card && r.card.id === id) {
+      clicked();
+      try {
+        return draw(r.card);
+      } catch (e) {
+        return draw(unshown({ ...r.card, notice: isNotice(r.card) }));
+      }
+    }
+    if (r.outcome && r.outcome !== 'open') {
+      missed = { why: 'clicked_gone', text: '' };
+    } else {
+      const x = queue.find(x => x.id === id);
+      if (x) {
+        clicked();
+        draw(unshown(x));
+        problemText = r.error || '';
+        return;
+      }
+      missed = { why: 'clicked_unread', text: r.error || '' };
+    }
+    setProblem(missed.why, missed.text);
+  } finally {
+    loading = false;
+    render();
+  }
+}
+
 function label(c) {
   if (c.malformed) return 'Unreadable ask';
   if (c.kind === 'approval') return 'Approval';
@@ -528,6 +581,8 @@ const words = {
   card_unreadable: ['The card file or one of its figures is missing or cannot be read, so it cannot be answered. The agent has to revise it. You can dismiss it with x.', 'Check again  ⏎'],
   card_unchecked: ['The card file or one of its figures is outside the card’s snapshot folder or too large for this page, so the page cannot check that it is unchanged and will not answer it. Answer it in the terminal with akagent operator. You can dismiss it here with x.', 'Check again  ⏎'],
   card_too_large: ['This card is too large to show here, so it cannot be answered from this page. Read and answer it in the terminal with akagent operator. You can dismiss it here with x.', 'Check again  ⏎'],
+  clicked_gone: ['The card you clicked is no longer waiting. Nothing was sent.', 'Next card  ⏎'],
+  clicked_unread: ['The card you clicked could not be read. Nothing was sent.', 'Next card  ⏎'],
   unshown: ['This card could not be shown here. Read and answer it in the terminal with akagent operator. You can dismiss it here with x, and j goes to the next card.', 'Try again  ⏎'],
   disabled: ['The operator inbox is turned off.', 'Try again'],
   error: ['akagent could not read the inbox.', 'Try again'],
@@ -539,7 +594,7 @@ function renderBanner() {
   $('banner').hidden = !problem;
   if (!problem) return;
   $('banner-text').textContent = words[problem][0] + (problemText ? ' (' + problemText + ')' : '');
-  $('banner-button').textContent = words[problem][1];
+  $('banner-button').textContent = missed && problem === missed.why && !queue.length ? 'OK  ⏎' : words[problem][1];
 }
 
 function ready() {
@@ -680,6 +735,11 @@ function confirmYes() {
 function resolveProblem() {
   if (locked()) return;
   const p = problem, id = shown && shown.id;
+  if (missed && p === missed.why) {
+    clicked();
+    if (queue.length) return open(queue[0].id);
+    return draw(null);
+  }
   if (gone(p)) {
     drafts.delete(id);
     queue = queue.filter(x => x.id !== id);
@@ -692,7 +752,7 @@ function resolveProblem() {
     return open(id);
   }
   if (fileProblem(p) && id) return open(id);
-  setProblem(null);
+  setProblem(missed && missed.why, missed && missed.text);
   render();
   refresh();
 }
@@ -718,14 +778,11 @@ async function refresh() {
     notice = state.notice || '';
     loaded = true;
     if (['offline', 'key', 'disabled', 'error'].includes(problem)) setProblem(shown && shown.problem || null);
-    let first = queue.length ? queue[0].id : null;
-    if (wanted) {
-      if (queue.some(x => x.id === wanted)) first = wanted;
-      else toast('That card is no longer waiting.');
-      wanted = null;
-    }
     if (!shown) {
-      if (first) { reading = false; return open(first); }
+      if (wanted && !missed) return await openWanted();
+      if (missed) {
+        if (problem !== missed.why) setProblem(missed.why, missed.text);
+      } else if (queue.length) { reading = false; return open(queue[0].id); }
     } else if (state.shown && !gone(problem) && problem !== 'changed') {
       if (state.shown.outcome !== 'open') setProblem(state.shown.outcome);
       // A placeholder has no digest to compare.

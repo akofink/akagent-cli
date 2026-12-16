@@ -22,7 +22,9 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -168,19 +170,49 @@ func operatorAskChanged(id string, blocking bool) {
 	_ = startDetached([]string{self, "operator", "notify", id})
 }
 
-// startDetachedProcess starts argv in its own session, with no terminal and
-// none of this process's standard streams, so whoever is reading this
-// command's output is not kept waiting and ending it does not end argv.
+// startDetachedProcess starts argv in its own session, with no terminal, none
+// of this process's standard streams and none of its other descriptors, so
+// whoever is reading this command's output, or waiting on anything else it was
+// started with, is not kept waiting and ending it does not end argv.
 func startDetachedProcess(argv []string) error {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = "/"
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
+	if err := startWithoutInheritedDescriptors(cmd); err != nil {
 		return err
 	}
 	// Reaps it when this process lives on, as the view and the page do.
 	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+var inheritedDescriptors sync.Mutex
+
+// startWithoutInheritedDescriptors starts cmd. Go keeps the files it opens
+// itself out of a new process, but not a descriptor this process got from its
+// own parent, so those are marked close-on-exec for the length of the start.
+func startWithoutInheritedDescriptors(cmd *exec.Cmd) error {
+	inheritedDescriptors.Lock()
+	defer inheritedDescriptors.Unlock()
+	var names []string
+	if dir, err := os.Open("/dev/fd"); err == nil {
+		names, _ = dir.Readdirnames(-1)
+		_ = dir.Close()
+	}
+	for _, name := range names {
+		fd, err := strconv.ParseUint(name, 10, 31)
+		if err != nil || fd < 3 {
+			continue
+		}
+		flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0)
+		if err != nil || flags&unix.FD_CLOEXEC != 0 {
+			continue
+		}
+		if _, err := unix.FcntlInt(uintptr(fd), unix.F_SETFD, flags|unix.FD_CLOEXEC); err == nil {
+			defer func() { _, _ = unix.FcntlInt(uintptr(fd), unix.F_SETFD, flags) }()
+		}
+	}
+	return cmd.Start()
 }
 
 // operatorNotify is the detached helper. It is not in the usage text.
@@ -332,9 +364,13 @@ func notifierEnv() []string {
 }
 
 // clickCommand is what a click runs, through /bin/sh with a short PATH and the
-// desktop session's environment: this akagent by its absolute path, starting
-// the page on the ask. Its only variable parts are that path, a validated ask
-// id and, for a store other than the user's own, where that store is.
+// desktop session's environment: akagent by an absolute path, starting the page
+// on the ask. A notification can outlive the build that posted it, so there are
+// two paths and the first that can be run is: this akagent and the installed
+// one, in the logged-in user's ~/.local/bin. The installed one comes first for
+// the user's own inbox. Nothing from the ask is in the command but its
+// validated id; the rest is those paths and, for a store other than the user's
+// own, where that store is.
 func clickCommand(root, id string) (string, error) {
 	self, err := selfPath()
 	if err != nil {
@@ -343,11 +379,23 @@ func clickCommand(root, id string) (string, error) {
 	if !filepath.IsAbs(self) || !validAskID(id) {
 		return "", errors.New("no absolute akagent path or valid ask id for the click")
 	}
-	command := "exec "
-	if !ownStateRoot(root) {
-		command += "/usr/bin/env " + shellQuote("XDG_STATE_HOME="+filepath.Dir(root)) + " "
+	own := ownStateRoot(root)
+	paths := []string{shellQuote(self)}
+	if home, herr := notifyUserHome(); herr == nil && filepath.IsAbs(home) {
+		if installed := filepath.Join(home, ".local", "bin", "akagent"); installed != self {
+			if own {
+				paths = []string{shellQuote(installed), shellQuote(self)}
+			} else {
+				paths = append(paths, shellQuote(installed))
+			}
+		}
 	}
-	return command + shellQuote(self) + " operator web --detach --card " + shellQuote(id), nil
+	run := "exec "
+	if !own {
+		run += "/usr/bin/env " + shellQuote("XDG_STATE_HOME="+filepath.Dir(root)) + " "
+	}
+	run += `"$a" operator web --detach --card ` + shellQuote(id)
+	return "for a in " + strings.Join(paths, " ") + `; do if [ -f "$a" ] && [ -x "$a" ]; then ` + run + "; fi; done; exit 127", nil
 }
 
 func shellQuote(s string) string {
