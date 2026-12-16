@@ -43,6 +43,9 @@ func taskStalledCommand(args []string, stdout io.Writer, state *store.Store, man
 	}
 	needOutcome := func(id string) string {
 		task, err := manager.Inspect(id)
+		if store.IsKind(err, store.KindNotFound) {
+			return derived.NeedMissing
+		}
 		if err != nil {
 			return derived.NeedOpen
 		}

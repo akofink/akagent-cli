@@ -31,6 +31,7 @@ const (
 	NeedSucceeded  = "succeeded"
 	NeedFailed     = "failed"
 	NeedUnverified = "unverified"
+	NeedMissing    = "missing"
 )
 
 // TaskOutcome classifies a task as a prerequisite. Only a recorded success is
@@ -73,8 +74,8 @@ type StalledSnapshot struct {
 	Snapshot
 	// LastActivity is the newest recorded task or execution event.
 	LastActivity time.Time
-	// NeedOutcome classifies a linked task with TaskOutcome. A task that does
-	// not exist or cannot be read is NeedOpen.
+	// NeedOutcome classifies a linked task with TaskOutcome. A task with no
+	// record is NeedMissing; one that cannot be read is NeedOpen.
 	NeedOutcome func(id string) string
 }
 
@@ -149,13 +150,21 @@ func stalledRows(snapshot StalledSnapshot, runner Runner, options StalledOptions
 			outcome := snapshot.NeedOutcome(id)
 			grouped[outcome] = append(grouped[outcome], id)
 		}
-		// A failure is reported at once; success only when nothing is left.
+		// Work that can no longer succeed as recorded is reported at once;
+		// success only when nothing is left.
+		var unknown []string
+		if ids := grouped[NeedUnverified]; len(ids) > 0 {
+			unknown = append(unknown, "needed work ended without a recorded success: "+strings.Join(ids, " "))
+		}
+		if ids := grouped[NeedMissing]; len(ids) > 0 {
+			unknown = append(unknown, "needed work has no task record: "+strings.Join(ids, " "))
+		}
 		switch {
 		case len(grouped[NeedFailed]) > 0:
 			rows = append(rows, row(StalledWaitFailed, "needed work failed: "+strings.Join(grouped[NeedFailed], " "), "Not ready to start: read how the needed work failed, then replace it, replan, or close this task"))
+		case len(unknown) > 0:
+			rows = append(rows, row(StalledWaitUnverified, strings.Join(unknown, "; "), "Not known to be ready: verify how the needed work ended before starting this task"))
 		case len(grouped[NeedOpen]) > 0:
-		case len(grouped[NeedUnverified]) > 0:
-			rows = append(rows, row(StalledWaitUnverified, "needed work ended without a recorded success: "+strings.Join(grouped[NeedUnverified], " "), "Not known to be ready: verify how the needed work ended before starting this task"))
 		default:
 			rows = append(rows, row(StalledWaitCleared, "needs "+strings.Join(*needs, " ")+", all succeeded", "Start or resume this task, or close it"))
 		}

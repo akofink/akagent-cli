@@ -78,7 +78,10 @@ func TestStalledRules(t *testing.T) {
 		{name: "both done", task: store.Manifest{Needs: both}, last: fresh, outcomes: map[string]string{"dep": "succeeded", "other": "succeeded"}, want: []string{"wait_cleared"}},
 		{name: "failed beside open", task: store.Manifest{Needs: both}, last: fresh, outcomes: map[string]string{"dep": "failed"}, want: []string{"wait_failed"}},
 		{name: "failed beside done", task: store.Manifest{Needs: both}, last: fresh, outcomes: map[string]string{"dep": "succeeded", "other": "failed"}, want: []string{"wait_failed"}},
-		{name: "unverified beside open", task: store.Manifest{Needs: both}, last: fresh, outcomes: map[string]string{"dep": "unverified"}},
+		{name: "unverified beside open", task: store.Manifest{Needs: both}, last: fresh, outcomes: map[string]string{"dep": "unverified"}, want: []string{"wait_unverified"}},
+		{name: "need missing", task: store.Manifest{Needs: needs}, last: fresh, outcomes: map[string]string{"dep": "missing"}, want: []string{"wait_unverified"}},
+		{name: "missing beside open", task: store.Manifest{Needs: both}, last: fresh, outcomes: map[string]string{"dep": "missing"}, want: []string{"wait_unverified"}},
+		{name: "failed beside missing", task: store.Manifest{Needs: both}, last: fresh, outcomes: map[string]string{"dep": "missing", "other": "failed"}, want: []string{"wait_failed"}},
 		{name: "deferred and old", task: store.Manifest{Disposition: "deferred", Needs: needs}, last: old, outcomes: done},
 		{name: "deferred with dead attempt", task: store.Manifest{Disposition: "deferred"}, executions: []store.Execution{tmux}, runner: scriptedRunner{output: "%1|@1|1:2|\n"}, last: old, want: []string{"execution_gone"}},
 		{name: "finished", task: store.Manifest{Lifecycle: "finished"}, executions: []store.Execution{tmux}, last: old},
@@ -123,20 +126,23 @@ func TestTaskStalledCommandIsReadOnly(t *testing.T) {
 		}
 		return report
 	}
-	if report := run(); report.Checked != 3 || report.Total != 0 {
-		t.Fatalf("open need: %+v", report)
+	// An open need is silent; one with no record is reported as missing, not as outstanding work.
+	if report := run(); report.Checked != 3 || report.Total != 1 || report.Stalled[0].TaskID != "orphan" || report.Stalled[0].Kind != "wait_unverified" || report.Stalled[0].Detail != "needed work has no task record: never-created" {
+		t.Fatalf("open and missing needs: %+v", report)
 	}
 	mustRun(t, []string{"task", "finish", "blocker", "succeeded", "delivered"})
 	before := runCommand(t, []string{"task", "events", "waiter"})
 	report := run()
-	if report.Checked != 2 || report.Total != 1 || report.Stalled[0].TaskID != "waiter" || report.Stalled[0].Kind != "wait_cleared" || report.Stalled[0].LastActivity == "" {
+	if report.Checked != 2 || report.Total != 2 || report.Stalled[0].TaskID != "orphan" || report.Stalled[1].TaskID != "waiter" || report.Stalled[1].Kind != "wait_cleared" || report.Stalled[1].LastActivity == "" {
 		t.Fatalf("cleared need: %+v", report)
 	}
 	if after := runCommand(t, []string{"task", "events", "waiter"}); after.stdout != before.stdout {
 		t.Fatalf("stalled wrote events:\n%s\n%s", before.stdout, after.stdout)
 	}
 	time.Sleep(5 * time.Millisecond)
-	if report := run("--idle", "1ms"); report.Total != 2 || report.Stalled[0].TaskID != "orphan" || report.Stalled[0].Kind != "idle" {
+	mustRun(t, []string{"task", "create", "--title", "quiet", "--task-id", "quiet"})
+	time.Sleep(5 * time.Millisecond)
+	if report := run("--idle", "1ms"); report.Total != 3 || report.Stalled[1].TaskID != "quiet" || report.Stalled[1].Kind != "idle" {
 		t.Fatalf("idle: %+v", report)
 	}
 	text := runCommand(t, []string{"task", "stalled"})
