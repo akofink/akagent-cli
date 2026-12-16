@@ -124,53 +124,19 @@ func TestTextPromptSendCancelNote(t *testing.T) {
 	}
 }
 
-func TestBatchAcceptSkipsBlockingAndApprovals(t *testing.T) {
+func TestListKeyAAnswersNothing(t *testing.T) {
 	f := newFixture(t)
 	ids := f.mixed()
-	// A non-blocking approval with a recommendation must also be skipped.
-	soft := f.ask(time.Minute, "agent:eta", operator.Envelope{Type: "confirm", Kind: "approval", Title: "Deploy canary?", Recommended: []string{"y"}, Dedupe: "soft"})
 	s := f.session()
 	s.keys("a")
-	if s.M.Mode != ModeBatch || len(s.M.batch) != 4 {
-		t.Fatalf("batch = %d entries, mode %v", len(s.M.batch), s.M.Mode)
+	if s.M.Mode != ModeList {
+		t.Fatalf("mode = %v", s.M.Mode)
 	}
-	review := render(s, 80, 24)
-	if strings.Contains(review, "Merge PR") || strings.Contains(review, "migration") || strings.Contains(review, "Deploy canary?") {
-		t.Fatalf("review lists a blocking ask or approval:\n%s", review)
-	}
-	s.keys("<Enter>")
-	for _, k := range []string{"logs", "region", "suites", "rotate"} {
-		if !f.acked(ids[k]) {
-			t.Fatalf("%s not answered", k)
-		}
-	}
-	for _, id := range []string{ids["merge"], ids["db"], ids["key"], soft, ids["name"]} {
+	s.keys("<Enter><Esc>ay")
+	for name, id := range ids {
 		if f.acked(id) {
-			t.Fatalf("%s must not be batch accepted", id)
+			t.Fatalf("%s was answered", name)
 		}
-	}
-	if !strings.Contains(s.M.Message, "batch: 4 answered") {
-		t.Fatalf("message = %q", s.M.Message)
-	}
-}
-
-func TestBatchNothingEligible(t *testing.T) {
-	f := newFixture(t)
-	f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Kind: "approval", Blocking: true, Title: "M?", Recommended: []string{"y"}, Dedupe: "m"})
-	s := f.session()
-	s.keys("a")
-	if s.M.Mode != ModeList || !strings.Contains(s.M.Message, "nothing to batch") {
-		t.Fatalf("mode %v message %q", s.M.Mode, s.M.Message)
-	}
-}
-
-func TestBatchCancel(t *testing.T) {
-	f := newFixture(t)
-	id := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Title: "Go?", Recommended: []string{"y"}, Dedupe: "g"})
-	s := f.session()
-	s.keys("a<Esc>")
-	if f.acked(id) || s.M.Mode != ModeList {
-		t.Fatal("cancel must not send")
 	}
 }
 
@@ -621,8 +587,9 @@ func TestKeystrokeBudgetForMixedQueue(t *testing.T) {
 	ids := f.mixed()
 	s := f.session()
 	// blocking approval: pick no, confirm; blocking poll: pick b; blocking
-	// provide: type a path; batch the four recommended; text; ack fyi.
-	script := []string{"2<Enter>", "2", "i", "/etc/key.pem", "<Enter>", "a<Enter>", "i", "orion", "<Enter>", "A"}
+	// provide: type a path; each recommended ask on its own (the list order
+	// is logs, region, suites, then text, then rotate); text; ack fyi.
+	script := []string{"2<Enter>", "2", "i", "/etc/key.pem", "<Enter>", "1", "1", "1<Enter>", "i", "orion", "<Enter>", "1", "A"}
 	count := 0
 	for _, part := range script {
 		if part == "/etc/key.pem" || part == "orion" {
@@ -703,5 +670,16 @@ func TestPickerHidesStaleUntilShowAllAndKeepsTypedAddressTagged(t *testing.T) {
 	s.keys("A")
 	if got := s.M.tagged(Recipient{Addr: stale}); got.Tag != TagStale || got.StaleBy != live {
 		t.Fatalf("typed stale = %+v", got)
+	}
+}
+
+func TestOptionKeyAInDetailAnswers(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "poll", Title: "Pick", Options: opts("a=one", "b=two"), Dedupe: "p"})
+	s := f.session()
+	s.keys("<Enter>a")
+	m, err := f.answerOf("agent:a", id)
+	if err != nil || !strings.Contains(m.Text, `"choice":"a"`) {
+		t.Fatalf("reply = %+v, %v", m, err)
 	}
 }

@@ -188,9 +188,6 @@ func Render(m *Model, w, h int) []string {
 	case m.Mode == ModeHelp:
 		body = m.helpBody()
 		footer = []string{" build " + clean(shortRev(m.Build), 12), "any key returns"}
-	case m.Mode == ModeBatch:
-		body = m.batchBody(w)
-		footer = []string{m.Message, "Enter send all  Esc cancel"}
 	case m.Mode == ModePick:
 		body = m.pickBody(w, avail)
 		footer = []string{m.pickNote(), "j/k PgUp/PgDn move  Enter/1-9 select  / filter  t address  Esc"}
@@ -228,9 +225,9 @@ func Render(m *Model, w, h int) []string {
 		footer = []string{m.threadsContext(), "j/k move  Enter open  m reply  M new  Esc back  r refresh  ? help"}
 	default:
 		body = m.listBody(w, avail)
-		footer = []string{m.contextLine(), "j/k move  Enter open  a batch  d snooze  x dismiss  m message  T threads  ? help"}
+		footer = []string{m.contextLine(), "j/k move  Enter open  d snooze  x dismiss  m message  T threads  ? help"}
 		if w >= 112 {
-			footer[1] = "j/k move  Enter open  a batch  A ack fyi  d snooze  x dismiss  m message  T threads  g group  r refresh  ? help"
+			footer[1] = "j/k move  Enter open  A ack fyi  d snooze  x dismiss  m message  T threads  g group  r refresh  ? help"
 		}
 		if m.ThreadUnread > 0 && m.Message == "" && footer[0] == "" {
 			footer[0] = fmt.Sprintf("%d threads with new messages: T opens the threads view", m.unreadThreads())
@@ -933,19 +930,6 @@ func (m *Model) optionLines(it operator.Item, w int) []string {
 	return lines
 }
 
-func (m *Model) batchBody(w int) []string {
-	lines := []string{fmt.Sprintf("Batch accept %d recommended answers", len(m.batch)), "Blocking asks and approvals are never included.", ""}
-	for i, in := range m.batch {
-		it := m.batchOf[i]
-		choice := in.Choice
-		if len(in.Choices) > 0 {
-			choice = strings.Join(in.Choices, ",")
-		}
-		lines = append(lines, fit(fmt.Sprintf("  %-8s -> %s", clean(choice, 24), clean(it.Title, 100)), w-1))
-	}
-	return lines
-}
-
 func (m *Model) helpBody() []string {
 	lines := strings.Split(strings.TrimSpace(`
  Operator inbox keys
@@ -953,8 +937,6 @@ func (m *Model) helpBody() []string {
  1-9 or key    answer confirm/poll with one key (blocking approvals:
                pick, then Enter confirms); multi: digits toggle, Enter
  i / n         type an answer (text, provide) / add a note to the answer
- a             batch accept recommended defaults (never blocking asks
-               or approvals), after a review list
  A             acknowledge fyi notices from the selected sender
  d             snooze a non-blocking ask 1h (local, no answer sent)
  x             dismiss an ask: the asker gets a dismissed reply (a

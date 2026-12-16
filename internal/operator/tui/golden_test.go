@@ -57,13 +57,6 @@ func TestGoldenScreens(t *testing.T) {
 		s.keys("g")
 		checkGolden(t, "mixed10_by_sender", s)
 	})
-	t.Run("batch_review", func(t *testing.T) {
-		f := newFixture(t)
-		f.mixed()
-		s := f.session()
-		s.keys("a")
-		checkGolden(t, "batch_review", s)
-	})
 	t.Run("banner_over_100", func(t *testing.T) {
 		f := newFixture(t)
 		for i := 0; i < 21; i++ {

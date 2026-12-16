@@ -288,23 +288,6 @@ func (s *Session) mutate(e Effect) {
 			return
 		}
 		s.M.Done(fmt.Sprintf("answered %s", e.Summary), e.ID)
-	case EffBatch:
-		sent, failed := 0, 0
-		var last string
-		for _, in := range e.Batch {
-			if err := s.B.Answer(in); err != nil {
-				failed++
-				last = errText(err)
-				continue
-			}
-			sent++
-			s.M.Done("", in.ID)
-		}
-		msg := fmt.Sprintf("batch: %d answered", sent)
-		if failed > 0 {
-			msg += fmt.Sprintf(", %d failed (%s)", failed, last)
-		}
-		s.M.Done(msg)
 	case EffAckFYI:
 		n, err := s.B.AckFYI(e.Sender)
 		if err != nil {

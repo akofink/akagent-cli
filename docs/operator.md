@@ -189,7 +189,6 @@ An explicit `--format` or any subcommand uses CLI output. The single-column view
 | `1`-`9` or the option key | Answer a `confirm` or `poll`. On a `multi`, toggle a choice; `Enter` submits within `min` and `max` |
 | `i` | One-line prompt for `text`, `provide`, and malformed asks. `Enter` sends, `Esc` cancels |
 | `n` / `N` | Note sent with the next answer to that ask |
-| `a` | Batch accept recommended defaults after a review list |
 | `A` | Acknowledge all fyi notices from the selected sender |
 | `d` | Snooze a non-blocking ask for 1 hour, in memory only |
 | `x` | Dismiss. A blocking ask asks for a confirm first (`Enter` confirms, any other key cancels) |
@@ -205,7 +204,6 @@ An explicit `--format` or any subcommand uses CLI output. The single-column view
 Rules behind the keys:
 
 - Only blocking asks of kind `approval` need `Enter`: a key picks, `Enter` confirms, and nothing is preselected. Every other `confirm` and `poll` answers on the key press.
-- Batch accept sends the single `recommended` key of non-blocking `confirm` and `poll` asks, and the recommended set of `multi` asks that satisfy `min` and `max`. It never includes blocking asks, approvals, secret asks, or asks without a recommendation.
 - A blocking ask cannot be snoozed. A snoozed ask stays open and reappears after an hour or on restart.
 - fyi notices collapse to one row per sender at the bottom. An ask expiring within 10 minutes carries an `[exp 7m]` badge; the detail shows the absolute expiry and the sender's default.
 - A `provide` or other ask flagged `secret` is refused with credential-path guidance and nothing is sent.

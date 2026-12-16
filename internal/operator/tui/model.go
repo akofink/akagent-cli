@@ -7,7 +7,6 @@ package tui
 import (
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -31,7 +30,6 @@ const (
 	ModeList Mode = iota
 	ModeDetail
 	ModeInput
-	ModeBatch
 	ModeHelp
 	ModePick
 	ModeConfirm
@@ -63,7 +61,6 @@ type EffectKind int
 
 const (
 	EffAnswer EffectKind = iota + 1
-	EffBatch
 	EffAckFYI
 	EffDismiss
 	EffRefresh
@@ -125,7 +122,6 @@ const AddressHint = "letters, digits and . _ : @ + - only, up to 128 characters,
 type Effect struct {
 	Kind    EffectKind
 	Answer  operator.AnswerInput
-	Batch   []operator.AnswerInput
 	Sender  string
 	ID      string
 	Summary string
@@ -186,9 +182,6 @@ type Model struct {
 	inputID       string
 	inputRevision uint64
 	input         string
-
-	batch   []operator.AnswerInput
-	batchOf []operator.Item
 
 	// Compose and picker state.
 	discovered []Recipient
@@ -569,8 +562,6 @@ func (m *Model) HandleKey(k Key) {
 	switch m.Mode {
 	case ModeInput:
 		m.keyInput(k)
-	case ModeBatch:
-		m.keyBatch(k)
 	case ModePick:
 		m.keyPick(k)
 	case ModeConfirm:
@@ -627,8 +618,6 @@ func (m *Model) keyList(k Key) {
 	case k.Rune == 'g':
 		m.Group = (m.Group + 1) % 3
 		m.Message = "grouping: " + m.Group.String()
-	case k.Rune == 'a':
-		m.startBatch()
 	case k.Rune == 'A':
 		m.ackSender(row, have)
 	case k.Rune == 'd':
@@ -662,7 +651,7 @@ func (m *Model) keyThreadRow(r row, k Key) bool {
 		if !m.refuse() {
 			m.replyInThread(*r.Thread)
 		}
-	case k.Rune == 'a' || k.Rune == 'A' || k.Rune == 'd' || k.Rune == 'x' || k.Rune == 'i' || k.Rune == 'n' || k.Rune == 'N' || (k.Special == "" && k.Rune >= '1' && k.Rune <= '9'):
+	case k.Rune == 'A' || k.Rune == 'd' || k.Rune == 'x' || k.Rune == 'i' || k.Rune == 'n' || k.Rune == 'N' || (k.Special == "" && k.Rune >= '1' && k.Rune <= '9'):
 		m.Message = "that is a conversation: Enter opens it, m replies"
 	default:
 		return false
@@ -1517,63 +1506,4 @@ func (m *Model) SentIn(to, thread string) {
 		}
 	}
 	m.sent = kept
-}
-
-// BatchCandidate returns the answer a batch accept would send for an item.
-// It never includes blocking asks, approvals, secrets, malformed or
-// recommendation-less asks.
-func BatchCandidate(it operator.Item) (operator.AnswerInput, bool) {
-	if it.Blocking || it.Kind == "approval" || it.Secret || it.Malformed || len(it.Recommended) == 0 {
-		return operator.AnswerInput{}, false
-	}
-	switch it.Type {
-	case "confirm", "poll":
-		if len(it.Recommended) != 1 {
-			return operator.AnswerInput{}, false
-		}
-		return operator.AnswerInput{ID: it.ID, ExpectedRevision: &it.Revision, Choice: it.Recommended[0]}, true
-	case "multi":
-		max := it.Envelope.Max
-		if max == 0 {
-			max = len(it.Options)
-		}
-		if n := len(it.Recommended); n < it.Envelope.Min || n > max {
-			return operator.AnswerInput{}, false
-		}
-		return operator.AnswerInput{ID: it.ID, ExpectedRevision: &it.Revision, Choices: append([]string(nil), it.Recommended...)}, true
-	}
-	return operator.AnswerInput{}, false
-}
-
-func (m *Model) startBatch() {
-	if m.refuse() {
-		return
-	}
-	m.batch, m.batchOf = nil, nil
-	for _, it := range m.Visible() {
-		if in, ok := BatchCandidate(it); ok {
-			in.Note = m.notes[it.ID]
-			m.batch = append(m.batch, in)
-			m.batchOf = append(m.batchOf, it)
-		}
-	}
-	if len(m.batch) == 0 {
-		m.Message = "nothing to batch accept (blocking asks and approvals are never batched)"
-		return
-	}
-	m.Mode = ModeBatch
-}
-
-func (m *Model) keyBatch(k Key) {
-	switch {
-	case k.Special == KeyEnter || k.Rune == 'y':
-		m.Mode = ModeList
-		batch := m.batch
-		m.batch, m.batchOf = nil, nil
-		m.emit(Effect{Kind: EffBatch, Batch: batch, Summary: strconv.Itoa(len(batch))})
-	case k.Special == KeyEsc || k.Rune == 'n' || k.Rune == 'q':
-		m.Mode = ModeList
-		m.batch, m.batchOf = nil, nil
-		m.Message = "batch cancelled"
-	}
 }

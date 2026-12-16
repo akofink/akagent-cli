@@ -4,8 +4,6 @@ Operator inbox keys
  1-9 or key    answer confirm/poll with one key (blocking approvals:
                pick, then Enter confirms); multi: digits toggle, Enter
  i / n         type an answer (text, provide) / add a note to the answer
- a             batch accept recommended defaults (never blocking asks
-               or approvals), after a review list
  A             acknowledge fyi notices from the selected sender
  d             snooze a non-blocking ask 1h (local, no answer sent)
  x             dismiss an ask: the asker gets a dismissed reply (a
@@ -20,5 +18,7 @@ Operator inbox keys
  PgUp/PgDn g/G scroll a long detail or conversation (j/k when long)
  g (list)      group: flat, by sender, by task
  r refresh     q quit        ?  this help
+
+
  build unknown
 any key returns
