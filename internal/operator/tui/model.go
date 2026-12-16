@@ -124,10 +124,13 @@ type Effect struct {
 	Answer operator.AnswerInput
 	// Revision is the ask revision on screen when a dismiss was requested.
 	Revision uint64
-	Sender   string
-	ID       string
-	Summary  string
-	Send     operator.SendInput
+	// Displayed maps the notices on screen to their revisions when an ack of
+	// all notices from one sender was requested.
+	Displayed map[string]uint64
+	Sender    string
+	ID        string
+	Summary   string
+	Send      operator.SendInput
 }
 
 // sentEntry is a message the operator sent this session and where it stands.
@@ -948,17 +951,18 @@ func (m *Model) ackSender(r row, have bool) {
 		return
 	}
 	sender := r.Item.From
-	n := 0
+	displayed := map[string]uint64{}
 	for _, it := range m.Visible() {
 		if isFYI(it) && it.From == sender {
-			n++
+			displayed[it.ID] = it.Revision
 		}
 	}
+	n := len(displayed)
 	if n == 0 {
 		m.Message = "no notices from " + operator.Neutralize(sender, 40)
 		return
 	}
-	m.emit(Effect{Kind: EffAckFYI, Sender: sender, Summary: fmt.Sprintf("%d notices", n)})
+	m.emit(Effect{Kind: EffAckFYI, Sender: sender, Displayed: displayed, Summary: fmt.Sprintf("%d notices", n)})
 }
 
 func (m *Model) snooze(r row, have bool) {

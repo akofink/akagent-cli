@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Cards</title>
+<style nonce="__NONCE__">
+:root {
+  --bg: #f4f4f5; --card: #ffffff; --text: #18181b; --muted: #71717a; --line: #e4e4e7;
+  --accent: #2563eb; --accent-soft: #eff6ff; --warn: #92400e; --warn-bg: #fef3c7; --warn-line: #f59e0b;
+  --danger: #b91c1c; --ok: #15803d; --key: #f4f4f5; --shadow: 0 1px 2px rgb(0 0 0 / .04), 0 8px 24px rgb(0 0 0 / .06);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0c0c0e; --card: #18181b; --text: #f4f4f5; --muted: #a1a1aa; --line: #2e2e33;
+    --accent: #60a5fa; --accent-soft: #172554; --warn: #fde68a; --warn-bg: #422006; --warn-line: #b45309;
+    --danger: #f87171; --ok: #4ade80; --key: #27272a; --shadow: none;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0c0c0e; --card: #18181b; --text: #f4f4f5; --muted: #a1a1aa; --line: #2e2e33;
+  --accent: #60a5fa; --accent-soft: #172554; --warn: #fde68a; --warn-bg: #422006; --warn-line: #b45309;
+  --danger: #f87171; --ok: #4ade80; --key: #27272a; --shadow: none;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px;
+  max-width: 1280px; margin: 0 auto; padding: 20px 24px 72px; }
+.layout.solo { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 1040px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+main { min-width: 0; }
+.side { min-width: 0; align-self: start; position: sticky; top: 16px; padding-top: 31px;
+  max-height: calc(100vh - 16px); overflow-y: auto; }
+@media (max-width: 1040px) { .side { position: static; max-height: none; padding-top: 0; } }
+.answer { background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 14px; }
+.queue { display: flex; align-items: center; gap: 10px; margin: 0 2px 12px; font-size: 13px; color: var(--muted); }
+.dots { display: flex; flex-wrap: wrap; gap: 6px; }
+.dot { width: 22px; height: 6px; border-radius: 3px; background: var(--line); border: 0; padding: 0; cursor: pointer; }
+.dot.blocking { background: color-mix(in srgb, var(--danger) 30%, var(--line)); }
+.dot.here { background: var(--accent); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow);
+  padding: 22px 28px 20px; overflow-wrap: anywhere; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.badge { padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); }
+.badge.blocking { color: var(--danger); border-color: currentColor; }
+h1 { font-size: 22px; line-height: 1.3; margin: 0 0 12px; letter-spacing: -.01em; text-wrap: balance; }
+.detail { margin: 0 0 12px; white-space: pre-wrap; }
+.detail.raw { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.card > :last-child { margin-bottom: 0; }
+.filenote { margin: 0 0 12px; font-size: 14px; color: var(--muted); font-style: italic; }
+.body p, .body ul, .body ol { margin: 0 0 12px; }
+.body li > ul, .body li > ol { margin: 4px 0 0; }
+.body h2, .body h3, .body h4, .body h5, .body h6 { font-size: 16px; margin: 18px 0 6px; }
+.body hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+.body a { color: var(--accent); }
+.body code { font: .9em ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--key); padding: 1px 4px; border-radius: 4px; }
+.body pre { overflow-x: auto; background: var(--key); padding: 10px 12px; border-radius: 8px; margin: 0 0 12px; font-size: 13px; }
+.body pre code { padding: 0; background: none; font-size: inherit; }
+.body > :last-child { margin-bottom: 0; }
+.body figure { margin: 4px 0 14px; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 6px; }
+.body img { display: block; width: 100%; height: auto; max-height: 46vh; object-fit: contain; }
+.body .table { overflow-x: auto; margin: 0 0 12px; }
+.body table { border-collapse: collapse; width: 100%; font-size: 14px; overflow-wrap: normal; }
+.body th, .body td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.body .center { text-align: center; }
+.body .right { text-align: right; }
+.body th { color: var(--muted); font-weight: 500; }
+.body details { margin: 0 0 12px; font-size: 14px; color: var(--muted); }
+.body summary { cursor: pointer; }
+.body details > summary + * { margin-top: 8px; }
+.body blockquote { margin: 0 0 12px; padding: 8px 12px; border-left: 3px solid var(--warn-line); background: var(--warn-bg); color: var(--warn); border-radius: 0 8px 8px 0; }
+.body blockquote > :last-child { margin-bottom: 0; }
+.body .missing { display: block; color: var(--muted); font-style: italic; }
+.options { display: grid; gap: 8px; }
+.option { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; cursor: pointer;
+  font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.option:hover { border-color: var(--muted); }
+.option.picked { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.option:disabled { opacity: .45; cursor: default; }
+.option .label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.option .rec { font-size: 12px; color: var(--ok); }
+.option .check { width: 18px; text-align: center; color: var(--accent); font-weight: 700; }
+kbd { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; min-width: 22px; text-align: center; display: inline-block;
+  padding: 2px 5px; border-radius: 6px; background: var(--key); border: 1px solid var(--line); border-bottom-width: 2px; color: var(--muted); }
+textarea { display: block; width: 100%; margin-top: 12px; min-height: 68px; resize: vertical; font: inherit; color: inherit;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; }
+.options:empty + textarea { margin-top: 0; }
+textarea:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 12px; }
+.send { font: inherit; font-weight: 600; color: #fff; background: #2563eb; border: 0; border-radius: 10px; padding: 9px 16px; cursor: pointer; }
+.send:disabled { opacity: .35; cursor: default; }
+.send kbd { background: rgb(255 255 255 / .18); border-color: transparent; color: #fff; margin-left: 8px; }
+.quiet { font: inherit; font-size: 14px; color: var(--muted); background: none; border: 0; padding: 6px 2px; cursor: pointer; }
+.hint { font-size: 13px; color: var(--muted); }
+.banner { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; padding: 10px 14px; border-radius: 10px;
+  background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn-line); font-size: 14px; }
+.banner span { flex: 1; }
+.banner button { font: inherit; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 8px; padding: 5px 10px; cursor: pointer; }
+.confirm { margin-top: 14px; padding: 14px; border-radius: 10px; border: 1px solid var(--danger); overflow-wrap: anywhere; }
+.confirm:first-child { margin-top: 0; }
+.confirm strong { display: block; margin-bottom: 4px; }
+.confirm .actions { margin-top: 10px; }
+.confirm .send { background: #b91c1c; }
+.empty { text-align: center; padding: 90px 20px; color: var(--muted); }
+.empty strong { display: block; font-size: 22px; color: var(--text); margin-bottom: 6px; }
+.keys { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 12px 2px 0; font-size: 12px; color: var(--muted); }
+.notice { margin: 12px 2px 0; font-size: 12px; color: var(--muted); }
+.toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--text); color: var(--bg);
+  padding: 9px 16px; border-radius: 999px; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .18s; max-width: 90vw; }
+.toast.show { opacity: 1; }
+</style>
+
+<div class="layout" id="layout">
+  <main>
+    <div id="banner" class="banner" hidden role="alert"><span id="banner-text"></span><button id="banner-button"></button></div>
+    <div id="stack" hidden>
+      <div class="queue"><span id="count"></span><span class="dots" id="dots"></span></div>
+      <article class="card">
+        <div class="meta"><span class="badge" id="badge"></span><span id="from"></span><span id="expires"></span></div>
+        <h1 id="title"></h1>
+        <p class="detail" id="detail" hidden></p>
+        <p class="filenote" id="filenote" hidden></p>
+        <div class="body" id="body"></div>
+      </article>
+    </div>
+    <div class="empty" id="empty" hidden><strong>Nothing needs you.</strong>New cards will appear here on their own.</div>
+  </main>
+  <div class="side" id="side" hidden>
+    <section class="answer">
+      <div class="options" id="options"></div>
+      <textarea id="text" hidden placeholder="Your answer" maxlength="4096"></textarea>
+      <textarea id="note" hidden placeholder="A note for the agent, sent with your answer" maxlength="1024"></textarea>
+      <div class="confirm" id="confirm" hidden>
+        <strong id="confirm-title"></strong>
+        <span id="confirm-text"></span>
+        <div class="actions">
+          <button class="send" id="confirm-yes">Confirm<kbd>y</kbd></button>
+          <button class="quiet" id="confirm-no">Go back <kbd>esc</kbd></button>
+        </div>
+      </div>
+      <div class="actions" id="actions">
+        <button class="send" id="send"></button>
+        <button class="quiet" id="note-button">Add a note <kbd>n</kbd></button>
+        <button class="quiet" id="dismiss">Dismiss <kbd>x</kbd></button>
+        <span class="hint" id="hint"></span>
+      </div>
+    </section>
+    <div class="keys">
+      <span><kbd>1</kbd>–<kbd>9</kbd> pick</span>
+      <span><kbd>⏎</kbd> send (<kbd>⌘⏎</kbd> while typing)</span>
+      <span><kbd>n</kbd> note</span>
+      <span><kbd>x</kbd> dismiss</span>
+      <span><kbd>j</kbd> <kbd>k</kbd> next, previous</span>
+      <span><kbd>o</kbd> open details</span>
+      <span><kbd>t</kbd> light or dark</span>
+    </div>
+    <p class="notice" id="notice" hidden></p>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script nonce="__NONCE__">
+'use strict';
+const $ = (id) => document.getElementById(id);
+
+let key = sessionStorage.getItem('akagent-key') || '';
+let ticket = new URLSearchParams(location.hash.slice(1)).get('t');
+if (location.hash) history.replaceState(null, '', '/');
+
+let queue = [];         // open asks, as last listed
+let notice = '';
+let shown = null;       // the card on screen, frozen as it was drawn
+let problem = null;     // why the shown card cannot be answered as it is
+let problemText = '';
+let confirming = null;  // {action, body}: waiting for y
+let busy = false, loading = false, loaded = false, shownAt = 0, active = true;
+const drafts = new Map(); // ask id -> {picked:Set, note, noteOpen, text}
+
+function draft(id) {
+  if (!drafts.has(id)) drafts.set(id, { picked: new Set(), note: '', noteOpen: false, text: '' });
+  return drafts.get(id);
+}
+
+async function api(path, body) {
+  if (!key && ticket) {
+    const r = await fetch('/api/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticket }) });
+    if (!r.ok) throw new Error('key');
+    key = (await r.json()).key;
+    ticket = null;
+    sessionStorage.setItem('akagent-key', key);
+  }
+  if (!key) throw new Error('key');
+  const r = await fetch(path, body === undefined
+    ? { headers: { 'X-Akagent-Key': key } }
+    : { method: 'POST', headers: { 'X-Akagent-Key': key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(r.status === 401 ? 'key' : 'http ' + r.status);
+  return r.json();
+}
+
+function toast(text) {
+  const t = $('toast');
+  t.textContent = text;
+  t.classList.add('show');
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => t.classList.remove('show'), 2600);
+}
+
+const isNotice = (c) => c.type === 'ack' && !c.malformed;
+const isText = (c) => c.type === 'text' || c.type === 'provide';
+// Problems that end the card here, as opposed to ones it can recover from.
+const gone = (p) => p === 'withdrawn' || p === 'closed' || p === 'expired';
+
+function setProblem(why, text) {
+  problem = why;
+  problemText = text || '';
+  confirming = null;
+}
+
+function draw(card) {
+  shown = card;
+  setProblem(card && card.problem || null);
+  shownAt = Date.now();
+  if (card) {
+    // card.html is built by the server from escaped text, and the CSP allows no
+    // inline script. Every other field is set as text.
+    $('body').innerHTML = card.html || '';
+    $('detail').textContent = card.detail || '';
+    $('detail').hidden = !card.detail;
+    $('detail').classList.toggle('raw', card.malformed);
+    $('filenote').textContent = card.note || '';
+    $('filenote').hidden = !card.note;
+    const d = draft(card.id);
+    $('note').value = d.note;
+    $('text').value = d.text;
+  }
+  if (document.activeElement) document.activeElement.blur();
+  window.scrollTo(0, 0);
+  render();
+}
+
+// open reads one card from the server and draws it. An ask that closed in the
+// meantime is dropped from the queue and the next one is opened.
+async function open(id) {
+  if (loading) return;
+  loading = true;
+  try {
+    while (id) {
+      const r = await api('/api/card?id=' + encodeURIComponent(id));
+      if (r.disabled) return setProblem('disabled', r.disabled);
+      if (r.card) return draw(r.card);
+      if (r.error) return setProblem('error', r.error);
+      drafts.delete(id);
+      queue = queue.filter(x => x.id !== id);
+      id = queue.length ? queue[0].id : null;
+    }
+    draw(null);
+  } catch (e) {
+    setProblem(e.message === 'key' ? 'key' : 'offline');
+  } finally {
+    loading = false;
+    render();
+  }
+}
+
+function label(c) {
+  if (c.malformed) return 'Unreadable ask';
+  if (c.kind === 'approval') return 'Approval';
+  if (isNotice(c)) return 'Note';
+  return c.blocking ? 'Decision' : 'When you have a moment';
+}
+
+function expiry(c) {
+  if (!c.expires) return '';
+  const at = new Date(c.expires);
+  let text = 'expires ' + (isNaN(at) ? c.expires : at.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }));
+  if (c.default) {
+    const o = c.options.find(x => x.key === c.default);
+    text += ', then the agent uses “' + (o ? o.label : c.default) + '”';
+  }
+  return text;
+}
+
+function render() {
+  const n = queue.length, asking = queue.filter(x => !x.notice).length;
+  document.title = n ? `(${n}) Cards` : 'Cards';
+  $('stack').hidden = !shown;
+  $('side').hidden = !shown;
+  $('layout').classList.toggle('solo', !shown);
+  $('empty').hidden = !!shown || !loaded || !!problem;
+  renderBanner();
+  if (!shown) return;
+  const c = shown, d = draft(c.id);
+  const at = queue.findIndex(x => x.id === c.id);
+  $('count').textContent = (at >= 0 ? `${at + 1} of ${n}` : `${n} waiting`) + (asking ? ` · ${asking} ${asking === 1 ? 'needs' : 'need'} an answer` : '');
+  $('dots').replaceChildren(...queue.map(x => {
+    const b = document.createElement('button');
+    b.className = 'dot' + (x.blocking ? ' blocking' : '') + (x.id === c.id ? ' here' : '');
+    b.title = x.title;
+    b.setAttribute('aria-label', x.title);
+    b.onclick = () => { b.blur(); open(x.id); };
+    return b;
+  }));
+  $('badge').textContent = label(c) + (c.blocking ? ' · an agent is waiting' : '');
+  $('badge').className = 'badge' + (c.blocking ? ' blocking' : '');
+  $('from').textContent = 'from ' + c.from;
+  $('from').title = c.address;
+  $('expires').textContent = expiry(c);
+  $('title').textContent = c.title;
+  $('notice').textContent = notice;
+  $('notice').hidden = !notice;
+  const answerable = !c.secret && !problem;
+  $('options').replaceChildren(...c.options.map((o, i) => {
+    const b = document.createElement('button');
+    b.className = 'option' + (d.picked.has(o.key) ? ' picked' : '');
+    b.setAttribute('aria-pressed', d.picked.has(o.key));
+    b.disabled = !answerable;
+    const k = document.createElement('kbd'); k.textContent = i + 1;
+    const l = document.createElement('span'); l.className = 'label'; l.textContent = o.label;
+    b.append(k, l);
+    if (c.recommended.includes(o.key)) { const r = document.createElement('span'); r.className = 'rec'; r.textContent = 'recommended'; b.append(r); }
+    const m = document.createElement('span'); m.className = 'check'; m.textContent = d.picked.has(o.key) ? '✓' : ''; b.append(m);
+    b.onclick = () => { b.blur(); pick(i); };
+    return b;
+  }));
+  $('text').hidden = !isText(c) || c.secret;
+  // A note goes with an answer or with a dismissal that tells the agent.
+  $('note').hidden = !(d.noteOpen || d.note) || isNotice(c);
+  $('note-button').hidden = isNotice(c) || !$('note').hidden;
+  $('confirm').hidden = !confirming;
+  $('actions').hidden = !!confirming;
+  if (confirming) {
+    const note = d.note.trim() ? ` · with your note: “${d.note.trim()}”` : '';
+    if (confirming.action === 'dismiss') {
+      $('confirm-title').textContent = c.blocking ? 'An agent is waiting on this. Dismiss it without answering?' : 'Dismiss this without answering?';
+      $('confirm-text').textContent = 'The agent is told that no answer will come.' + note;
+    } else {
+      $('confirm-title').textContent = 'This is an approval. You are about to answer:';
+      $('confirm-text').textContent = c.options.filter(o => d.picked.has(o.key)).map(o => o.label).join(', ') + (isText(c) ? d.text : '') + note;
+    }
+  }
+  const send = $('send');
+  send.hidden = c.secret;
+  send.textContent = isNotice(c) ? 'Got it' : (c.kind === 'approval' && c.blocking) ? 'Review and confirm' : 'Send';
+  const k = document.createElement('kbd'); k.textContent = isText(c) || c.malformed ? '⌘⏎' : '⏎'; send.append(k);
+  send.disabled = !ready();
+  $('dismiss').hidden = isNotice(c) && !problem;
+  $('dismiss').disabled = !dismissible();
+  let hint = '';
+  if (c.secret) hint = 'This ask wants a secret. Secrets do not go through the inbox; it can only be dismissed.';
+  else if (c.type === 'multi') hint = `${d.picked.size} picked · choose ${c.min || 1} to ${c.max || c.options.length}`;
+  $('hint').textContent = hint;
+}
+
+const words = {
+  changed: ['The agent changed this card while you were reading it. Nothing was sent.', 'Read the new version  ⏎'],
+  withdrawn: ['The agent withdrew this card. Nothing was sent.', 'Next card  ⏎'],
+  closed: ['This card was already answered or dismissed somewhere else. Nothing was sent from here.', 'Next card  ⏎'],
+  expired: ['This card expired. Nothing was sent from here.', 'Next card  ⏎'],
+  card_changed: ['The card file or one of its figures was edited after the agent sent it, without a revision, so it cannot be answered. The agent has to revise it. You can dismiss it with x.', 'Check again  ⏎'],
+  card_unreadable: ['The card file or one of its figures is missing or cannot be read, so it cannot be answered. The agent has to revise it. You can dismiss it with x.', 'Check again  ⏎'],
+  disabled: ['The operator inbox is turned off.', 'Try again'],
+  error: ['akagent could not read the inbox.', 'Try again'],
+  offline: ['This page’s server is not running. It stops when idle or on Ctrl-C; run akagent operator web again.', 'Try again'],
+  key: ['This page is not connected to a running server. Open the address that akagent operator web printed, or run it again.', 'Try again'],
+};
+
+function renderBanner() {
+  $('banner').hidden = !problem;
+  if (!problem) return;
+  $('banner-text').textContent = words[problem][0] + (problemText ? ' (' + problemText + ')' : '');
+  $('banner-button').textContent = words[problem][1];
+}
+
+function ready() {
+  const c = shown;
+  if (!c || problem || busy || loading || c.secret) return false;
+  const d = draft(c.id);
+  if (isNotice(c)) return true;
+  if (isText(c)) return !!d.text.trim();
+  if (c.type === 'multi') return d.picked.size >= (c.min || 1) && d.picked.size <= (c.max || c.options.length);
+  return d.picked.size === 1;
+}
+
+function dismissible() {
+  return !!shown && !busy && !loading && (!problem || problem === 'card_changed' || problem === 'card_unreadable');
+}
+
+function pick(i) {
+  const c = shown, o = c && c.options[i];
+  if (!o || problem || busy || loading || confirming || c.secret) return;
+  const d = draft(c.id);
+  if (c.type === 'multi') {
+    const max = c.max || c.options.length;
+    if (d.picked.has(o.key)) d.picked.delete(o.key);
+    else if (d.picked.size < max) d.picked.add(o.key);
+    else toast(`At most ${max}. Unpick one first.`);
+  } else {
+    d.picked = new Set([o.key]);
+  }
+  render();
+}
+
+function step(by) {
+  if (!queue.length || busy) return;
+  const at = queue.findIndex(x => shown && x.id === shown.id);
+  open(queue[((at < 0 ? 0 : at + by) + queue.length) % queue.length].id);
+}
+
+function request(action) {
+  const c = shown, d = draft(c.id);
+  if (action === 'dismiss') return { path: '/api/dismiss', body: { id: c.id, revision: c.revision, note: d.note.trim() } };
+  if (isNotice(c)) return { path: '/api/dismiss', body: { id: c.id, revision: c.revision, digest: c.digest } };
+  const body = { id: c.id, revision: c.revision, digest: c.digest, note: d.note.trim() };
+  const picked = c.options.filter(o => d.picked.has(o.key)).map(o => o.key);
+  if (isText(c)) body.text = d.text;
+  else if (c.type === 'multi') body.choices = picked;
+  else body.choice = picked[0];
+  return { path: '/api/answer', body };
+}
+
+function said(c, action) {
+  if (action === 'dismiss') return 'Dismissed';
+  if (isNotice(c)) return 'Marked as read';
+  const d = draft(c.id);
+  const what = isText(c) ? d.text : c.options.filter(o => d.picked.has(o.key)).map(o => o.label).join(', ');
+  return `Sent to ${c.from}: ${what.length > 120 ? what.slice(0, 117) + '…' : what}`;
+}
+
+async function submit(action, req) {
+  const c = shown;
+  busy = true; render();
+  let result;
+  try {
+    result = await api(req.path, req.body);
+  } catch (e) {
+    result = { ok: false, why: e.message === 'key' ? 'key' : 'offline' };
+  }
+  busy = false; confirming = null; active = true;
+  if (result.ok) {
+    toast(said(c, action));
+    drafts.delete(c.id);
+    const at = queue.findIndex(x => x.id === c.id);
+    queue = queue.filter(x => x.id !== c.id);
+    if (queue.length) await open(queue[Math.max(at, 0) % queue.length].id);
+    else draw(null);
+  } else if (result.why === 'confirm') {
+    if (document.activeElement) document.activeElement.blur();
+    confirming = { action, req: { path: req.path, body: { ...req.body, confirm: result.confirm } } };
+    render();
+  } else if (result.why === 'error') {
+    toast(result.message);
+    render();
+  } else {
+    setProblem(result.why, result.message);
+    render();
+  }
+  refresh();
+}
+
+function send() {
+  if (!ready() || confirming) return;
+  submit('send', request('send'));
+}
+
+function dismiss() {
+  if (!dismissible() || confirming) return;
+  const req = request('dismiss');
+  // A blocking ask gets its confirmation from the server; any other is
+  // confirmed here, because a dismissal cannot be undone.
+  if (shown.blocking || (isNotice(shown) && problem)) return submit('dismiss', req);
+  if (document.activeElement) document.activeElement.blur();
+  confirming = { action: 'dismiss', req };
+  render();
+}
+
+function confirmYes() {
+  if (!confirming || busy) return;
+  const { action, req } = confirming;
+  submit(action, req);
+}
+
+function resolveProblem() {
+  const p = problem, id = shown && shown.id;
+  if (gone(p)) {
+    drafts.delete(id);
+    queue = queue.filter(x => x.id !== id);
+    if (queue.length) return open(queue[0].id);
+    return draw(null);
+  }
+  if (p === 'changed' && id) {
+    draft(id).picked.clear(); // a pick made for the old text does not carry over; the note does
+    return open(id);
+  }
+  if ((p === 'card_changed' || p === 'card_unreadable') && id) return open(id);
+  setProblem(null);
+  render();
+  refresh();
+}
+
+let reading = false;
+async function refresh() {
+  if (reading || busy || loading) return;
+  reading = true;
+  const before = JSON.stringify([queue, notice, problem, problemText, loaded]);
+  const asked = shown && shown.id, wasActive = active;
+  active = false;
+  try {
+    const q = new URLSearchParams();
+    if (asked) q.set('shown', asked);
+    if (wasActive) q.set('active', '1');
+    const state = await api('/api/state?' + q);
+    if (busy || loading || (shown && shown.id) !== asked) return;
+    if (state.disabled) { setProblem('disabled', state.disabled); return render(); }
+    if (state.error) { setProblem('error', state.error); return render(); }
+    const had = new Set(queue.map(c => c.id));
+    const arrived = loaded ? state.cards.filter(c => !had.has(c.id)) : [];
+    queue = state.cards;
+    notice = state.notice || '';
+    loaded = true;
+    if (['offline', 'key', 'disabled', 'error'].includes(problem)) setProblem(shown && shown.problem || null);
+    if (!shown) {
+      if (queue.length) { reading = false; return open(queue[0].id); }
+    } else if (state.shown && !gone(problem) && problem !== 'changed') {
+      if (state.shown.outcome !== 'open') setProblem(state.shown.outcome);
+      else if (state.shown.revision !== shown.revision || state.shown.digest !== shown.digest) setProblem('changed');
+    }
+    if (arrived.length && shown && !arrived.some(c => c.id === shown.id)) toast('New card from ' + arrived[0].from);
+    // Rebuilding the buttons on a poll that changed nothing would steal clicks.
+    if (JSON.stringify([queue, notice, problem, problemText, loaded]) !== before) render();
+  } catch (e) {
+    setProblem(e.message === 'key' ? 'key' : 'offline');
+    render();
+  } finally { reading = false; }
+}
+
+$('send').onclick = () => { $('send').blur(); send(); };
+$('dismiss').onclick = () => { $('dismiss').blur(); dismiss(); };
+$('confirm-yes').onclick = () => { $('confirm-yes').blur(); confirmYes(); };
+$('confirm-no').onclick = () => { confirming = null; render(); };
+$('banner-button').onclick = () => { $('banner-button').blur(); resolveProblem(); };
+$('note-button').onclick = () => { draft(shown.id).noteOpen = true; render(); $('note').focus(); };
+$('note').oninput = () => { draft(shown.id).note = $('note').value; };
+$('text').oninput = () => { draft(shown.id).text = $('text').value; $('send').disabled = !ready(); };
+
+function theme() {
+  const root = document.documentElement;
+  const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  root.dataset.theme = dark ? 'light' : 'dark';
+}
+
+for (const event of ['keydown', 'pointerdown', 'wheel', 'focus']) {
+  window.addEventListener(event, () => { active = true; }, { capture: true, passive: true });
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.isComposing) return;
+  if (e.key === 'Enter' && e.repeat) return e.preventDefault(); // a held key never answers
+  if (e.target.tagName === 'TEXTAREA') {
+    if (e.key === 'Escape') {
+      e.target.blur();
+      if (!e.target.value && e.target.id === 'note') { draft(shown.id).noteOpen = false; render(); }
+    } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      send();
+    }
+    return;
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+  if (e.key === 't') return theme();
+  if (!shown) {
+    if (e.key === 'Enter' && problem) { e.preventDefault(); resolveProblem(); }
+    return;
+  }
+  if (confirming) {
+    // Confirmed with y and nothing else. Enter is swallowed, including on a
+    // focused button.
+    if (e.key === 'Enter' || e.key === ' ') return e.preventDefault();
+    if (e.key === 'y') return confirmYes();
+    if (e.key === 'Escape') { confirming = null; return render(); }
+    return;
+  }
+  if (e.key === 'Enter') {
+    if (e.target.closest('summary, a')) return;
+    e.preventDefault();
+    if (problem) return resolveProblem();
+    if (Date.now() - shownAt < 350) return; // the Enter that sent the last card is not for this one
+    return send();
+  }
+  if (/^[1-9]$/.test(e.key)) return pick(Number(e.key) - 1);
+  if (e.key === 'j' || e.key === 'ArrowRight') return step(1);
+  if (e.key === 'k' || e.key === 'ArrowLeft') return step(-1);
+  if (e.key === 'x') return dismiss();
+  if (e.key === 'o') return document.querySelectorAll('#body details').forEach(x => x.open = !x.open);
+  if (e.key === 'n' && !$('note-button').hidden) { e.preventDefault(); return $('note-button').click(); }
+  if (e.key === 'n' && !$('note').hidden) { e.preventDefault(); return $('note').focus(); }
+  if (e.key === 'i' && !$('text').hidden) { e.preventDefault(); return $('text').focus(); }
+});
+
+refresh();
+setInterval(() => { if (!document.hidden) refresh(); }, 1500);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+</script>
+</html>

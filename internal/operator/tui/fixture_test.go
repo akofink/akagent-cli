@@ -98,9 +98,9 @@ func (f *fixture) Threads() (operator.ThreadList, error) {
 func (f *fixture) Thread(id string, markRead bool) (operator.ThreadView, error) {
 	return f.svc.Thread(id, 0, markRead)
 }
-func (f *fixture) AckFYI(sender string) (int, error) {
-	r, err := f.svc.AckFYI(sender)
-	return r.Acked, err
+func (f *fixture) AckFYI(sender string, displayed map[string]uint64) (int, int, error) {
+	res, err := f.svc.AckFYIRevisions(sender, displayed)
+	return res.Acked, len(res.Changed), err
 }
 func (f *fixture) List() (operator.ListResult, error) {
 	f.lists++

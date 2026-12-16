@@ -48,7 +48,8 @@ akagent operator withdraw <ask-id> [--from <addr>] [--reason <text>] [--format t
 akagent operator answer <ask-id> (--choice <key> | --choices <k,k> | --text <answer>) [--note <note>] [--expected-revision <revision>]
 akagent operator dismiss <ask-id> [--note <note>] [--expected-revision <revision>]
 akagent operator send --to <address> --text <message> [--reply-to <id>] [--id <id>] [--thread <id>] [--task <id>]
-akagent operator ack-fyi [--sender <addr>]
+akagent operator ack-fyi [--sender <addr>] [--expected-revision <ask-id>=<revision>]...
+akagent operator web [--no-open] [--idle <1m..24h>]
 akagent operator threads | thread <id|name> | listeners
 akagent operator status [--since <duration>] [--format toon|json]
 ```
@@ -89,7 +90,7 @@ Untrusted fields have control, escape, and invisible characters replaced with `?
 | --- | --- |
 | `answer` | Sends `ans-<ask-id>` and acknowledges the ask. The choice must match the ask type and option keys. |
 | `dismiss` | Sends `dis-<ask-id>` with `"dismissed":true` (and `note`) so the agent stops waiting. A `dismissed` reply means no answer will come, not yes or no. Dismissing an `ack` notice only acknowledges it. A retry reports `already_closed`; an expired ask reports `expired`. |
-| `ack-fyi` | Acknowledges fyi notices, optionally from one `--sender`. |
+| `ack-fyi` | Acknowledges fyi notices, optionally from one `--sender`. With `--expected-revision <ask-id>=<revision>` (repeatable) it acknowledges only the named notices, and leaves one revised since then open, listed in `changed`. |
 | `send` | Writes a plain message from the operator to any inbox. |
 
 Pass the revision shown by `operator list` as `--expected-revision` to `answer` or `dismiss` to refuse a changed ask. An unrevised ask omits the revision; pass `--expected-revision 0` for it. Omitting the flag preserves the older invocation. A stale or closed ask is not answered or dismissed. The interactive view always passes the revision on screen.
@@ -202,7 +203,7 @@ An explicit `--format` or any subcommand uses CLI output. The single-column view
 | `1`-`9` or the option key | Answer a `confirm` or `poll`. On a `multi`, toggle a choice; `Enter` submits within `min` and `max` |
 | `i` | One-line prompt for `text`, `provide`, and malformed asks. `Enter` sends, `Esc` cancels |
 | `n` / `N` | Note sent with the next answer to that ask |
-| `A` | Acknowledge all fyi notices from the selected sender |
+| `A` | Acknowledge the fyi notices on screen from the selected sender. One revised since it was drawn stays open |
 | `d` | Snooze a non-blocking ask for 1 hour, in memory only |
 | `x` | Dismiss. A blocking ask asks for a confirm first (`Enter` confirms, any other key cancels) |
 | `m` | Reply to the selected ask's sender, or in the open thread. With nothing selected, opens the recipient picker |
@@ -242,6 +243,44 @@ The view records the installed `akagent` binary's identity when it starts. When 
 Golden screens live in `internal/operator/tui/testdata`; regenerate them with `go test ./internal/operator/tui -run Golden -update`. PTY and tmux tests cover keys, resize, terminal restoration, restart, and two views sharing one store; tmux tests skip when tmux is absent.
 
 On macOS the same tests run natively: `go test -race ./internal/operator/...` with tmux on `PATH`. The pty helper uses the Darwin `TIOCPTY*` ioctls on `/dev/ptmx`, and the tmux tests root their sandbox in `/tmp` because the long `$TMPDIR` would exceed the unix socket path limit of about 104 bytes.
+
+## Browser page
+
+```bash
+akagent operator web               # opens the page in your browser
+akagent operator web --no-open     # prints the address instead
+akagent operator web --idle 2h     # 1m to 24h, default 30m
+```
+
+`operator web` serves the same inbox as a page on this machine and shows one ask at a time, with its card and figures. It runs in the foreground until Ctrl-C, or until nobody has used the page for the idle time. An open tab that nobody touches does not count as use.
+
+| Key | Action |
+| --- | --- |
+| `1`-`9` | Pick an option. On a `multi`, toggle it. Nothing is sent yet |
+| `Enter` | Send the answer. On a notice, mark it read. On a blocking approval, show what will be sent and wait for `y` |
+| `y` / `Esc` | Confirm, or go back. `Enter` never confirms |
+| `n` | Add a note that goes with the answer or the dismissal |
+| `i`, then `Cmd-Enter` or `Ctrl-Enter` | Type and send a `text` or `provide` answer, or the answer to a malformed ask |
+| `x`, then `y` | Dismiss without answering |
+| `j` / `k`, Right / Left | Next and previous ask |
+| `o` | Open or close every details section |
+| `t` | Light or dark |
+
+Every answer and dismissal carries the revision that was on screen, and an answer also carries a digest of the card and figures as they were drawn. If the ask was revised, withdrawn, answered elsewhere or expired, or the card file changed, nothing is sent and the page says which. An ask whose card file changed or is gone can still be dismissed.
+
+Cards are drawn only from snapshot folders, `<state-root>/card-snapshots/<folder>/<name>.md`, which is where the `operator-cards` snapshot tool puts them. An artifact anywhere else is named but not opened, and the ask is answered from its title and detail. Figures load only from the card's own folder, only as images (`svg`, `png`, `jpg`, `gif`, `webp`), up to 16 of them, 512 KiB each and 2 MiB with the card; a card file is up to 128 KiB. Card Markdown supports headings, emphasis, lists, tables, quotes, code, web links and `<details>`; YAML front matter is hidden and other HTML is shown as text.
+
+The page answers as the operator, so it starts only where `operator answer` runs: it is refused with dispatched-agent markers present or the kill switch on, and the switch is checked again on every request. Its guards:
+
+- It listens on `127.0.0.1` only, on a random port, and answers only requests whose `Host` is that exact address.
+- Every API call needs a per-run secret in a header. A foreign `Origin`, a `Sec-Fetch-Site` other than `same-origin`, a preflight, and a body that is not JSON are refused.
+- The address that opens the page carries a single-use ticket in its fragment, which the page exchanges for the secret. It connects one tab, once; a reload of that tab keeps working.
+- Card text is escaped, and a content security policy allows only the page's own script.
+- A blocking approval, and dismissing a blocking ask, need a confirmation token that the server issues for that exact answer and revision.
+
+It does not defend against another process running as the same user.
+
+The browser tests in `internal/operator/web` run the page in headless Chrome. They are skipped with `-short` and where no Chrome or Chromium is found; `AKAGENT_TEST_CHROME` names a binary to use.
 
 ## Kill switch
 
@@ -311,4 +350,4 @@ Sender and acknowledger addresses are caller-asserted. The dispatched-agent guar
 
 ## How it works
 
-The logic lives in `internal/operator` and takes a store and a clock. The interactive view in `internal/operator/tui` calls the same service functions as the CLI.
+The logic lives in `internal/operator` and takes a store and a clock. The interactive view in `internal/operator/tui` and the browser page in `internal/operator/web` call the same service functions as the CLI. Neither keeps ask state of its own.

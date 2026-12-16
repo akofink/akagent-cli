@@ -237,6 +237,12 @@ type Item struct {
 	CreatedAt   time.Time
 	Secret      bool
 	Envelope    Envelope
+	// CardDigest is the digest recorded for the ask's card file, if any.
+	CardDigest string
+}
+
+func (it Item) message() store.Message {
+	return store.Message{ID: it.ID, Artifact: it.Artifact, CardDigest: it.CardDigest}
 }
 
 // ListResult is the ranked operator queue.
@@ -284,7 +290,7 @@ func Rank(items []Item) {
 
 func toItem(m store.Message) Item {
 	env, ok := DecodeEnvelope(m.Text)
-	it := Item{Revision: m.Revision, Changed: m.Changed, ID: m.ID, From: m.From, Artifact: m.Artifact, CreatedAt: m.CreatedAt.UTC(), Envelope: env, Malformed: !ok}
+	it := Item{Revision: m.Revision, Changed: m.Changed, ID: m.ID, From: m.From, Artifact: m.Artifact, CardDigest: m.CardDigest, CreatedAt: m.CreatedAt.UTC(), Envelope: env, Malformed: !ok}
 	if !ok {
 		it.Type, it.Kind, it.Urgency = "text", "unknown", "normal"
 		it.Title = m.Text
@@ -427,6 +433,11 @@ type AnswerInput struct {
 	Choices          []string
 	Text             string
 	Note             string
+	// Precheck, when set, runs after the ask and its recorded card passed every
+	// check and before anything is sent. An error refuses the answer and is
+	// returned as is. A view uses it to compare what it drew with what is there
+	// now.
+	Precheck func() error
 }
 
 // AnswerResult reports a sent answer.
@@ -475,6 +486,11 @@ func (s *Service) Answer(in AnswerInput) (AnswerResult, error) {
 	}
 	if err := checkCard(m); err != nil {
 		return AnswerResult{}, err
+	}
+	if in.Precheck != nil {
+		if err := in.Precheck(); err != nil {
+			return AnswerResult{}, err
+		}
 	}
 	text, err := answerText(body)
 	if err != nil {
@@ -565,10 +581,21 @@ type AckResult struct {
 	Acked     int      `json:"acked"`
 	IDs       []string `json:"ids"`
 	Remaining int      `json:"remaining"`
+	// Changed lists displayed notices left open because they are at another
+	// revision now.
+	Changed []string `json:"changed,omitempty"`
 }
 
 // AckFYI acknowledges pending ack-type asks, optionally from one sender.
 func (s *Service) AckFYI(sender string) (AckResult, error) {
+	return s.AckFYIRevisions(sender, nil)
+}
+
+// AckFYIRevisions is AckFYI for a caller that displayed the notices first. When
+// displayed is not nil it maps ask id to the revision that was on screen: only
+// those notices are acknowledged, and one revised since is left open and
+// reported in Changed.
+func (s *Service) AckFYIRevisions(sender string, displayed map[string]uint64) (AckResult, error) {
 	pending, total, err := s.Store.PendingMessageBatch(s.Address, MaxVisible)
 	if err != nil {
 		return AckResult{}, err
@@ -576,10 +603,29 @@ func (s *Service) AckFYI(sender string) (AckResult, error) {
 	res := AckResult{IDs: []string{}}
 	for _, m := range pending {
 		env, ok := DecodeEnvelope(m.Text)
-		if !ok || env.Type != "ack" || env.Blocking || (sender != "" && m.From != sender) {
+		if sender != "" && m.From != sender {
 			continue
 		}
-		if _, changed, aerr := s.Store.AcknowledgeMessageIfUnchanged(s.Address, m.ID, s.Address, s.now(), m.Revision); aerr != nil {
+		expected := m.Revision
+		if displayed != nil {
+			shown, drawn := displayed[m.ID]
+			if !drawn {
+				continue
+			}
+			if shown != m.Revision {
+				res.Changed = append(res.Changed, m.ID)
+				continue
+			}
+			expected = shown
+		}
+		if !ok || env.Type != "ack" || env.Blocking {
+			continue
+		}
+		if _, changed, aerr := s.Store.AcknowledgeMessageIfUnchanged(s.Address, m.ID, s.Address, s.now(), expected); aerr != nil {
+			if displayed != nil && store.IsKind(aerr, store.KindConflict) {
+				res.Changed = append(res.Changed, m.ID)
+				continue
+			}
 			return res, aerr
 		} else if changed {
 			res.Acked++

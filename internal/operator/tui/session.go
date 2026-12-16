@@ -15,7 +15,9 @@ type Backend interface {
 	Switch() operator.SwitchState
 	List() (operator.ListResult, error)
 	Answer(operator.AnswerInput) error
-	AckFYI(sender string) (int, error)
+	// AckFYI acknowledges the displayed notices from sender and reports how many
+	// were closed and how many were left open because they changed.
+	AckFYI(sender string, displayed map[string]uint64) (acked, changed int, err error)
 	Dismiss(id string, revision uint64) error
 	Send(operator.SendInput) (operator.SendResult, error)
 	// Threads lists conversations (ingesting new incoming messages first).
@@ -63,13 +65,13 @@ func (b ServiceBackend) Answer(in operator.AnswerInput) error {
 	return err
 }
 
-func (b ServiceBackend) AckFYI(sender string) (int, error) {
+func (b ServiceBackend) AckFYI(sender string, displayed map[string]uint64) (int, int, error) {
 	svc, err := b.Open()
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	res, err := svc.AckFYI(sender)
-	return res.Acked, err
+	res, err := svc.AckFYIRevisions(sender, displayed)
+	return res.Acked, len(res.Changed), err
 }
 
 func (b ServiceBackend) Dismiss(id string, revision uint64) error {
@@ -299,9 +301,13 @@ func (s *Session) mutate(e Effect) {
 		}
 		s.M.Done(fmt.Sprintf("answered %s", e.Summary), e.ID)
 	case EffAckFYI:
-		n, err := s.B.AckFYI(e.Sender)
+		n, changed, err := s.B.AckFYI(e.Sender, e.Displayed)
 		if err != nil {
 			s.M.Done("error: " + errText(err))
+			return
+		}
+		if changed > 0 {
+			s.M.Done(fmt.Sprintf("acknowledged %d notices; %d changed and left open, review them", n, changed))
 			return
 		}
 		s.M.Done(fmt.Sprintf("acknowledged %d notices", n))
