@@ -657,7 +657,11 @@ func TestOperatorWebDetachWithTheRealBinary(t *testing.T) {
 	}
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "akagent")
-	if out, err := exec.Command("go", "build", "-o", bin, "github.com/akofink/akagent-cli/cmd/akagent").CombinedOutput(); err != nil {
+	build := exec.Command("go", "build", "-o", bin, "github.com/akofink/akagent-cli/cmd/akagent")
+	// Under the package's temporary HOME, go would download modules into it,
+	// read-only, and TestMain could not remove them.
+	build.Env = append(os.Environ(), "HOME="+userHome)
+	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 	// Stands in for the browser opener: records the address and the pid of the

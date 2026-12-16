@@ -10,6 +10,9 @@ import (
 	"github.com/akofink/akagent-cli/internal/store"
 )
 
+// userHome is HOME as the tests were started, before TestMain replaces it.
+var userHome = os.Getenv("HOME")
+
 // TestMain isolates commands even when an individual test omits its setup helper.
 func TestMain(m *testing.M) {
 	root, err := os.MkdirTemp("", "akagent-app-test-")
