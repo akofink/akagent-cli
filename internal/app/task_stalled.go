@@ -41,9 +41,12 @@ func taskStalledCommand(args []string, stdout io.Writer, state *store.Store, man
 	if err != nil {
 		return lifecycleError(stdout, err)
 	}
-	needTerminal := func(id string) bool {
+	needOutcome := func(id string) string {
 		task, err := manager.Inspect(id)
-		return err == nil && derived.TaskTerminal(task)
+		if err != nil {
+			return derived.NeedOpen
+		}
+		return derived.TaskOutcome(task)
 	}
 	snapshots := make([]derived.StalledSnapshot, 0, len(ids))
 	for _, id := range ids {
@@ -51,7 +54,7 @@ func taskStalledCommand(args []string, stdout io.Writer, state *store.Store, man
 		if err != nil {
 			snapshot = derived.StalledSnapshot{Snapshot: derived.Snapshot{TaskID: id, Unreadable: true}}
 		}
-		snapshot.NeedTerminal = needTerminal
+		snapshot.NeedOutcome = needOutcome
 		snapshots = append(snapshots, snapshot)
 	}
 	result := derived.Stalled(snapshots, checkRunner, derived.StalledOptions{Now: time.Now(), Idle: idle})

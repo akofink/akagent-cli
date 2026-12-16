@@ -142,7 +142,9 @@ Lists non-terminal tasks that may have stopped without anything happening that w
 | `execution_gone` | An open execution's bound pane or hc terminal is absent, reused, or ended. Unlike `task check`, this includes tmux answering that no server is running and hc answering `not_found`. Any other adapter failure is not a row. |
 | `agent_not_running` | An open execution's hc terminal is live with another foreground program, or its tmux pane reports `@agent_state=done`. |
 | `no_open_execution` | The task is `active`, has executions, and all of them are closed. |
-| `wait_cleared` | Every `--needs` target is terminal and no execution of this task is confirmed live. A missing target is not cleared. |
+| `wait_cleared` | Every `--needs` target finished `succeeded` and no execution of this task is confirmed live. A missing target is not cleared. |
+| `wait_failed` | A `--needs` target finished `failed`, whatever the other targets are doing, and no execution of this task is confirmed live. The task is not ready to start. |
+| `wait_unverified` | Every `--needs` target has ended, none failed, and at least one ended without a recorded success: a `terminal` disposition, a `stopped` task, or an external completion with another result. |
 | `idle` | No other row applies, no execution is confirmed live, and the newest task or execution event is at least `--idle` old (default `72h`). |
 
 Tasks with disposition `deferred` report only `execution_gone` and `agent_not_running`. `checked` counts non-terminal tasks, `total` counts rows, and `unreadable` names tasks whose records could not be loaded. Exit codes match `task check`.

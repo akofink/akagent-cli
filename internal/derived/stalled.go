@@ -20,8 +20,36 @@ const (
 	StalledAgentNotRunning = "agent_not_running"
 	StalledNoOpenExecution = "no_open_execution"
 	StalledWaitCleared     = "wait_cleared"
+	StalledWaitFailed      = "wait_failed"
+	StalledWaitUnverified  = "wait_unverified"
 	StalledIdle            = "idle"
 )
+
+// How a linked task that another task needs currently stands.
+const (
+	NeedOpen       = "open"
+	NeedSucceeded  = "succeeded"
+	NeedFailed     = "failed"
+	NeedUnverified = "unverified"
+)
+
+// TaskOutcome classifies a task as a prerequisite. Only a recorded success is
+// NeedSucceeded; work that ended some other way is never reported as done.
+func TaskOutcome(task store.Manifest) string {
+	outcome := ""
+	switch {
+	case task.ExternalCompletion != nil:
+		outcome = task.ExternalCompletion.Result
+	case task.Lifecycle == "finished":
+		outcome = task.Condition
+	case !TaskTerminal(task) && task.Disposition != "terminal":
+		return NeedOpen
+	}
+	if outcome == NeedSucceeded || outcome == NeedFailed {
+		return outcome
+	}
+	return NeedUnverified
+}
 
 // StalledRow is one reason one non-terminal task may have stopped.
 type StalledRow struct {
@@ -45,8 +73,9 @@ type StalledSnapshot struct {
 	Snapshot
 	// LastActivity is the newest recorded task or execution event.
 	LastActivity time.Time
-	// NeedTerminal reports whether a linked task exists and is terminal.
-	NeedTerminal func(id string) bool
+	// NeedOutcome classifies a linked task with TaskOutcome. A task that does
+	// not exist or cannot be read is NeedOpen.
+	NeedOutcome func(id string) string
 }
 
 type StalledOptions struct {
@@ -114,16 +143,21 @@ func stalledRows(snapshot StalledSnapshot, runner Runner, options StalledOptions
 	if live > 0 {
 		return rows
 	}
-	if needs := snapshot.Task.Needs; needs != nil && len(*needs) > 0 && snapshot.NeedTerminal != nil {
-		cleared := true
+	if needs := snapshot.Task.Needs; needs != nil && len(*needs) > 0 && snapshot.NeedOutcome != nil {
+		grouped := map[string][]string{}
 		for _, id := range *needs {
-			if !snapshot.NeedTerminal(id) {
-				cleared = false
-				break
-			}
+			outcome := snapshot.NeedOutcome(id)
+			grouped[outcome] = append(grouped[outcome], id)
 		}
-		if cleared {
-			rows = append(rows, row(StalledWaitCleared, "needs "+strings.Join(*needs, " "), "Read how the needed work ended, then start, resume, or close this task"))
+		// A failure is reported at once; success only when nothing is left.
+		switch {
+		case len(grouped[NeedFailed]) > 0:
+			rows = append(rows, row(StalledWaitFailed, "needed work failed: "+strings.Join(grouped[NeedFailed], " "), "Not ready to start: read how the needed work failed, then replace it, replan, or close this task"))
+		case len(grouped[NeedOpen]) > 0:
+		case len(grouped[NeedUnverified]) > 0:
+			rows = append(rows, row(StalledWaitUnverified, "needed work ended without a recorded success: "+strings.Join(grouped[NeedUnverified], " "), "Not known to be ready: verify how the needed work ended before starting this task"))
+		default:
+			rows = append(rows, row(StalledWaitCleared, "needs "+strings.Join(*needs, " ")+", all succeeded", "Start or resume this task, or close it"))
 		}
 	}
 	if len(rows) == 0 && !snapshot.LastActivity.IsZero() && options.Now.Sub(snapshot.LastActivity) >= options.Idle {

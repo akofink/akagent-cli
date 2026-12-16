@@ -41,18 +41,19 @@ func TestStalledRules(t *testing.T) {
 	hcLive := func(foreground string) scriptedRunner {
 		return scriptedRunner{output: `{"address":"t9","created_ms":5,"state":"live","foreground":{"name":"` + foreground + `"}}`}
 	}
-	needs := &[]string{"dep"}
+	needs, both := &[]string{"dep"}, &[]string{"dep", "other"}
+	done := map[string]string{"dep": "succeeded"}
 	tests := []struct {
 		name       string
 		task       store.Manifest
 		executions []store.Execution
 		runner     scriptedRunner
 		last       time.Time
-		needDone   bool
+		outcomes   map[string]string
 		want       []string
 	}{
 		{name: "live and old", executions: []store.Execution{tmux}, runner: live, last: old},
-		{name: "live with cleared need", task: store.Manifest{Needs: needs}, executions: []store.Execution{tmux}, runner: live, last: fresh, needDone: true},
+		{name: "live with cleared need", task: store.Manifest{Needs: needs}, executions: []store.Execution{tmux}, runner: live, last: fresh, outcomes: done},
 		{name: "pane absent", executions: []store.Execution{tmux}, runner: scriptedRunner{output: "%1|@1|1:2|\n"}, last: fresh, want: []string{"execution_gone"}},
 		{name: "no tmux server", executions: []store.Execution{tmux}, runner: scriptedRunner{stderr: "no server running on /tmp/tmux-501/default\n"}, last: fresh, want: []string{"execution_gone"}},
 		{name: "no tmux socket", executions: []store.Execution{tmux}, runner: scriptedRunner{stderr: "error connecting to /tmp/x (No such file or directory)\n"}, last: fresh, want: []string{"execution_gone"}},
@@ -69,9 +70,16 @@ func TestStalledRules(t *testing.T) {
 		{name: "never started, fresh", last: fresh},
 		{name: "never started, old", last: old, want: []string{"idle"}},
 		{name: "unknown activity", want: nil},
-		{name: "need cleared", task: store.Manifest{Needs: needs}, last: old, needDone: true, want: []string{"wait_cleared"}},
+		{name: "need cleared", task: store.Manifest{Needs: needs}, last: old, outcomes: done, want: []string{"wait_cleared"}},
 		{name: "need open", task: store.Manifest{Needs: needs}, last: fresh},
-		{name: "deferred and old", task: store.Manifest{Disposition: "deferred", Needs: needs}, last: old, needDone: true},
+		{name: "need failed", task: store.Manifest{Needs: needs}, last: fresh, outcomes: map[string]string{"dep": "failed"}, want: []string{"wait_failed"}},
+		{name: "need unverified", task: store.Manifest{Needs: needs}, last: fresh, outcomes: map[string]string{"dep": "unverified"}, want: []string{"wait_unverified"}},
+		{name: "one of two done", task: store.Manifest{Needs: both}, last: fresh, outcomes: done},
+		{name: "both done", task: store.Manifest{Needs: both}, last: fresh, outcomes: map[string]string{"dep": "succeeded", "other": "succeeded"}, want: []string{"wait_cleared"}},
+		{name: "failed beside open", task: store.Manifest{Needs: both}, last: fresh, outcomes: map[string]string{"dep": "failed"}, want: []string{"wait_failed"}},
+		{name: "failed beside done", task: store.Manifest{Needs: both}, last: fresh, outcomes: map[string]string{"dep": "succeeded", "other": "failed"}, want: []string{"wait_failed"}},
+		{name: "unverified beside open", task: store.Manifest{Needs: both}, last: fresh, outcomes: map[string]string{"dep": "unverified"}},
+		{name: "deferred and old", task: store.Manifest{Disposition: "deferred", Needs: needs}, last: old, outcomes: done},
 		{name: "deferred with dead attempt", task: store.Manifest{Disposition: "deferred"}, executions: []store.Execution{tmux}, runner: scriptedRunner{output: "%1|@1|1:2|\n"}, last: old, want: []string{"execution_gone"}},
 		{name: "finished", task: store.Manifest{Lifecycle: "finished"}, executions: []store.Execution{tmux}, last: old},
 	}
@@ -80,7 +88,12 @@ func TestStalledRules(t *testing.T) {
 			snapshot := derived.StalledSnapshot{
 				Snapshot:     derived.Snapshot{TaskID: "task", Task: test.task, Executions: test.executions},
 				LastActivity: test.last,
-				NeedTerminal: func(string) bool { return test.needDone },
+				NeedOutcome: func(id string) string {
+					if outcome := test.outcomes[id]; outcome != "" {
+						return outcome
+					}
+					return derived.NeedOpen
+				},
 			}
 			report := derived.Stalled([]derived.StalledSnapshot{snapshot}, test.runner, derived.StalledOptions{Now: now, Idle: 72 * time.Hour})
 			var kinds []string
@@ -129,6 +142,100 @@ func TestTaskStalledCommandIsReadOnly(t *testing.T) {
 	text := runCommand(t, []string{"task", "stalled"})
 	if text.code != 0 || !strings.Contains(text.stdout, "wait_cleared") {
 		t.Fatalf("toon: %+v", text)
+	}
+}
+
+func TestTaskOutcome(t *testing.T) {
+	completed := func(result string) *store.ExternalCompletion { return &store.ExternalCompletion{Result: result} }
+	for _, test := range []struct {
+		name string
+		task store.Manifest
+		want string
+	}{
+		{"created", store.Manifest{Lifecycle: "created", Condition: "none"}, "open"},
+		{"published failed but not finished", store.Manifest{Lifecycle: "created", Condition: "failed"}, "open"},
+		{"finished succeeded", store.Manifest{Lifecycle: "finished", Condition: "succeeded"}, "succeeded"},
+		{"archived succeeded", store.Manifest{Lifecycle: "finished", Condition: "succeeded", ArchiveState: "complete"}, "succeeded"},
+		{"finished failed", store.Manifest{Lifecycle: "finished", Condition: "failed"}, "failed"},
+		{"finished without outcome", store.Manifest{Lifecycle: "finished", Condition: "none"}, "unverified"},
+		{"externally succeeded", store.Manifest{ExternalCompletion: completed("succeeded")}, "succeeded"},
+		{"externally failed", store.Manifest{ExternalCompletion: completed("failed")}, "failed"},
+		{"externally unverified", store.Manifest{ExternalCompletion: completed("unverified")}, "unverified"},
+		{"stopped", store.Manifest{Lifecycle: "stopped"}, "unverified"},
+		{"closed by disposition", store.Manifest{Lifecycle: "created", Disposition: "terminal"}, "unverified"},
+	} {
+		if got := derived.TaskOutcome(test.task); got != test.want {
+			t.Errorf("%s: outcome = %s, want %s", test.name, got, test.want)
+		}
+	}
+}
+
+func TestTaskBeginAdoptsQueuedTask(t *testing.T) {
+	setupCheckTest(t)
+	mustRun(t,
+		[]string{"task", "create", "--title", "first", "--task-id", "first"},
+		[]string{"task", "create", "--title", "second", "--task-id", "second"},
+		[]string{"task", "create", "--title", "queued", "--task-id", "queued", "--needs", "first", "--needs", "second", "--parent", "first", "--metadata", "queue.prompt=/notes/prompt.md"},
+	)
+	kinds := func() string {
+		t.Helper()
+		result := runCommand(t, []string{"task", "stalled", "--format", "json"})
+		var report derived.StalledReport
+		if result.code != 0 || json.Unmarshal([]byte(result.stdout), &report) != nil {
+			t.Fatalf("stalled: %+v", result)
+		}
+		var found []string
+		for _, row := range report.Stalled {
+			if row.TaskID == "queued" {
+				found = append(found, row.Kind)
+			}
+		}
+		return strings.Join(found, ",")
+	}
+	mustRun(t, []string{"task", "finish", "first", "succeeded", "delivered"})
+	if got := kinds(); got != "" {
+		t.Fatalf("one of two needs done: %s", got)
+	}
+	mustRun(t, []string{"task", "finish", "second", "succeeded", "delivered"})
+	if got := kinds(); got != "wait_cleared" {
+		t.Fatalf("both needs done: %s", got)
+	}
+	begin := []string{"task", "begin", "queued", "--title", "queued", "--execution-id", "queued-01", "--command", "test"}
+	if result := runCommand(t, []string{"task", "begin", "queued", "--title", "other", "--execution-id", "queued-01", "--command", "test"}); result.code == 0 || !strings.Contains(result.stdout, "conflict") {
+		t.Fatalf("different title: %+v", result)
+	}
+	mustRun(t, begin, begin)
+	result := runCommand(t, []string{"task", "inspect", "queued", "--format", "json"})
+	var detail struct {
+		Task struct {
+			Status   string            `json:"status"`
+			Parent   string            `json:"parent"`
+			Needs    []string          `json:"needs"`
+			Metadata map[string]string `json:"metadata"`
+		} `json:"task"`
+	}
+	if result.code != 0 || json.Unmarshal([]byte(result.stdout), &detail) != nil {
+		t.Fatalf("inspect: %+v", result)
+	}
+	if detail.Task.Status != "active" || detail.Task.Parent != "first" || !reflect.DeepEqual(detail.Task.Needs, []string{"first", "second"}) || detail.Task.Metadata["queue.prompt"] != "/notes/prompt.md" {
+		t.Fatalf("begun task lost its links: %s", result.stdout)
+	}
+}
+
+func TestTaskStalledReportsFailedNeed(t *testing.T) {
+	setupCheckTest(t)
+	mustRun(t,
+		[]string{"task", "create", "--title", "first", "--task-id", "first"},
+		[]string{"task", "create", "--title", "queued", "--task-id", "queued", "--needs", "first"},
+		[]string{"task", "finish", "first", "failed", "tests failed"},
+	)
+	result := runCommand(t, []string{"task", "stalled", "--format", "json"})
+	var report derived.StalledReport
+	if result.code != 0 || json.Unmarshal([]byte(result.stdout), &report) != nil {
+		t.Fatalf("stalled: %+v", result)
+	}
+	if report.Total != 1 || report.Stalled[0].Kind != "wait_failed" || report.Stalled[0].Detail != "needed work failed: first" {
+		t.Fatalf("failed need: %+v", report)
 	}
 }
 

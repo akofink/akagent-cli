@@ -110,7 +110,7 @@ Unregister removes only the registration record and refuses while durable tasks 
 ## Task and resource records
 
 `task create` records task intent without Git, filesystem, process, or tmux access.
-Optional `--parent <task-id>`, repeatable `--needs <task-id>`, and `--found-from <task-id>` record links without requiring targets to exist at creation. `task inspect` and JSON task lists show these fields when present. `task check` reports a missing target as a stale task link, including in offline and all-task checks.
+Optional `--parent <task-id>`, repeatable `--needs <task-id>`, and `--found-from <task-id>` record links without requiring targets to exist at creation. `task begin` adopts an existing managed task with the same ID and title, keeping its links, metadata, and repository facts, so a task can be created ahead of its first attempt; a different title is a conflict. Links never start work: `task stalled` reports when the needed tasks ended and how. `task inspect` and JSON task lists show these fields when present. `task check` reports a missing target as a stale task link, including in offline and all-task checks.
 The optional repository, branch, base, and worktree values are recorded as declared facts.
 A repository value also creates a durable `legacy` resource snapshot without inspecting the path.
 `--require` and `--optional` store opaque historical credential IDs and never resolve, validate, or print credential values.

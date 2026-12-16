@@ -53,11 +53,11 @@ func taskBegin(args []string, stdout io.Writer, manager *lifecycle.Manager) int 
 		return writeError(stdout, "usage", beginUsage, false, "Provide a valid hostname and tmux pane ID")
 	}
 	id := args[0]
-	manifest, err := manager.CreateRecord(lifecycle.CreateRequest{ID: id, Title: values["--title"]})
+	manifest, err := beginTask(manager, id, values["--title"])
 	if err != nil {
 		return lifecycleError(stdout, err)
 	}
-	if derived.TaskTerminal(manifest.Manifest) {
+	if derived.TaskTerminal(manifest) {
 		return writeError(stdout, "conflict", "Cannot begin a terminal task", false, "Inspect the task and create a new task for new work")
 	}
 	execution, _, err := manager.CreateExecution(id, lifecycle.ExecutionRequest{ID: values["--execution-id"], Target: "external", Command: values["--command"], Host: host, TmuxPane: pane, TmuxServer: bindTmuxServer(host, pane), HC: bindHC(host, pane, values["--execution-id"])})
@@ -67,7 +67,7 @@ func taskBegin(args []string, stdout io.Writer, manager *lifecycle.Manager) int 
 	if derived.ExecutionClosed(execution) {
 		return writeError(stdout, "conflict", "Cannot begin a closed execution", false, "Create a successor execution for new work")
 	}
-	if manifest.Manifest.Condition != "active" {
+	if manifest.Condition != "active" {
 		if _, err := manager.PublishRecord(id, "active", "", ""); err != nil {
 			return lifecycleError(stdout, err)
 		}
@@ -86,6 +86,18 @@ func taskBegin(args []string, stdout io.Writer, manager *lifecycle.Manager) int 
 		return lifecycleError(stdout, err)
 	}
 	return write(stdout, detail)
+}
+
+// beginTask adopts the managed task already recorded under id and title,
+// whatever links, metadata, or repository facts it was created with, so a task
+// queued ahead of its attempt can begin. Otherwise it creates the task, which
+// also reports a different title as a conflict.
+func beginTask(manager *lifecycle.Manager, id, title string) (store.Manifest, error) {
+	if existing, err := manager.Inspect(id); err == nil && existing.Title == title && existing.Provenance != store.ProvenanceExternal {
+		return existing, nil
+	}
+	created, err := manager.CreateRecord(lifecycle.CreateRequest{ID: id, Title: title})
+	return created.Manifest, err
 }
 
 func taskDeliver(args []string, stdout io.Writer, state *store.Store, manager *lifecycle.Manager) int {
