@@ -16,9 +16,15 @@ import (
 	"github.com/akofink/akagent-cli/internal/store"
 )
 
-const operatorWebUsage = "Usage: akagent operator web [--no-open] [--idle <1m..24h>] [--format <toon|json>]"
+const operatorWebUsage = "Usage: akagent operator web [--no-open | --detach] [--card <ask-id>] [--idle <1m..24h>] [--format <toon|json>]"
 
 const defaultWebIdle = 30 * time.Minute
+
+type operatorWebDetachedView struct {
+	Started bool     `json:"started"`
+	Idle    string   `json:"idle"`
+	Help    []string `json:"help"`
+}
 
 type operatorWebView struct {
 	URL    string   `json:"url"`
@@ -58,9 +64,16 @@ func systemOpenBrowser(url string) error {
 // operatorWeb serves the inbox as a local page until Ctrl-C or the idle limit.
 // The kill switch was already checked by the caller.
 func operatorWeb(args []string, stdout io.Writer) int {
-	flags, ok := parseOperatorFlags(args, newSpec(0, []string{"--idle"}, nil, []string{"--no-open"}))
-	if !ok {
-		return writeError(stdout, "usage", operatorWebUsage, false, "Use only --no-open, --idle, and --format")
+	// --detached is what --detach starts: the same page, with nobody reading its
+	// output. It is not in the usage text.
+	flags, ok := parseOperatorFlags(args, newSpec(0, []string{"--idle", "--card"}, nil, []string{"--no-open", "--detach", "--detached"}))
+	detach, detached := flags.bools["--detach"], flags.bools["--detached"]
+	if !ok || (flags.bools["--no-open"] && (detach || detached)) || (detach && detached) {
+		return writeError(stdout, "usage", operatorWebUsage, false, "Use only --no-open or --detach, --card, --idle, and --format")
+	}
+	card := flags.one("--card")
+	if card != "" && !validAskID(card) {
+		return writeError(stdout, "usage", operatorWebUsage, false, "--card takes the id of an ask, as `akagent operator list` shows it")
 	}
 	idle := defaultWebIdle
 	if raw := flags.one("--idle"); raw != "" {
@@ -82,7 +95,10 @@ func operatorWeb(args []string, stdout io.Writer) int {
 	if _, err := openOperator(); err != nil {
 		return operatorError(stdout, err)
 	}
-	srv, err := web.New(web.Config{Open: openOperator, Switch: operator.CheckSwitch, StateRoot: root, Idle: idle})
+	if detach {
+		return detachOperatorWeb(card, idle, flags.format, stdout)
+	}
+	srv, err := web.New(web.Config{Open: openOperator, Switch: operator.CheckSwitch, StateRoot: root, Idle: idle, Card: card})
 	if err != nil {
 		return writeError(stdout, "internal", "The page could not listen on 127.0.0.1: "+err.Error(), true, "Retry, or use `akagent operator` in the terminal")
 	}
@@ -94,6 +110,10 @@ func operatorWeb(args []string, stdout io.Writer) int {
 	if !flags.bools["--no-open"] {
 		openErr = openBrowser(srv.LaunchURL())
 		view.Opened = openErr == nil
+	}
+	if detached && openErr != nil {
+		// Nobody will see an address printed here, so there is nothing to serve.
+		return writeError(stdout, "internal", "A browser could not be opened: "+operator.Neutralize(openErr.Error(), 200), true, "Run `akagent operator web --no-open` and open the address it prints")
 	}
 	if view.Opened {
 		// The launch address is in the browser; only the plain one is printed.
@@ -119,4 +139,22 @@ func operatorWeb(args []string, stdout io.Writer) int {
 	}
 	_, _ = fmt.Fprintln(os.Stderr, "akagent operator web: "+reason)
 	return 0
+}
+
+// detachOperatorWeb starts the page in its own process and returns at once. It
+// is what a click on a notification runs: the notifier waits for its command to
+// end, and a page lasts until it is idle.
+func detachOperatorWeb(card string, idle time.Duration, format string, stdout io.Writer) int {
+	self, err := selfPath()
+	if err == nil {
+		argv := []string{self, "operator", "web", "--detached", "--idle", idle.String()}
+		if card != "" {
+			argv = append(argv, "--card", card)
+		}
+		err = startDetached(argv)
+	}
+	if err != nil {
+		return writeError(stdout, "internal", "The page could not be started: "+operator.Neutralize(err.Error(), 200), true, "Run `akagent operator web` in a terminal")
+	}
+	return writeMessageFormat(stdout, operatorWebDetachedView{Started: true, Idle: idle.String(), Help: []string{"The page opens in your browser and runs on its own. It stops by itself after " + idle.String() + " without use"}}, format)
 }

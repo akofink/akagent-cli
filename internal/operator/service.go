@@ -27,6 +27,18 @@ type Service struct {
 	Switch func() SwitchState
 	// Finder, when set, lets thread names use a live agent's hc terminal name.
 	Finder *ListenerFinder
+	// AskChanged, when set, is called after an ask was stored, revised, closed or
+	// asked to be withdrawn, and after a retry of one that is still open.
+	// blocking reports whether the ask is or was blocking. It only says that the
+	// ask is worth another look; it must return at once and cannot fail the
+	// operation.
+	AskChanged func(id string, blocking bool)
+}
+
+func (s *Service) askChanged(id string, blocking bool) {
+	if s.AskChanged != nil {
+		s.AskChanged(id, blocking)
+	}
 }
 
 // NewService returns a service for the local operator address.
@@ -135,6 +147,7 @@ func (s *Service) Ask(in AskInput) (AskResult, error) {
 	} else {
 		result.Status = "already_open"
 	}
+	s.askChanged(id, env.Blocking)
 	return result, nil
 }
 
@@ -190,6 +203,7 @@ func (s *Service) revise(in AskInput, text string) (AskResult, error) {
 	if revised.Revision == old.Revision {
 		status = "already_open"
 	}
+	s.askChanged(in.Revise, prior.Blocking || in.Envelope.Blocking)
 	return AskResult{ID: in.Revise, Status: status, Operator: s.Address, Cap: MaxOpenPerSender}, nil
 }
 
@@ -198,6 +212,7 @@ func (s *Service) existingAsk(existing store.Message, in AskInput, text string, 
 	switch {
 	case existing.AckedAt == nil:
 		result.Status = "already_open"
+		s.askChanged(existing.ID, toItem(existing).Blocking)
 	case same:
 		result.Status = "already_closed"
 	default:
@@ -417,8 +432,11 @@ func (s *Service) reap(m store.Message, env Envelope) error {
 			return err
 		}
 	}
-	_, _, err := s.Store.AcknowledgeMessageIfUnchanged(s.Address, m.ID, s.Address, s.now(), m.Revision)
-	return err
+	if _, _, err := s.Store.AcknowledgeMessageIfUnchanged(s.Address, m.ID, s.Address, s.now(), m.Revision); err != nil {
+		return err
+	}
+	s.askChanged(m.ID, env.Blocking)
+	return nil
 }
 
 func changedSinceDisplayed() *Error {
@@ -506,6 +524,7 @@ func (s *Service) Answer(in AnswerInput) (AnswerResult, error) {
 	if _, _, err := s.Store.AcknowledgeMessageIfUnchanged(s.Address, m.ID, s.Address, s.now(), m.Revision); err != nil {
 		return AnswerResult{}, err
 	}
+	s.askChanged(m.ID, it.Blocking)
 	return AnswerResult{ID: m.ID, AnswerID: "ans-" + m.ID, To: m.From, Created: created}, nil
 }
 
@@ -703,6 +722,7 @@ func (s *Service) DismissRevision(id, note string, expected *uint64) (DismissRes
 	if _, _, err := s.Store.AcknowledgeMessageIfUnchanged(s.Address, id, s.Address, s.now(), m.Revision); err != nil {
 		return DismissResult{}, err
 	}
+	s.askChanged(id, it.Blocking)
 	return res, nil
 }
 

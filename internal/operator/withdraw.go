@@ -87,6 +87,7 @@ func (s *Service) Withdraw(in WithdrawInput) (WithdrawResult, error) {
 	}
 	if wd, rerr := s.Store.ReadMessage(s.Address, res.WithdrawID); rerr == nil && wd.From == in.From {
 		res.Status = "already_withdrawn"
+		s.askChanged(in.AskID, toItem(ask).Blocking)
 		return res, nil
 	}
 	if ask.AckedAt != nil {
@@ -109,6 +110,7 @@ func (s *Service) Withdraw(in WithdrawInput) (WithdrawResult, error) {
 		return WithdrawResult{}, cerr
 	}
 	res.Status = "withdrawn"
+	s.askChanged(in.AskID, toItem(ask).Blocking)
 	return res, nil
 }
 
@@ -182,6 +184,7 @@ func (s *Service) applyWithdrawal(ask, wd store.Message) (warning string, err er
 	if _, _, aerr := s.Store.AcknowledgeMessage(s.Address, wd.ID, s.Address, s.now()); aerr != nil {
 		return warning, aerr
 	}
+	s.askChanged(ask.ID, it.Blocking)
 	return warning, nil
 }
 

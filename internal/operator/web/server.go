@@ -23,6 +23,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -53,6 +54,9 @@ type Config struct {
 	StateRoot string
 	// Idle is how long the server runs with nobody using the page.
 	Idle time.Duration
+	// Card, when set, is the id of the ask the page opens on. An ask that is no
+	// longer open by then is said so, and the page opens on the first one.
+	Card string
 }
 
 // Server is one run of the page.
@@ -109,11 +113,16 @@ func (s *Server) URL() string { return "http://" + s.host + "/" }
 // LaunchURL is the address that opens the page. Its fragment holds a ticket
 // that the page exchanges, once, for the run's secret. A fragment is never
 // sent to a server or in a referrer, and a ticket that was used is worth
-// nothing in browser history or a process listing.
+// nothing in browser history or a process listing. It also names cfg.Card,
+// which is not a secret.
 func (s *Server) LaunchURL() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.URL() + "#t=" + s.ticket
+	launch := s.URL() + "#t=" + s.ticket
+	if s.cfg.Card != "" {
+		launch += "&c=" + url.QueryEscape(s.cfg.Card)
+	}
+	return launch
 }
 
 // Close releases the listener.

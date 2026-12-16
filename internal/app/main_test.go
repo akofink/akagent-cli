@@ -20,6 +20,8 @@ func TestMain(m *testing.M) {
 	for key, value := range map[string]string{
 		"HOME":           filepath.Join(root, "home"),
 		"XDG_STATE_HOME": filepath.Join(root, "state"),
+		// No test posts a notification unless it sets up a stub and turns this on.
+		"AKAGENT_OPERATOR_NOTIFY": "off",
 	} {
 		if err := os.Setenv(key, value); err != nil {
 			fmt.Fprintln(os.Stderr, err)

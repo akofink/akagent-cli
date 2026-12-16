@@ -178,7 +178,9 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: 0; border-col
 const $ = (id) => document.getElementById(id);
 
 let key = sessionStorage.getItem('akagent-key') || '';
-let ticket = new URLSearchParams(location.hash.slice(1)).get('t');
+const launch = new URLSearchParams(location.hash.slice(1));
+let ticket = launch.get('t');
+let wanted = launch.get('c'); // the ask to open on, until the first list is read
 if (location.hash) history.replaceState(null, '', '/');
 
 let queue = [];         // open asks, as last listed
@@ -716,8 +718,14 @@ async function refresh() {
     notice = state.notice || '';
     loaded = true;
     if (['offline', 'key', 'disabled', 'error'].includes(problem)) setProblem(shown && shown.problem || null);
+    let first = queue.length ? queue[0].id : null;
+    if (wanted) {
+      if (queue.some(x => x.id === wanted)) first = wanted;
+      else toast('That card is no longer waiting.');
+      wanted = null;
+    }
     if (!shown) {
-      if (queue.length) { reading = false; return open(queue[0].id); }
+      if (first) { reading = false; return open(first); }
     } else if (state.shown && !gone(problem) && problem !== 'changed') {
       if (state.shown.outcome !== 'open') setProblem(state.shown.outcome);
       // A placeholder has no digest to compare.
@@ -756,10 +764,11 @@ window.addEventListener('pointerdown', (e) => { pressed = aimable(e.target) ? se
 window.addEventListener('mousedown', (e) => {
   // Keeps the control from taking the focus, and with it the next key. A button
   // never takes it from the mouse: a click that is dragged off and cancelled
-  // would otherwise leave Enter on it.
+  // would otherwise leave Enter on it. Nor does a section's summary: opening one
+  // is reading, and Enter after it is for the card.
   const usable = aimable(e.target) && e.detail <= 1;
-  if (e.target.closest(usable ? 'button' : 'textarea, button, summary, a')) e.preventDefault();
-  if (usable && e.target.closest('button')) drop();
+  if (e.target.closest(usable ? 'button, summary' : 'textarea, button, summary, a')) e.preventDefault();
+  if (usable && e.target.closest('button, summary')) drop();
 }, true);
 for (const event of ['click', 'auxclick']) {
   window.addEventListener(event, (e) => {
@@ -802,6 +811,8 @@ for (const event of ['keydown', 'pointerdown', 'wheel', 'focus']) {
   window.addEventListener(event, () => { active = true; }, { capture: true, passive: true });
 }
 
+const scrollKeys = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'];
+
 document.addEventListener('keydown', (e) => {
   if (e.isComposing) return;
   if (e.key === 'Enter' && e.repeat) return e.preventDefault(); // a held key never answers
@@ -838,6 +849,8 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     return toast('Enter did nothing: what you were on has changed. Press Esc, then Enter.');
   }
+  // Scrolling is reading on: the control keeps the focus, and Enter stays its.
+  if (scrollKeys.includes(e.key)) return;
   // Any other key is the operator moving on from the control they were on.
   if (e.key !== 'Enter') drop();
   if (e.key === 't') return theme();

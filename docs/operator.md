@@ -49,7 +49,7 @@ akagent operator answer <ask-id> (--choice <key> | --choices <k,k> | --text <ans
 akagent operator dismiss <ask-id> [--note <note>] [--expected-revision <revision>]
 akagent operator send --to <address> --text <message> [--reply-to <id>] [--id <id>] [--thread <id>] [--task <id>]
 akagent operator ack-fyi [--sender <addr>] [--expected-revision <ask-id>=<revision>]...
-akagent operator web [--no-open] [--idle <1m..24h>]
+akagent operator web [--no-open | --detach] [--card <ask-id>] [--idle <1m..24h>]
 akagent operator threads | thread <id|name> | listeners
 akagent operator status [--since <duration>] [--format toon|json]
 ```
@@ -250,14 +250,18 @@ On macOS the same tests run natively: `go test -race ./internal/operator/...` wi
 akagent operator web               # opens the page in your browser
 akagent operator web --no-open     # prints the address instead
 akagent operator web --idle 2h     # 1m to 24h, default 30m
+akagent operator web --card <id>   # opens on that ask
+akagent operator web --detach      # starts the page on its own and returns
 ```
 
 `operator web` serves the same inbox as a page on this machine and shows one ask at a time, with its card and figures. It runs in the foreground until Ctrl-C, or until nobody has used the page for the idle time. An open tab that nobody touches does not count as use.
 
+`--card <ask-id>` opens the page on that ask. If it is no longer waiting, the page says so and opens on the first one. `--detach` starts the same page in a process of its own, which opens the browser and stops by itself after the idle time, and returns at once. It is what a click on a [notification](#notifications) runs. Each run is a separate server on its own port with its own tab; a page that is already open keeps working.
+
 | Key | Action |
 | --- | --- |
 | `1`-`9` | Pick an option. On a `multi`, toggle it. Nothing is sent yet |
-| `Enter` | Send the answer. On a notice, mark it read. On a blocking approval, show what will be sent and wait for `y`. On a `text` or `provide` question, go to the text box without sending. With a button or link focused by `Tab`, press that control, until another key moves on from it. If that control has gone, `Enter` does nothing until another key or a click |
+| `Enter` | Send the answer. On a notice, mark it read. On a blocking approval, show what will be sent and wait for `y`. On a `text` or `provide` question, go to the text box without sending. With a button or link focused by `Tab`, press that control, until another key moves on from it; the scroll keys (Up, Down, Page Up, Page Down, Home, End) do not. If that control has gone, `Enter` does nothing until another key or a click. A section opened or closed with the mouse does not take `Enter` |
 | `y` / `Esc` | Confirm, or go back. `Enter` never confirms |
 | `n` | Add a note that goes with the answer or the dismissal |
 | `i`, then `Cmd-Enter` or `Ctrl-Enter` | Type and send a `text` or `provide` answer, or the answer to a malformed ask |
@@ -289,6 +293,32 @@ The page answers as the operator, so it starts only where `operator answer` runs
 It does not defend against another process running as the same user.
 
 The browser tests in `internal/operator/web` run the page in headless Chrome. They are skipped with `-short` and where no Chrome or Chromium is found; `AKAGENT_TEST_CHROME` names a binary to use.
+
+## Notifications
+
+On a Mac with [`terminal-notifier`](https://github.com/julienXX/terminal-notifier) installed (`brew install terminal-notifier`), a blocking ask shows a notification, so the operator learns that an agent is waiting without keeping a view open. Without `terminal-notifier`, and on any other system, nothing happens and no command says anything about it.
+
+- It reads "An agent is waiting for you", the sender's [name](#readable-names), and the ask's title. It never shows the detail, the options or the card, because a notification can be read on a locked or shared screen.
+- A click runs `akagent operator web --detach --card <ask-id>`: the [browser page](#browser-page) opens on that ask, in a new tab. No page or service has to be running first.
+- A new blocking ask gets one notification, and so does each revision that is blocking, which replaces the previous one. A retried send of the same revision gets none. Asks that are not blocking get none.
+- The notification is removed when the ask is answered, dismissed or withdrawn through `akagent`, or revised to be non-blocking. An expired ask's is removed when an operator command closes it. Removal is best effort.
+
+The command that stored or closed the ask starts a short-lived helper and does not wait for it, so a slow, failing or missing notifier never delays the command or changes its output or exit code. The helper gives the notifier 10 seconds, and runs it without the asking agent's environment. It launches the `terminal-notifier` app through `open`, because macOS refuses the notifier permission when it is run directly from an agent's terminal.
+
+If nothing appears, check what macOS says about the app, then System Settings > Notifications > terminal-notifier and any Focus mode. Run it through `open`, as akagent does; run directly from some terminals it reports that permission was never requested even when it was granted:
+
+```bash
+out=$(mktemp) && open -W -n --stdout "$out" "$(brew --prefix terminal-notifier)/terminal-notifier.app" --args -diagnose; cat "$out"
+```
+
+To turn notifications off:
+
+```bash
+touch "${XDG_STATE_HOME:-$HOME/.local/state}/akagent/operator-notify.disabled"   # off
+rm "${XDG_STATE_HOME:-$HOME/.local/state}/akagent/operator-notify.disabled"      # on again
+```
+
+`AKAGENT_OPERATOR_NOTIFY=off` turns them off for the commands run with it, and the [kill switch](#kill-switch) turns them off with everything else. They are also off where `CI` is set and for any store other than the logged-in user's own `~/.local/state/akagent`, so tests against a temporary store stay quiet; `AKAGENT_OPERATOR_NOTIFY=on` lifts those two.
 
 ## Kill switch
 

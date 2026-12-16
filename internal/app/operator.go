@@ -230,6 +230,8 @@ func operatorCommand(args []string, stdout io.Writer) int {
 		return operatorDismiss(rest, stdout)
 	case "web":
 		return operatorWeb(rest, stdout)
+	case "notify":
+		return operatorNotify(rest, stdout)
 	case "send":
 		return operatorSend(rest, stdout)
 	case "threads":
@@ -243,7 +245,7 @@ func operatorCommand(args []string, stdout io.Writer) int {
 
 func knownOperatorSub(sub string) bool {
 	switch sub {
-	case "ask", "withdraw", "list", "answer", "dismiss", "web", "send", "ack-fyi", "threads", "thread", "listeners", "status":
+	case "ask", "withdraw", "list", "answer", "dismiss", "web", "notify", "send", "ack-fyi", "threads", "thread", "listeners", "status":
 		return true
 	}
 	return false
@@ -258,7 +260,7 @@ func operatorSubHelp(sub string, stdout io.Writer) int {
 		"list":      {"akagent operator list --format json"},
 		"answer":    {"akagent operator answer ask-agent-one-pr123-merge --choice y --note \"go\""},
 		"dismiss":   {"akagent operator dismiss ask-agent-one-pr123-merge --note \"no longer needed\""},
-		"web":       {"akagent operator web", "akagent operator web --no-open --idle 2h"},
+		"web":       {"akagent operator web", "akagent operator web --no-open --idle 2h", "akagent operator web --card ask-agent-one-pr123-merge"},
 		"send":      {"akagent operator send --to <address from `akagent operator listeners`> --text \"hello\"", "akagent operator send --to task:my-task --text \"please pause and report status\"", "akagent operator send --to task:my-task --thread t-1 --text \"continue the thread\""},
 		"ack-fyi":   {"akagent operator ack-fyi --sender agent:one"},
 		"threads":   {"akagent operator threads --format json"},
@@ -333,7 +335,9 @@ func openOperator() (*operator.Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return operator.NewService(state), nil
+	svc := operator.NewService(state)
+	svc.AskChanged = operatorAskChanged
+	return svc, nil
 }
 
 // operatorSender resolves the sender address of an ask or withdraw: --from, else

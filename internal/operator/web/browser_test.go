@@ -229,6 +229,11 @@ func (b *browser) press(key string, modifiers int) {
 		for _, e := range []map[string]any{down, up} {
 			e["code"], e["windowsVirtualKeyCode"] = "Backspace", 8
 		}
+	case "PageUp", "PageDown", "End", "Home", "ArrowUp", "ArrowDown":
+		code := map[string]int{"PageUp": 33, "PageDown": 34, "End": 35, "Home": 36, "ArrowUp": 38, "ArrowDown": 40}[key]
+		for _, e := range []map[string]any{down, up} {
+			e["code"], e["windowsVirtualKeyCode"] = key, code
+		}
 	default:
 		down["text"] = key
 	}
@@ -1796,4 +1801,167 @@ func TestBrowserAnswersWithTheMouse(t *testing.T) {
 	click("#confirm-yes")
 	waitReply(t, f, fourth, `"dismissed":true`)
 	b.waitFor("the empty page", `!document.getElementById('empty').hidden`)
+}
+
+// A card with a section to open and enough text to scroll.
+func longCardWithASection(f *fixture) string {
+	src := "<details>\n<summary>Why</summary>\n\nBecause.\n\n</details>\n\n" + strings.Repeat("Another line of the card to read.\n\n", 200)
+	return f.snapshot("s1", src, nil)
+}
+
+const sectionOpen = `document.querySelector('#body details').open`
+
+// Safety: reading on with a scroll key is not moving on from the control the
+// operator tabbed to, so Enter is still for that control and sends nothing.
+func TestBrowserScrollKeysKeepTheFocusedControl(t *testing.T) {
+	t.Parallel()
+	scrolls := []string{"ArrowDown", "PageDown", "End", "ArrowUp", "PageUp", "Home"}
+	for _, key := range scrolls {
+		t.Run("Dismiss, then "+key, func(t *testing.T) {
+			f := newFixture(t)
+			id := f.ask(longCardWithASection(f), poll("Which day?"))
+			b := openPage(t, f)
+			b.showing("Which day?")
+			b.press("1", 0)
+			b.tabTo(`document.getElementById('dismiss')`)
+			b.press(key, 0)
+			if got := b.eval(`document.activeElement === document.getElementById('dismiss')`); got != "true" {
+				t.Fatalf("%s took the focus off Dismiss", key)
+			}
+			b.press("Enter", 0)
+			b.confirms()
+			f.untouched(id)
+		})
+	}
+	t.Run("a section, opened and closed around reading it", func(t *testing.T) {
+		f := newFixture(t)
+		id := f.ask(longCardWithASection(f), poll("Which day?"))
+		b := openPage(t, f)
+		b.showing("Which day?")
+		b.press("1", 0)
+		b.tabTo(`document.querySelector('#body summary')`)
+		b.press("Enter", 0)
+		b.waitFor("the section to open", sectionOpen)
+		b.press("ArrowDown", 0)
+		b.waitFor("the page to scroll", `window.scrollY > 0`)
+		b.press("Enter", 0)
+		b.waitFor("the section to close", `!`+sectionOpen)
+		time.Sleep(700 * time.Millisecond)
+		f.untouched(id)
+	})
+	t.Run("another card's dot", func(t *testing.T) {
+		f := newFixture(t)
+		day := poll("Which day?")
+		day.Urgency = "now"
+		id := f.ask(longCardWithASection(f), day)
+		f.ask("", poll("Order paper?"))
+		b := openPage(t, f)
+		b.showing("Which day?")
+		b.waitFor("two dots", `document.querySelectorAll('.dot').length === 2`)
+		settleDown()
+		b.press("1", 0)
+		b.tabTo(`document.querySelectorAll('.dot')[1]`)
+		b.press("ArrowDown", 0)
+		b.press("Enter", 0)
+		b.showing("Order paper?")
+		f.untouched(id)
+	})
+	t.Run("a letter still moves on", func(t *testing.T) {
+		f := newFixture(t)
+		id := f.ask(longCardWithASection(f), poll("Which day?"))
+		b := openPage(t, f)
+		b.showing("Which day?")
+		b.press("1", 0)
+		b.tabTo(`document.getElementById('dismiss')`)
+		b.press("ArrowDown", 0)
+		b.press("2", 0)
+		b.press("Enter", 0)
+		waitReply(t, f, id, `"choice":"two"`)
+	})
+}
+
+// A section opened or closed with the mouse is reading, so Enter sends the pick
+// as it does after any other click on the card.
+func TestBrowserEnterSendsAfterASectionIsOpenedWithTheMouse(t *testing.T) {
+	t.Parallel()
+	t.Run("opened", func(t *testing.T) {
+		f := newFixture(t)
+		id := f.ask(longCardWithASection(f), poll("Which day?"))
+		b := openPage(t, f)
+		b.showing("Which day?")
+		b.press("1", 0)
+		b.mouseClick("#body summary", 1)
+		b.waitFor("the section to open", sectionOpen)
+		b.press("Enter", 0)
+		waitReply(t, f, id, `"choice":"one"`)
+	})
+	t.Run("opened and closed", func(t *testing.T) {
+		f := newFixture(t)
+		id := f.ask(longCardWithASection(f), poll("Which day?"))
+		b := openPage(t, f)
+		b.showing("Which day?")
+		b.press("1", 0)
+		b.mouseClick("#body summary", 1)
+		b.waitFor("the section to open", sectionOpen)
+		time.Sleep(700 * time.Millisecond)
+		b.mouseClick("#body summary", 1)
+		b.waitFor("the section to close", `!`+sectionOpen)
+		b.press("Enter", 0)
+		waitReply(t, f, id, `"choice":"one"`)
+	})
+	t.Run("after tabbing to Dismiss", func(t *testing.T) {
+		f := newFixture(t)
+		id := f.ask(longCardWithASection(f), poll("Which day?"))
+		b := openPage(t, f)
+		b.showing("Which day?")
+		b.press("1", 0)
+		b.tabTo(`document.getElementById('dismiss')`)
+		b.mouseClick("#body summary", 1)
+		b.waitFor("the section to open", sectionOpen)
+		b.press("Enter", 0)
+		waitReply(t, f, id, `"choice":"one"`)
+	})
+}
+
+// A notification's click names a card. The page opens on it, ahead of the cards
+// that rank before it, and says so when it is no longer waiting.
+func TestBrowserOpensOnTheNamedCard(t *testing.T) {
+	t.Parallel()
+	t.Run("a card behind another", func(t *testing.T) {
+		f := newFixture(t)
+		day := poll("Which day?")
+		day.Urgency = "now"
+		f.ask("", day)
+		paper := f.ask("", poll("Order paper?"))
+		f.srv.cfg.Card = paper
+		b := openPage(t, f)
+		b.showing("Order paper?")
+		b.waitFor("the address to lose its fragment", `location.hash === ''`)
+		b.press("2", 0)
+		b.press("Enter", 0)
+		waitReply(t, f, paper, `"choice":"two"`)
+	})
+	t.Run("a card that was withdrawn", func(t *testing.T) {
+		f := newFixture(t)
+		f.ask("", poll("Which day?"))
+		paper := f.ask("", poll("Order paper?"))
+		if _, err := f.svc.Withdraw(operator.WithdrawInput{From: "agent:a", AskID: paper}); err != nil {
+			t.Fatal(err)
+		}
+		f.srv.cfg.Card = paper
+		b := openPage(t, f)
+		b.waitFor("the page to say so", `document.getElementById('toast').textContent === 'That card is no longer waiting.'`)
+		b.showing("Which day?")
+	})
+	t.Run("a card that was the last one", func(t *testing.T) {
+		f := newFixture(t)
+		paper := f.ask("", poll("Order paper?"))
+		if _, err := f.svc.Withdraw(operator.WithdrawInput{From: "agent:a", AskID: paper}); err != nil {
+			t.Fatal(err)
+		}
+		f.srv.cfg.Card = paper
+		b := openPage(t, f)
+		b.waitFor("the page to say so", `document.getElementById('toast').textContent === 'That card is no longer waiting.'`)
+		b.waitFor("the empty page", `!document.getElementById('empty').hidden`)
+	})
 }
