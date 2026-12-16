@@ -129,6 +129,24 @@ akagent task check --all [--offline] [--format <toon|json>]
 
 Callers gate on `summary.needs_action`, not the exit code.
 
+## The `task stalled` command
+
+```text
+akagent task stalled [--idle <duration>] [--format <toon|json>]
+```
+
+Lists non-terminal tasks that may have stopped without anything happening that would wake an agent. It reads cached records and the same terminal adapters as `task check`, on this host only, and writes nothing. No row is evidence of completion, and no row authorizes closing, archiving, or repairing anything.
+
+| Kind | Rule |
+| --- | --- |
+| `execution_gone` | An open execution's bound pane or hc terminal is absent, reused, or ended. Unlike `task check`, this includes tmux answering that no server is running and hc answering `not_found`. Any other adapter failure is not a row. |
+| `agent_not_running` | An open execution's hc terminal is live with another foreground program, or its tmux pane reports `@agent_state=done`. |
+| `no_open_execution` | The task is `active`, has executions, and all of them are closed. |
+| `wait_cleared` | Every `--needs` target is terminal and no execution of this task is confirmed live. A missing target is not cleared. |
+| `idle` | No other row applies, no execution is confirmed live, and the newest task or execution event is at least `--idle` old (default `72h`). |
+
+Tasks with disposition `deferred` report only `execution_gone` and `agent_not_running`. `checked` counts non-terminal tasks, `total` counts rows, and `unreadable` names tasks whose records could not be loaded. Exit codes match `task check`.
+
 ## Adapters
 
 An adapter is an in-process, read-only Go function in `internal/derived` that takes a record snapshot and a `Runner` and returns typed findings. `Runner` executes one argument-vector command with a bounded context, never uses a shell, and never receives a secret as an argument. Adapters authenticate only through the external tool's own credential store, such as the `gh` login. Raw command output and error text are never copied into findings. Adapters run in a fixed order, and findings are sorted by resource ID and execution ID. External plugin executables are out of scope: they would reintroduce an orchestration surface and make output depend on unknown code.

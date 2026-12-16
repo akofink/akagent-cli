@@ -27,6 +27,7 @@ akagent task list [keyword] [--view <in-flight|attention|maintenance|deferred|hi
 akagent task inspect <task-id|keyword> [--format <toon|human|json>]
 akagent task events <task-id>
 akagent task check <task-id|keyword|--all> [--offline] [--format <toon|json>]
+akagent task stalled [--idle <duration>] [--format <toon|json>]
 akagent task publish <task-id> --condition <condition> [--reason <reason>] [--activity <activity>]
 akagent task finish <task-id> <succeeded|failed> <result>
 akagent task archive <task-id>

@@ -15,7 +15,7 @@ import (
 
 var taskSubcommands = []string{
 	"begin", "deliver", "repair", "create", "external", "checkpoint", "resource", "execution",
-	"disposition", "update", "list", "inspect", "events", "check", "publish", "finish", "archive", "reconcile",
+	"disposition", "update", "list", "inspect", "events", "check", "stalled", "publish", "finish", "archive", "reconcile",
 }
 
 type taskEventsView struct {
@@ -59,6 +59,8 @@ func taskCommand(args []string, stdout io.Writer) int {
 	switch args[0] {
 	case "check":
 		return taskCheckCommand(args[1:], stdout, state, manager)
+	case "stalled":
+		return taskStalledCommand(args[1:], stdout, state, manager)
 	case "repair":
 		return taskRepair(args[1:], stdout, state, manager)
 	case "begin":

@@ -63,6 +63,7 @@ func Run(args []string, stdout io.Writer) int {
 				"repository <list|inspect|unregister>",
 				taskCommandUsage(),
 				"task check <task-id|keyword|--all> [--offline] [--format <toon|json>]",
+				"task stalled [--idle <duration>] [--format <toon|json>]",
 				"task checkpoint <write|inspect> <task-id> ...",
 				"task disposition <task-id> <in-flight|deferred|terminal> --reason <reason> [--expected-revision <revision>]",
 				"task list [keyword] [--view <in-flight|attention|maintenance|deferred|history>] [--all] [--format <toon|human|json>]",

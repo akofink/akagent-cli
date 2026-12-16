@@ -1,0 +1,206 @@
+package derived
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os/exec"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/akofink/akagent-cli/internal/store"
+)
+
+// Stalled-work kinds: work that is still open in the records and that no
+// event-driven wake will report, because what should have happened did not.
+const (
+	StalledExecutionGone   = "execution_gone"
+	StalledAgentNotRunning = "agent_not_running"
+	StalledNoOpenExecution = "no_open_execution"
+	StalledWaitCleared     = "wait_cleared"
+	StalledIdle            = "idle"
+)
+
+// StalledRow is one reason one non-terminal task may have stopped.
+type StalledRow struct {
+	TaskID       string `json:"task_id"`
+	Kind         string `json:"kind"`
+	Detail       string `json:"detail"`
+	LastActivity string `json:"last_activity"`
+	Action       string `json:"action"`
+}
+
+type StalledReport struct {
+	Checked    int          `json:"checked"`
+	Total      int          `json:"total"`
+	Unreadable []string     `json:"unreadable,omitempty"`
+	Stalled    []StalledRow `json:"stalled"`
+}
+
+// StalledSnapshot is the cached state of one task plus the facts the stalled
+// rules need beyond a check snapshot.
+type StalledSnapshot struct {
+	Snapshot
+	// LastActivity is the newest recorded task or execution event.
+	LastActivity time.Time
+	// NeedTerminal reports whether a linked task exists and is terminal.
+	NeedTerminal func(id string) bool
+}
+
+type StalledOptions struct {
+	Now  time.Time
+	Idle time.Duration
+}
+
+// Stalled lists non-terminal work that may have stopped. Like Check, it never
+// mutates records or live systems, and no row is evidence of completion.
+func Stalled(snapshots []StalledSnapshot, runner Runner, options StalledOptions) StalledReport {
+	ordered := append([]StalledSnapshot(nil), snapshots...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].TaskID < ordered[j].TaskID })
+	report := StalledReport{Stalled: []StalledRow{}}
+	for _, snapshot := range ordered {
+		if snapshot.Unreadable {
+			report.Unreadable = append(report.Unreadable, snapshot.TaskID)
+			continue
+		}
+		if TaskTerminal(snapshot.Task) || snapshot.Task.Disposition == "terminal" {
+			continue
+		}
+		report.Checked++
+		report.Stalled = append(report.Stalled, stalledRows(snapshot, runner, options)...)
+	}
+	report.Total = len(report.Stalled)
+	return report
+}
+
+func stalledRows(snapshot StalledSnapshot, runner Runner, options StalledOptions) []StalledRow {
+	last := ""
+	if !snapshot.LastActivity.IsZero() {
+		last = snapshot.LastActivity.UTC().Format(time.RFC3339)
+	}
+	row := func(kind, detail, action string) StalledRow {
+		return StalledRow{TaskID: snapshot.TaskID, Kind: kind, Detail: detail, LastActivity: last, Action: action}
+	}
+	var rows []StalledRow
+	executions := append([]store.Execution(nil), snapshot.Executions...)
+	sort.Slice(executions, func(i, j int) bool { return executions[i].ID < executions[j].ID })
+	open, live := 0, 0
+	for _, execution := range executions {
+		if ExecutionClosed(execution) {
+			continue
+		}
+		open++
+		kind, code := probeStalledExecution(execution, runner)
+		switch kind {
+		case "":
+			if code == "live" {
+				live++
+			}
+		case StalledExecutionGone:
+			rows = append(rows, row(kind, execution.ID+" "+code, "Verify the attempt ended and recover its work, then close or replace the execution"))
+		case StalledAgentNotRunning:
+			rows = append(rows, row(kind, execution.ID+" "+code, "Inspect the terminal; resume the agent or close its execution"))
+		}
+	}
+	// Deferred work is parked on purpose: only a dead attempt is worth a row.
+	if snapshot.Task.Disposition == "deferred" {
+		return rows
+	}
+	if snapshot.Task.Condition == "active" && len(executions) > 0 && open == 0 {
+		rows = append(rows, row(StalledNoOpenExecution, "task is active with every execution closed", "Resume with a new execution or finish the task against its contract"))
+	}
+	if live > 0 {
+		return rows
+	}
+	if needs := snapshot.Task.Needs; needs != nil && len(*needs) > 0 && snapshot.NeedTerminal != nil {
+		cleared := true
+		for _, id := range *needs {
+			if !snapshot.NeedTerminal(id) {
+				cleared = false
+				break
+			}
+		}
+		if cleared {
+			rows = append(rows, row(StalledWaitCleared, "needs "+strings.Join(*needs, " "), "Read how the needed work ended, then start, resume, or close this task"))
+		}
+	}
+	if len(rows) == 0 && !snapshot.LastActivity.IsZero() && options.Now.Sub(snapshot.LastActivity) >= options.Idle {
+		detail := "no recorded activity for " + idleFor(options.Now.Sub(snapshot.LastActivity))
+		if open > 0 {
+			detail += "; open execution not confirmed live"
+		}
+		rows = append(rows, row(StalledIdle, detail, "Ask the owner for a next action, defer the task, or close it"))
+	}
+	return rows
+}
+
+func idleFor(age time.Duration) string {
+	if age >= 48*time.Hour {
+		return strconv.Itoa(int(age/(24*time.Hour))) + "d"
+	}
+	return age.Truncate(time.Hour).String()
+}
+
+// probeStalledExecution returns a stalled kind for positive evidence that an
+// open execution stopped, and the terminal finding code. It goes one step
+// further than Check in two cases Check leaves unknown: tmux answering that no
+// server is running, and hc answering that the terminal does not exist.
+func probeStalledExecution(execution store.Execution, runner Runner) (kind, code string) {
+	ctx, cancel := context.WithTimeout(context.Background(), resourceTimeout)
+	defer cancel()
+	recorder := &errorRecorder{Runner: runner}
+	var result Finding
+	if execution.HC != nil && execution.TmuxPane == "" {
+		result = checkHC(ctx, recorder, execution)
+	} else {
+		result = checkTmux(ctx, recorder, execution)
+	}
+	switch result.Code {
+	case "no_live_pane", "pane_reused", "hc_terminal_reused", "hc_terminal_ended":
+		return StalledExecutionGone, result.Code
+	case "foreground_changed", "agent_done":
+		return StalledAgentNotRunning, result.Code
+	case "tmux_unavailable":
+		if noTmuxServer(recorder.stderr) {
+			return StalledExecutionGone, "no_tmux_server"
+		}
+	case "hc_unavailable":
+		if hcNotFound(recorder.stderr) {
+			return StalledExecutionGone, "hc_terminal_not_found"
+		}
+	}
+	return "", result.Code
+}
+
+// errorRecorder keeps a failed command's stderr for classification. The text
+// is matched against known answers and never copied into output.
+type errorRecorder struct {
+	Runner
+	stderr string
+}
+
+func (r *errorRecorder) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	output, err := r.Runner.Run(ctx, name, args...)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && ctx.Err() == nil {
+		r.stderr = string(exit.Stderr)
+	}
+	return output, err
+}
+
+func noTmuxServer(stderr string) bool {
+	text := strings.TrimSpace(stderr)
+	return strings.HasPrefix(text, "no server running on ") ||
+		strings.HasPrefix(text, "error connecting to ") && strings.HasSuffix(text, "(No such file or directory)")
+}
+
+func hcNotFound(stderr string) bool {
+	var raw struct {
+		Error struct {
+			Kind string `json:"kind"`
+		} `json:"error"`
+	}
+	return json.Unmarshal([]byte(stderr), &raw) == nil && raw.Error.Kind == "not_found"
+}
