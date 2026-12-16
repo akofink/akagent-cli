@@ -57,7 +57,7 @@ h1 { font-size: 22px; line-height: 1.3; margin: 0 0 12px; letter-spacing: -.01em
 .body hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 .body a { color: var(--accent); }
 .body code { font: .9em ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--key); padding: 1px 4px; border-radius: 4px; }
-.body pre { overflow-x: auto; background: var(--key); padding: 10px 12px; border-radius: 8px; margin: 0 0 12px; font-size: 13px; }
+.body pre { white-space: pre-wrap; background: var(--key); padding: 10px 12px; border-radius: 8px; margin: 0 0 12px; font-size: 13px; }
 .body pre code { padding: 0; background: none; font-size: inherit; }
 .body > :last-child { margin-bottom: 0; }
 .body figure { margin: 4px 0 14px; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 6px; }
@@ -135,8 +135,8 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: 0; border-col
   <div class="side" id="side" hidden>
     <section class="answer">
       <div class="options" id="options"></div>
-      <textarea id="text" hidden placeholder="Your answer" maxlength="4096"></textarea>
-      <textarea id="note" hidden placeholder="A note for the agent, sent with your answer" maxlength="1024"></textarea>
+      <textarea id="text" hidden placeholder="Your answer"></textarea>
+      <textarea id="note" hidden placeholder="A note for the agent, sent with your answer"></textarea>
       <div class="stale" id="stale" hidden role="status">
         <span id="stale-text"></span>
         <div class="actions">
@@ -204,24 +204,26 @@ const settled = () => !busy && !loading && Date.now() - changedAt >= settle;
 // While something is being sent or waits for y, the card on screen, its picks,
 // its note and its text stay as they are, so they are what is sent.
 const locked = () => busy || !!confirming;
-// ask id -> {drawn, picked:Set, note, noteFor, noteOpen, text, textFor}
+// ask id -> {drawn, picked:Set, note, noteOpen, text, held}
 const drafts = new Map();
 
 function draft(id) {
-  if (!drafts.has(id)) drafts.set(id, { drawn: '', picked: new Set(), note: '', noteFor: '', noteOpen: false, text: '', textFor: '' });
+  if (!drafts.has(id)) drafts.set(id, { drawn: '', picked: new Set(), note: '', noteOpen: false, text: '', held: { note: new Set(), text: new Set() } });
   return drafts.get(id);
 }
 
 // A pick, a note and a typed answer are each for one version of one ask.
 const version = (c) => c.revision + ' ' + c.digest;
 
-// stale says which typed words would go with the shown card but were typed for
-// another version of it. They are not sent until they are edited or taken back.
+// Words that were in a box when another version of the card was drawn are held:
+// they are not sent for as long as the box says the same, ignoring surrounding
+// space, until the operator takes them back. stale says which boxes hold such
+// words.
 function stale(c) {
-  const d = draft(c.id), v = version(c);
+  const d = draft(c.id);
   return {
-    text: isText(c) && !!d.text.trim() && d.textFor !== v,
-    note: !isNotice(c) && !!d.note.trim() && d.noteFor !== v,
+    text: isText(c) && d.held.text.has(d.text.trim()),
+    note: !isNotice(c) && d.held.note.has(d.note.trim()),
   };
 }
 
@@ -266,7 +268,8 @@ function setProblem(why, text) {
 
 function draw(card) {
   // Before the card changes: leaving a text box can commit what was being
-  // composed in it, and those words belong to the card before.
+  // composed in it, and those words belong to the card before. The operator
+  // did not leave it, so `on` stays as it is.
   if (document.activeElement) document.activeElement.blur();
   shown = card;
   draws++;
@@ -282,9 +285,13 @@ function draw(card) {
     $('filenote').hidden = !card.note;
     const d = draft(card.id);
     // A pick is for the text it was made on, however the card is reached again.
-    // Typed words stay in their box, and stale() holds them back.
-    if (d.drawn !== version(card)) d.picked.clear();
-    d.drawn = version(card);
+    // Typed words stay in their box, and are held.
+    if (d.drawn !== version(card)) {
+      d.picked.clear();
+      for (const f of ['text', 'note']) if (d[f].trim()) d.held[f].add(d[f].trim());
+    }
+    // A placeholder is not a version anyone read.
+    d.drawn = card.unshown ? '' : version(card);
     $('note').value = d.note;
     $('text').value = d.text;
   }
@@ -336,6 +343,7 @@ async function read(id) {
 async function open(id) {
   if (loading || locked()) return;
   loading = true;
+  render();
   try {
     while (id) {
       const r = await read(id);
@@ -401,7 +409,7 @@ function render() {
     b.className = 'dot' + (x.blocking ? ' blocking' : '') + (x.id === c.id ? ' here' : '');
     b.title = x.title;
     b.setAttribute('aria-label', x.title);
-    b.onclick = () => { b.blur(); open(x.id); };
+    b.onclick = () => { drop(); open(x.id); };
     return b;
   }));
   if (focusedDot) [...$('dots').children].find(b => b.dataset.ask === focusedDot)?.focus();
@@ -425,7 +433,7 @@ function render() {
     b.append(k, l);
     if (c.recommended.includes(o.key)) { const r = document.createElement('span'); r.className = 'rec'; r.textContent = 'recommended'; b.append(r); }
     const m = document.createElement('span'); m.className = 'check'; m.textContent = d.picked.has(o.key) ? '✓' : ''; b.append(m);
-    b.onclick = () => { b.blur(); pick(i); };
+    b.onclick = () => { drop(); pick(i); };
     return b;
   }));
   if (focusedOption >= 0) $('options').children[focusedOption]?.focus();
@@ -454,18 +462,56 @@ function render() {
   send.hidden = c.secret;
   send.textContent = isNotice(c) ? 'Got it' : (c.kind === 'approval' && c.blocking) ? 'Review and confirm' : 'Send';
   const k = document.createElement('kbd'); k.textContent = isText(c) || c.malformed ? '⌘⏎' : '⏎'; send.append(k);
-  send.disabled = !ready();
   $('dismiss').hidden = isNotice(c) && !problem;
+  renderGate();
+}
+
+// renderGate turns Send and Dismiss on or off and says why they are off. It is
+// all that typing changes.
+function renderGate() {
+  const c = shown, d = draft(c.id);
+  $('send').disabled = !ready();
   $('dismiss').disabled = !dismissible();
-  let hint = '';
-  if (c.secret) hint = 'This ask wants a secret. Secrets do not go through the inbox; it can only be dismissed.';
-  else if (c.type === 'multi') hint = `${d.picked.size} picked · choose ${c.min || 1} to ${c.max || c.options.length}`;
-  $('hint').textContent = hint;
+  renderStale();
+  const hints = [];
+  if (c.secret) hints.push('This ask wants a secret. Secrets do not go through the inbox; it can only be dismissed.');
+  else if (c.type === 'multi' && !problem) hints.push(`${d.picked.size} picked · choose ${c.min || 1} to ${c.max || c.options.length}`);
+  // A banner and the line about held words explain themselves.
+  if (busy) hints.push('Sending…');
+  else if (loading) hints.push('Opening a card…');
+  else if (!confirming) {
+    for (const x of over(c)) hints.push(x);
+    if (!problem && !c.secret) {
+      if (isText(c) && !d.text.trim()) hints.push('Type your answer to send it.');
+      else if (!isText(c) && !isNotice(c) && c.type !== 'multi' && d.picked.size !== 1) hints.push('Pick an option to send.');
+    }
+  }
+  $('hint').textContent = hints.join(' ');
+}
+
+// The service's limits, which are in bytes. Nothing is cut to fit.
+const limits = { text: 4096, note: 1024 };
+const bytes = (s) => new TextEncoder().encode(s).length;
+
+// over says which of the words that would be sent from here are too long.
+function over(c) {
+  const d = draft(c.id), out = [];
+  const say = (what, size, limit, to) => {
+    if (size <= limit) return;
+    const n = (x) => x.toLocaleString('en-US');
+    out.push(`Your ${what} is ${n(size)} bytes and the limit is ${n(limit)}. Shorten it by ${n(size - limit)} ${size - limit === 1 ? 'byte' : 'bytes'} to ${to}.`);
+  };
+  if (isText(c) && !c.secret && !problem) say('answer', bytes(d.text), limits.text, 'send');
+  if (!isNotice(c) && (!problem || fileProblem(problem))) say('note', bytes(d.note.trim()), limits.note, problem ? 'dismiss' : c.secret ? 'dismiss' : 'send or dismiss');
+  return out;
 }
 
 function renderStale() {
   const s = stale(shown);
-  $('stale').hidden = !(s.text || s.note) || !!confirming || !!problem;
+  // On a card that cannot be answered, only the note is in the way, and only
+  // of dismissing it.
+  if (problem) s.text = false;
+  $('stale').hidden = !(s.text || s.note) || !!confirming || (!!problem && !fileProblem(problem));
   if ($('stale').hidden) return;
   const what = s.text && s.note ? 'your answer and your note' : s.text ? 'this answer' : 'this note';
   $('stale-text').textContent = `You typed ${what} for an earlier version of this card. Read the card, then edit ${s.text && s.note ? 'them' : 'it'}, use ${s.text && s.note ? 'them as they are' : 'it as it is'}, or clear ${s.text && s.note ? 'them' : 'it'}.`;
@@ -498,7 +544,7 @@ function ready() {
   const c = shown;
   if (!c || problem || busy || loading || c.secret) return false;
   const d = draft(c.id), s = stale(c);
-  if (s.text || s.note) return false;
+  if (s.text || s.note || over(c).length) return false;
   if (isNotice(c)) return true;
   if (isText(c)) return !!d.text.trim();
   if (c.type === 'multi') return d.picked.size >= (c.min || 1) && d.picked.size <= (c.max || c.options.length);
@@ -510,7 +556,8 @@ function ready() {
 const fileProblem = (p) => p === 'card_changed' || p === 'card_unreadable' || p === 'card_unchecked' || p === 'card_too_large' || p === 'unshown';
 
 function dismissible() {
-  return !!shown && !busy && !loading && !stale(shown).note && (!problem || fileProblem(problem));
+  if (!shown || busy || loading || (problem && !fileProblem(problem))) return false;
+  return isNotice(shown) || (!stale(shown).note && bytes(draft(shown.id).note.trim()) <= limits.note);
 }
 
 function pick(i) {
@@ -572,7 +619,7 @@ async function submit(action, req) {
     if (queue.length) await open(queue[Math.max(at, 0) % queue.length].id);
     else draw(null);
   } else if (result.why === 'confirm') {
-    if (document.activeElement) document.activeElement.blur();
+    drop();
     // Only ever shown over the card the request was made from.
     if (shown === c) confirming = { action, card: c, req: { path: req.path, body: { ...req.body, confirm: result.confirm } } };
     render();
@@ -597,20 +644,22 @@ function dismiss() {
   // A blocking ask gets its confirmation from the server; any other is
   // confirmed here, because a dismissal cannot be undone.
   if (shown.blocking || (isNotice(shown) && problem)) return submit('dismiss', req);
-  if (document.activeElement) document.activeElement.blur();
+  drop();
   confirming = { action: 'dismiss', card: shown, req };
   render();
 }
 
 // Taking typed words back, or throwing them away, is for the version on screen.
 function takeBack(keep) {
-  if (!shown || problem || locked() || loading) return;
+  if (!shown || (problem && !fileProblem(problem)) || locked() || loading) return;
   const d = draft(shown.id), s = stale(shown);
-  if (s.text) { if (keep) d.textFor = version(shown); else d.text = $('text').value = ''; }
-  if (s.note) {
-    if (keep) d.noteFor = version(shown);
-    else { d.note = $('note').value = ''; d.noteOpen = false; }
+  if (problem) s.text = false;
+  for (const f of ['text', 'note']) {
+    if (!s[f]) continue;
+    d.held[f].delete(d[f].trim());
+    if (!keep) d[f] = $(f).value = '';
   }
+  if (s.note && !keep) d.noteOpen = false;
   render();
 }
 
@@ -683,6 +732,20 @@ async function refresh() {
   } finally { reading = false; }
 }
 
+// Enter is for what the operator last acted on. `on` is the control they put
+// the focus on, until their next key or click. If it has gone since, or is not
+// a control at all, Enter does nothing.
+let on = null;
+document.addEventListener('focusin', (e) => { on = e.target; });
+// After a click, it is whatever the click left the focus on.
+window.addEventListener('mouseup', () => {
+  on = document.activeElement === document.body ? null : document.activeElement;
+}, true);
+function drop() {
+  if (document.activeElement) document.activeElement.blur();
+  on = null;
+}
+
 // A click acts only if it was aimed at what it lands on: it is the first click
 // of its own, it was pressed on this surface, and the surface had settled. The
 // second click of a double click was aimed at the card before. This runs ahead
@@ -691,8 +754,12 @@ let pressed = -1;
 const aimable = (target) => settled() && (!target.closest('.dots') || Date.now() - dotsAt >= settle);
 window.addEventListener('pointerdown', (e) => { pressed = aimable(e.target) ? serial : -1; }, true);
 window.addEventListener('mousedown', (e) => {
-  // Keeps the control from taking the focus, and with it the next key.
-  if ((!aimable(e.target) || e.detail > 1) && e.target.closest('textarea, button, summary, a')) e.preventDefault();
+  // Keeps the control from taking the focus, and with it the next key. A button
+  // never takes it from the mouse: a click that is dragged off and cancelled
+  // would otherwise leave Enter on it.
+  const usable = aimable(e.target) && e.detail <= 1;
+  if (e.target.closest(usable ? 'button' : 'textarea, button, summary, a')) e.preventDefault();
+  if (usable && e.target.closest('button')) drop();
 }, true);
 for (const event of ['click', 'auxclick']) {
   window.addEventListener(event, (e) => {
@@ -708,7 +775,7 @@ const narrow = matchMedia('(max-width: 1040px)');
 new ResizeObserver(() => { if (narrow.matches) changedAt = Date.now(); }).observe(document.querySelector('main'));
 
 function onClick(id, act) {
-  $(id).onclick = () => { $(id).blur(); act(); };
+  $(id).onclick = () => { drop(); act(); };
 }
 onClick('stale-keep', () => takeBack(true));
 onClick('stale-clear', () => takeBack(false));
@@ -718,14 +785,9 @@ onClick('confirm-yes', confirmYes);
 onClick('confirm-no', goBack);
 onClick('banner-button', resolveProblem);
 $('note-button').onclick = () => { if (locked()) return; draft(shown.id).noteOpen = true; render(); $('note').focus(); };
-// Typing or editing makes the words ones for the version on screen.
 function typed(field) {
-  const d = draft(shown.id);
-  d[field] = $(field).value;
-  d[field + 'For'] = version(shown);
-  renderStale();
-  $('send').disabled = !ready();
-  $('dismiss').disabled = !dismissible();
+  draft(shown.id)[field] = $(field).value;
+  renderGate();
 }
 $('note').oninput = () => typed('note');
 $('text').oninput = () => typed('text');
@@ -745,17 +807,20 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.repeat) return e.preventDefault(); // a held key never answers
   if (e.target.tagName === 'TEXTAREA') {
     if (e.key === 'Escape') {
-      e.target.blur();
+      drop();
       if (!e.target.value && e.target.id === 'note' && !locked()) { draft(shown.id).noteOpen = false; render(); }
     } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
+      on = null;
       if (settled()) send();
     }
     return;
   }
   if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
-  if (['Shift', 'Control', 'Alt', 'Meta', 'Tab', 'Escape'].includes(e.key)) {
-    if (e.key === 'Escape' && confirming) goBack();
+  if (['Shift', 'Control', 'Alt', 'Meta', 'Tab'].includes(e.key)) return;
+  if (e.key === 'Escape') {
+    drop();
+    if (confirming) goBack();
     return;
   }
   if (!settled()) {
@@ -764,21 +829,27 @@ document.addEventListener('keydown', (e) => {
     changedAt = Date.now();
     return e.preventDefault();
   }
-  if (e.key === 't') return theme();
-  if (!shown) {
-    if (e.key === 'Enter' && problem && !e.target.closest('button')) { e.preventDefault(); resolveProblem(); }
-    return;
+  // Confirmed with y and nothing else. Enter is swallowed, including on a
+  // focused button.
+  if (confirming && (e.key === 'Enter' || e.key === ' ')) return e.preventDefault();
+  if (e.key === ' ') return; // presses the focused control
+  if (e.key === 'Enter' && on) {
+    if (on === document.activeElement && on.matches('summary, a, button')) return;
+    e.preventDefault();
+    return toast('Enter did nothing: what you were on has changed. Press Esc, then Enter.');
   }
+  // Any other key is the operator moving on from the control they were on.
+  if (e.key !== 'Enter') drop();
+  if (e.key === 't') return theme();
   if (confirming) {
-    // Confirmed with y and nothing else. Enter is swallowed, including on a
-    // focused button.
-    if (e.key === 'Enter' || e.key === ' ') return e.preventDefault();
     if (e.key === 'y') return confirmYes();
     return;
   }
+  if (!shown) {
+    if (e.key === 'Enter' && problem) { e.preventDefault(); resolveProblem(); }
+    return;
+  }
   if (e.key === 'Enter') {
-    // Enter on a control that has the focus is for that control.
-    if (e.target.closest('summary, a, button')) return;
     e.preventDefault();
     if (problem) return resolveProblem();
     // A typed answer is sent with ⌘⏎ from its box, or with the button.

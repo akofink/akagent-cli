@@ -251,7 +251,7 @@ func (r *renderer) details(lines []string, i, depth int) int {
 	open := detailsOpen.FindStringSubmatch(lines[i])
 	var inner []string
 	rest := detailsOpen.ReplaceAllString(lines[i], "")
-	level, after := 1, ""
+	level, after, closed := 1, "", false
 	for {
 		r.step()
 		end := -1
@@ -266,6 +266,7 @@ func (r *renderer) details(lines []string, i, depth int) int {
 			}
 		}
 		if end >= 0 {
+			closed = true
 			inner = append(inner, rest[:end])
 			i++
 			break
@@ -292,22 +293,29 @@ func (r *renderer) details(lines []string, i, depth int) int {
 		}
 		rest = lines[i]
 	}
-	if open[1] != "" && openAttr.MatchString(open[1]) {
-		r.out.WriteString("<details open>")
-	} else {
-		r.out.WriteString("<details>")
+	// A section that is never closed is not folded: it would take the rest of
+	// the card with it.
+	start, label, stop := "<details>", "summary", "</details>"
+	switch {
+	case !closed:
+		start, label, stop = "<p>", "strong", ""
+	case open[1] != "" && openAttr.MatchString(open[1]):
+		start = "<details open>"
 	}
 	body := strings.Join(inner, "\n")
 	if m := summaryPart.FindStringSubmatchIndex(body); m != nil {
-		r.out.WriteString("<summary>")
+		r.out.WriteString(start + "<" + label + ">")
 		r.inline(strings.Join(strings.Fields(body[m[4]:m[5]]), " "), 0)
-		r.out.WriteString("</summary>")
+		r.out.WriteString("</" + label + ">")
+		if !closed {
+			r.out.WriteString("</p>")
+		}
 		body = body[m[1]:]
-	} else {
-		r.out.WriteString("<summary>Details</summary>")
+	} else if closed {
+		r.out.WriteString(start + "<summary>Details</summary>")
 	}
 	r.blocks(strings.Split(body, "\n"), depth+1)
-	r.out.WriteString("</details>")
+	r.out.WriteString(stop)
 	if !isBlank(after) {
 		r.blocks([]string{after}, depth+1)
 	}

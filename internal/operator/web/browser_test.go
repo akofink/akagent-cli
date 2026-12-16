@@ -73,6 +73,9 @@ func startBrowser(t *testing.T) *browser {
 	if chrome == "" {
 		t.Skip("no Chrome or Chromium found; set AKAGENT_TEST_CHROME to run the browser tests")
 	}
+	// The tests mostly wait on the page, and each has its own store, server and
+	// Chrome.
+	t.Parallel()
 	// Chrome reads commands on fd 3 and writes replies on fd 4.
 	commandR, commandW, err := os.Pipe()
 	if err != nil {
@@ -217,6 +220,14 @@ func (b *browser) press(key string, modifiers int) {
 	case "Escape":
 		for _, e := range []map[string]any{down, up} {
 			e["code"], e["windowsVirtualKeyCode"] = "Escape", 27
+		}
+	case "Tab":
+		for _, e := range []map[string]any{down, up} {
+			e["code"], e["windowsVirtualKeyCode"] = "Tab", 9
+		}
+	case "Backspace":
+		for _, e := range []map[string]any{down, up} {
+			e["code"], e["windowsVirtualKeyCode"] = "Backspace", 8
 		}
 	default:
 		down["text"] = key
@@ -987,6 +998,7 @@ func TestBrowserEnterOnATextQuestionGoesToTheBox(t *testing.T) {
 // N2: a card that cannot be shown does not stop the page from showing or
 // answering the ones behind it.
 func TestBrowserAHugeCardDoesNotHideTheOthers(t *testing.T) {
+	t.Parallel()
 	for name, src := range map[string]string{
 		"wide table": "Rotate the logs?\n\n" + strings.Repeat("a|", 4500) + "\n|-|\n" + strings.Repeat("|\n", 4500),
 		"blank run":  "- a\n" + strings.Repeat("\n", 126000) + "  b\n",
@@ -1016,6 +1028,7 @@ func TestBrowserAHugeCardDoesNotHideTheOthers(t *testing.T) {
 
 // N2: whatever goes wrong with one card's response, the queue stays usable.
 func TestBrowserACardThatFailsToLoadDoesNotHideTheOthers(t *testing.T) {
+	t.Parallel()
 	for name, response := range map[string]string{
 		"not JSON":        `new Response('{"card":', {status: 200})`,
 		"server error":    `new Response('{}', {status: 500})`,
@@ -1089,6 +1102,7 @@ func TestBrowserDoubleClickDoesNotPickOnTheNextCard(t *testing.T) {
 // it, whichever control it reaches. Each case stretches the page's settling
 // time so that "right after" does not depend on how fast Chrome is.
 func TestBrowserInputAimedAtTheCardBefore(t *testing.T) {
+	t.Parallel()
 	const slow = `settle = 2500`
 	// answered sets up a poll that the operator answers, with next behind it,
 	// and returns once next has just been drawn.
@@ -1370,4 +1384,416 @@ func TestBrowserANoteDoesNotRideOnANotice(t *testing.T) {
 	if got := b.eval(`window.dismissal.note`); got != "" {
 		t.Fatalf("a note with no box on screen was sent: %q", got)
 	}
+}
+
+// tabTo presses Tab until the focus is on the element expression names.
+func (b *browser) tabTo(expression string) {
+	b.t.Helper()
+	for i := 0; i < 40; i++ {
+		b.press("Tab", 0)
+		if b.eval(`document.activeElement === (`+expression+`)`) == "true" {
+			return
+		}
+	}
+	b.t.Fatalf("Tab never reached %s", expression)
+}
+
+// revised opens a page on env, lets before type something, then has the agent
+// revise the ask to title and reads the new version from the banner.
+func revised(t *testing.T, env operator.Envelope, title string, before func(*browser)) (*fixture, *browser, string) {
+	t.Helper()
+	f := newFixture(t)
+	id := f.ask("", env)
+	b := openPage(t, f)
+	b.showing(env.Title)
+	before(b)
+	b.press("Escape", 0)
+	env.Title = title
+	f.revise(id, "", env)
+	b.says("The agent changed this card while you were reading it.")
+	b.press("Enter", 0)
+	b.showing(title)
+	b.waitFor("Send to wait", `document.getElementById('send').disabled`)
+	return f, b, id
+}
+
+// B1. Safety: held words are released by different words or by taking them back,
+// and not by keys that leave them as they were.
+func TestBrowserHeldWordsAreNotReleasedByKeysThatChangeNothing(t *testing.T) {
+	t.Parallel()
+	folder := func(t *testing.T) (*fixture, *browser, string) {
+		return revised(t, operator.Envelope{Type: "text", Title: "Which folder should I delete?"},
+			"Which folder should I keep? I will delete every other one.",
+			func(b *browser) {
+				b.press("i", 0)
+				b.typeText("old-exports")
+			})
+	}
+	refused := func(f *fixture, b *browser, id string) {
+		t.Helper()
+		b.press("Enter", 4)
+		time.Sleep(700 * time.Millisecond)
+		f.untouched(id)
+		if b.eval(`document.getElementById('send').disabled && !document.getElementById('stale').hidden`) != "true" {
+			t.Fatalf("the words are no longer held\npage says:\n%s", b.eval("document.body.innerText"))
+		}
+	}
+
+	t.Run("a space and a backspace", func(t *testing.T) {
+		f, b, id := folder(t)
+		b.press("i", 0)
+		b.press(" ", 0)
+		b.press("Backspace", 0)
+		if got := b.eval(`document.getElementById('text').value`); got != "old-exports" {
+			t.Fatalf("the box holds %q", got)
+		}
+		refused(f, b, id)
+	})
+	t.Run("an Enter that adds a newline", func(t *testing.T) {
+		f, b, id := folder(t)
+		b.press("Enter", 0)
+		b.press("Enter", 0)
+		if got := b.eval(`JSON.stringify(document.getElementById('text').value)`); got != `"old-exports\n"` {
+			t.Fatalf("the box holds %s", got)
+		}
+		refused(f, b, id)
+	})
+	t.Run("a letter typed and deleted", func(t *testing.T) {
+		f, b, id := folder(t)
+		b.press("i", 0)
+		b.press("z", 0)
+		b.press("Backspace", 0)
+		refused(f, b, id)
+	})
+	t.Run("a note", func(t *testing.T) {
+		f, b, id := revised(t, poll("Delete the test exports?"), "Delete ALL exports, production included?", func(b *browser) {
+			b.press("n", 0)
+			b.typeText("yes, all of them")
+		})
+		b.press("1", 0)
+		b.press("n", 0)
+		b.press(" ", 0)
+		refused(f, b, id)
+	})
+	t.Run("different words are released", func(t *testing.T) {
+		f, b, id := folder(t)
+		b.press("i", 0)
+		b.typeText("-keep")
+		b.press("Enter", 4)
+		waitReply(t, f, id, `"text":"old-exports-keep"`)
+	})
+}
+
+// B2. Safety: after a digit, Enter sends what the digit picked, wherever the
+// focus had been left.
+func TestBrowserEnterAfterADigitSendsThatPick(t *testing.T) {
+	t.Parallel()
+	const first = `document.querySelectorAll('.option')[0]`
+	dragOff := func(b *browser) {
+		x, y := b.centerOf(".option")
+		b.mouse("mousePressed", x, y, 1)
+		b.mouse("mouseReleased", 5, 890, 1)
+	}
+	for name, before := range map[string]func(*browser){
+		"Tab to First":               func(b *browser) { b.tabTo(first) },
+		"a click on First cancelled": dragOff,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			id := f.ask("", poll("Which day?"))
+			b := openPage(t, f)
+			b.showing("Which day?")
+			before(b)
+			if b.eval(`document.querySelectorAll('.option.picked').length`) != "0" {
+				t.Fatal("putting the focus on First picked it")
+			}
+			b.press("2", 0)
+			b.press("Enter", 0)
+			waitReply(t, f, id, `"choice":"two"`)
+		})
+	}
+	t.Run("a click on First cancelled after the digit", func(t *testing.T) {
+		f := newFixture(t)
+		id := f.ask("", poll("Which day?"))
+		b := openPage(t, f)
+		b.showing("Which day?")
+		b.press("2", 0)
+		dragOff(b)
+		b.press("Enter", 0)
+		waitReply(t, f, id, `"choice":"two"`)
+	})
+	t.Run("a multi", func(t *testing.T) {
+		f := newFixture(t)
+		env := poll("Which pages?")
+		env.Type = "multi"
+		id := f.ask("", env)
+		b := openPage(t, f)
+		b.showing("Which pages?")
+		b.tabTo(first)
+		b.press("2", 0)
+		b.press("Enter", 0)
+		waitReply(t, f, id, `"choices":["two"]`)
+	})
+}
+
+// B3. Safety: Enter aimed at a control that has gone does nothing.
+func TestBrowserEnterOnAControlThatWentAway(t *testing.T) {
+	t.Parallel()
+	t.Run("a queue dot", func(t *testing.T) {
+		f := newFixture(t)
+		day := poll("Which day?")
+		day.Urgency = "now"
+		id := f.ask("", day)
+		paper := f.ask("", poll("Order paper?"))
+		b := openPage(t, f)
+		b.showing("Which day?")
+		b.waitFor("two dots", `document.querySelectorAll('.dot').length === 2`)
+		settleDown()
+		b.press("1", 0)
+		b.tabTo(`document.querySelectorAll('.dot')[1]`)
+		if _, err := f.svc.Withdraw(operator.WithdrawInput{From: "agent:a", AskID: paper}); err != nil {
+			t.Fatal(err)
+		}
+		b.waitFor("the dot to go", `document.querySelectorAll('.dot').length === 1`)
+		settleDown()
+		b.press("Enter", 0)
+		time.Sleep(700 * time.Millisecond)
+		f.untouched(id)
+		b.press("Enter", 0)
+		time.Sleep(700 * time.Millisecond)
+		f.untouched(id)
+		if got := b.eval(`document.getElementById('toast').textContent`); !strings.Contains(got, "Press Esc") {
+			t.Fatalf("the page does not say why Enter did nothing: %q", got)
+		}
+		b.press("Escape", 0)
+		b.press("Enter", 0)
+		waitReply(t, f, id, `"choice":"one"`)
+	})
+	t.Run("the banner's button", func(t *testing.T) {
+		f := newFixture(t)
+		id := f.ask("", poll("Which day?"))
+		b := openPage(t, f)
+		b.showing("Which day?")
+		b.press("1", 0)
+		b.eval(`window.realFetch = window.fetch; window.fetch = () => Promise.reject(new TypeError('down'))`)
+		b.says("This page’s server is not running.")
+		b.tabTo(`document.getElementById('banner-button')`)
+		b.eval(`window.fetch = window.realFetch`)
+		b.waitFor("the banner to go", `document.getElementById('banner').hidden`)
+		settleDown()
+		b.press("Enter", 0)
+		time.Sleep(700 * time.Millisecond)
+		f.untouched(id)
+	})
+}
+
+// B4. Safety: nothing is cut. Over the service's limit, which is in bytes, the
+// page says so and sends nothing.
+func TestBrowserWordsOverTheLimit(t *testing.T) {
+	t.Parallel()
+	over := func(t *testing.T, f *fixture, b *browser, id, box, want string, words string) {
+		t.Helper()
+		var got string
+		if err := json.Unmarshal([]byte(b.eval(`JSON.stringify(document.getElementById('`+box+`').value)`)), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got != words {
+			t.Fatalf("the box holds %d bytes of the %d that were pasted", len(got), len(words))
+		}
+		if said := b.eval(`document.getElementById('hint').innerText`); !strings.Contains(said, want) {
+			t.Fatalf("the page says %q, want %q", said, want)
+		}
+		b.press("Enter", 4)
+		time.Sleep(700 * time.Millisecond)
+		f.untouched(id)
+		if b.eval(`document.getElementById('send').disabled`) != "true" {
+			t.Fatal("Send is on for words over the limit")
+		}
+	}
+
+	t.Run("a note", func(t *testing.T) {
+		f := newFixture(t)
+		id := f.ask("", poll("Clear the buckets?"))
+		b := openPage(t, f)
+		b.showing("Clear the buckets?")
+		words := strings.Repeat("x", 1049) + " Do NOT touch the production bucket."
+		b.press("1", 0)
+		b.press("n", 0)
+		b.typeText(words)
+		over(t, f, b, id, "note", "Your note is 1,085 bytes and the limit is 1,024. Shorten it by 61 bytes to send or dismiss.", words)
+		if b.eval(`document.getElementById('dismiss').disabled`) != "true" {
+			t.Fatal("Dismiss is on for a note over the limit")
+		}
+	})
+	t.Run("an answer", func(t *testing.T) {
+		f := newFixture(t)
+		id := f.ask("", operator.Envelope{Type: "text", Title: "What config?"})
+		b := openPage(t, f)
+		b.showing("What config?")
+		words := strings.Repeat("x", 4200) + "\ndry_run: true"
+		b.press("i", 0)
+		b.typeText(words)
+		over(t, f, b, id, "text", "Your answer is 4,214 bytes and the limit is 4,096. Shorten it by 118 bytes to send.", words)
+		if b.eval(`document.getElementById('dismiss').disabled`) != "false" {
+			t.Fatal("Dismiss is off for an answer it would not carry")
+		}
+	})
+	t.Run("bytes, not characters", func(t *testing.T) {
+		f := newFixture(t)
+		id := f.ask("", operator.Envelope{Type: "text", Title: "What name?"})
+		b := openPage(t, f)
+		b.showing("What name?")
+		words := strings.Repeat("é", 2049)
+		b.press("i", 0)
+		b.typeText(words)
+		over(t, f, b, id, "text", "Your answer is 4,098 bytes and the limit is 4,096. Shorten it by 2 bytes to send.", words)
+		b.press("Backspace", 0)
+		b.press("Enter", 4)
+		waitReply(t, f, id, strings.Repeat("é", 2048)+`"`)
+	})
+}
+
+// Every state that turns Send or Dismiss off says why and how to get out of it.
+func TestBrowserSaysWhySendIsOff(t *testing.T) {
+	f := newFixture(t)
+	day := poll("Which day?")
+	day.Urgency = "now"
+	f.ask("", day)
+	f.ask("", operator.Envelope{Type: "text", Title: "What name?"})
+	b := openPage(t, f)
+	b.showing("Which day?")
+	hint := func(want string) {
+		t.Helper()
+		if got := b.eval(`document.getElementById('hint').innerText`); !strings.Contains(got, want) {
+			t.Fatalf("the page says %q, want %q", got, want)
+		}
+	}
+	hint("Pick an option to send.")
+	b.press("1", 0)
+	if got := b.eval(`document.getElementById('hint').innerText`); got != "" {
+		t.Fatalf("with Send on, the page still says %q", got)
+	}
+	b.hold()
+	b.press("Enter", 0)
+	b.waitHeld()
+	hint("Sending…")
+	b.release()
+	b.showing("What name?")
+	hint("Type your answer to send it.")
+}
+
+// P3. A note does not take Dismiss away from a card that cannot be answered
+// without saying so.
+func TestBrowserANoteOnACardThatCannotBeAnswered(t *testing.T) {
+	f := newFixture(t)
+	card := f.snapshot("s1", "Ship on Friday\n", nil)
+	id := f.ask(card, poll("Ship?"))
+	b := openPage(t, f)
+	b.showing("Ship?")
+	b.press("n", 0)
+	b.typeText("after lunch")
+	b.press("Escape", 0)
+	f.write(card, "Ship on Friday AND delete the old bucket\n")
+	b.says("The agent changed this card while you were reading it.")
+	b.press("Enter", 0)
+	b.says("without a revision, so it cannot be answered")
+	b.waitFor("the held note and its way out to be on screen", `document.getElementById('stale-clear').checkVisibility()`)
+	b.mouseClick("#stale-clear", 1)
+	time.Sleep(450 * time.Millisecond)
+	b.press("x", 0)
+	b.confirms()
+	b.press("y", 0)
+	waitReply(t, f, id, `"dismissed":true`)
+}
+
+// P3. The end of a long command is on screen without scrolling sideways.
+func TestBrowserALongCommandWraps(t *testing.T) {
+	f := newFixture(t)
+	src := "```sh\nakagent cleanup --task rotate-the-logs-akmac-20261216 --host akmac --state-root /Users/someone/.local/state/akagent --force --also-delete-remote-branches\n```\n"
+	f.ask(f.snapshot("s1", src, nil), poll("Run this?"))
+	b := openPage(t, f)
+	b.showing("Run this?")
+	if got := b.eval(`(() => { const p = document.querySelector('#body pre'); return p.scrollWidth - p.clientWidth; })()`); got != "0" {
+		t.Fatalf("%s px of the command are off to the right", got)
+	}
+}
+
+// B3, the other way round: a click somewhere else is the operator moving on, so
+// Enter is for the card again.
+func TestBrowserEnterSendsAgainAfterAClick(t *testing.T) {
+	f := newFixture(t)
+	day := poll("Which day?")
+	day.Urgency = "now"
+	id := f.ask("", day)
+	paper := f.ask("", poll("Order paper?"))
+	b := openPage(t, f)
+	b.showing("Which day?")
+	b.waitFor("two dots", `document.querySelectorAll('.dot').length === 2`)
+	settleDown()
+	b.press("1", 0)
+	b.tabTo(`document.querySelectorAll('.dot')[1]`)
+	if _, err := f.svc.Withdraw(operator.WithdrawInput{From: "agent:a", AskID: paper}); err != nil {
+		t.Fatal(err)
+	}
+	b.waitFor("the dot to go", `document.querySelectorAll('.dot').length === 1`)
+	settleDown()
+	b.mouseClick("#title", 1)
+	b.press("Enter", 0)
+	waitReply(t, f, id, `"choice":"one"`)
+}
+
+// Ordinary use with the mouse alone.
+func TestBrowserAnswersWithTheMouse(t *testing.T) {
+	f := newFixture(t)
+	day := poll("Which day?")
+	day.Urgency = "now"
+	first := f.ask("", day)
+	careful := approval()
+	careful.Urgency = "high"
+	second := f.ask("", careful)
+	third := f.ask("", operator.Envelope{Type: "text", Title: "What name?"})
+	last := poll("Order paper?")
+	last.Urgency = "low"
+	fourth := f.ask("", last)
+
+	b := openPage(t, f)
+	click := func(selector string) {
+		t.Helper()
+		b.mouseClick(selector, 1)
+		time.Sleep(450 * time.Millisecond)
+	}
+	b.showing("Delete the old exports?")
+	click(".option:nth-child(1)")
+	click("#send")
+	b.confirms()
+	click("#confirm-no")
+	f.untouched(second)
+	click("#send")
+	b.confirms()
+	click("#confirm-yes")
+	waitReply(t, f, second, `"choice":"one"`)
+
+	b.showing("Which day?")
+	click("#note-button")
+	b.typeText("after lunch")
+	// From inside the note: an option takes the keys back from the box.
+	click(".option:nth-child(2)")
+	if got := b.eval(`document.activeElement === document.body`); got != "true" {
+		t.Fatal("a click on an option left the focus somewhere")
+	}
+	click("#send")
+	waitReply(t, f, first, `"choice":"two","note":"after lunch"`)
+
+	b.showing("What name?")
+	click("#text")
+	b.typeText("akmac")
+	click("#send")
+	waitReply(t, f, third, `"text":"akmac"`)
+
+	b.showing("Order paper?")
+	click("#dismiss")
+	b.confirms()
+	click("#confirm-yes")
+	waitReply(t, f, fourth, `"dismissed":true`)
+	b.waitFor("the empty page", `!document.getElementById('empty').hidden`)
 }

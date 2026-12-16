@@ -59,7 +59,10 @@ func TestMarkdown(t *testing.T) {
 		{"details with summary on the next line", "<details>\n<summary>What the tests prove</summary>\n\nAll pass.\n</details>", "<details><summary>What the tests prove</summary><p>All pass.</p></details>"},
 		{"open details, attributes dropped", `<details open onclick="alert(1)"><summary class="x">S</summary>b</details>`, "<details open><summary>S</summary><p>b</p></details>"},
 		{"nested details", "<details><summary>a</summary>\n<details><summary>b</summary>\ninner\n</details>\nouter\n</details>", "<details><summary>a</summary><details><summary>b</summary><p>inner</p></details><p>outer</p></details>"},
-		{"unclosed details", "<details><summary>a</summary>\nrest", "<details><summary>a</summary><p>rest</p></details>"},
+		// An unclosed section is not folded: it would take the rest of the card with it.
+		{"unclosed details", "<details><summary>a</summary>\nrest", "<p><strong>a</strong></p><p>rest</p>"},
+		{"unclosed details without a summary", "<details>\nrest\n\nWARNING: the database is dropped first.", "<p>rest</p><p>WARNING: the database is dropped first.</p>"},
+		{"closed details inside unclosed details", "<details><summary>a</summary>\n<details><summary>b</summary>\ninner\n</details>\nafter", "<p><strong>a</strong></p><details><summary>b</summary><p>inner</p></details><p>after</p>"},
 		{"a closing tag inside code", "<details><summary>a</summary>\n```\n</details>\n```\nstill inside\n</details>", "<details><summary>a</summary><pre><code>&lt;/details&gt;</code></pre><p>still inside</p></details>"},
 		{"details without a summary", "<details>\nbody\n</details>", "<details><summary>Details</summary><p>body</p></details>"},
 		{"other raw HTML is text", `<b onmouseover="alert(1)">hi</b>`, "<p>&lt;b onmouseover=&#34;alert(1)&#34;&gt;hi&lt;/b&gt;</p>"},
