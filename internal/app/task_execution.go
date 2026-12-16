@@ -433,8 +433,10 @@ func parseExecutionCreate(args []string) (lifecycle.ExecutionRequest, bool) {
 // bindHC (used only by `task begin`) records the owning hc terminal when the
 // caller runs in one without a tmux pane. It reads `hc get --json` for the
 // caller's own terminal; any failure or a non-live terminal leaves the
-// execution unbound, which keeps `pane_unbound`.
-func bindHC(host, pane string) *store.HCBinding {
+// execution unbound, which keeps `pane_unbound`. A sandboxed caller can be
+// denied hc altogether, so only a failed read falls back to the observation
+// its launcher took outside the sandbox (see launchHC).
+func bindHC(host, pane, executionID string) *store.HCBinding {
 	terminal := os.Getenv("HC_TERMINAL_ID")
 	if pane != "" || terminal == "" {
 		return nil
@@ -446,11 +448,26 @@ func bindHC(host, pane string) *store.HCBinding {
 	defer cancel()
 	output, err := checkRunner.Run(ctx, "hc", "get", "--json", terminal)
 	if err != nil {
-		return nil
+		return launchHC(terminal, executionID)
 	}
 	state, ok := derived.ParseHCTerminal(output, terminal)
 	if !ok || state.State != "live" || state.Foreground == "" {
 		return nil
 	}
 	return &store.HCBinding{Terminal: terminal, CreatedMS: state.CreatedMS, Foreground: state.Foreground}
+}
+
+// launchHC reads AKAGENT_HC_LAUNCH, `<terminal>:<execution-id>:<created_ms>:<foreground>`,
+// which a launcher sets for a program it is about to exec in an hc terminal. It
+// applies only to that terminal and execution, so an inherited value binds nothing.
+func launchHC(terminal, executionID string) *store.HCBinding {
+	fields := strings.Split(os.Getenv("AKAGENT_HC_LAUNCH"), ":")
+	if len(fields) != 4 || fields[0] != terminal || fields[1] != executionID || fields[3] == "" {
+		return nil
+	}
+	created, err := strconv.ParseInt(fields[2], 10, 64)
+	if err != nil || created <= 0 {
+		return nil
+	}
+	return &store.HCBinding{Terminal: terminal, CreatedMS: created, Foreground: fields[3]}
 }

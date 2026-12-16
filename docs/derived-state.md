@@ -181,7 +181,7 @@ The hooks clear the option for `working` and `idle`, so a live pane with no opti
 
 ### Terminal: hc
 
-An execution begun in an hc terminal without a tmux pane has no pane to read. When `$HC_TERMINAL_ID` is set and `$TMUX_PANE` is not, `task begin` reads `hc get --json <terminal>` on the owning host and records an `hc` binding: the terminal address, its `created_ms`, and the foreground program name. It records nothing unless hc returns a well-formed record for that address in state `live` with a foreground program, so an unobserved terminal stays `unknown` `pane_unbound`. A check re-reads `hc get --json <terminal>` for an open execution on this host:
+An execution begun in an hc terminal without a tmux pane has no pane to read. When `$HC_TERMINAL_ID` is set and `$TMUX_PANE` is not, `task begin` reads `hc get --json <terminal>` on the owning host and records an `hc` binding: the terminal address, its `created_ms`, and the foreground program name. It records nothing unless hc returns a well-formed record for that address in state `live` with a foreground program, so an unobserved terminal stays `unknown` `pane_unbound`. The one exception is a caller that cannot read hc at all, such as an agent in a sandbox that denies the hc socket: when `hc get` itself fails, `task begin` records `AKAGENT_HC_LAUNCH` (`<terminal>:<execution-id>:<created_ms>:<foreground>`, set by the launcher from its own hc read just before it execs the agent) if the terminal equals `$HC_TERMINAL_ID` and the execution ID equals `--execution-id`. A readable hc always takes precedence. A check re-reads `hc get --json <terminal>` for an open execution on this host:
 
 | Condition | State and code |
 | --- | --- |

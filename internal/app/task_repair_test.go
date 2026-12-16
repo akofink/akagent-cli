@@ -198,3 +198,40 @@ func TestBeginInHCTerminalNotLiveStaysUnbound(t *testing.T) {
 		t.Fatalf("bound without evidence: %+v", result)
 	}
 }
+
+// A sandboxed agent (Codex workspace-write) cannot reach hc; its launcher observed the terminal first.
+func TestBeginUsesLaunchObservationOnlyWhenHCIsUnreachable(t *testing.T) {
+	down := hcRunner{err: errors.New("Operation not permitted")}
+	for name, tc := range map[string]struct {
+		launch string
+		runner hcRunner
+		bound  bool
+	}{
+		"unreachable":     {"t9:new:1000:codex", down, true},
+		"other terminal":  {"t8:new:1000:codex", down, false},
+		"other execution": {"t9:old:1000:codex", down, false},
+		"no foreground":   {"t9:new:1000:", down, false},
+		"no created time": {"t9:new::codex", down, false},
+		"malformed":       {"t9", down, false},
+		"hc says done":    {"t9:new:1000:codex", hcRunner{output: strings.Replace(hcLive, `"live"`, `"finished"`, 1)}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setupTaskCommandTest(t)
+			t.Setenv("TMUX_PANE", "")
+			t.Setenv("HC_TERMINAL_ID", "t9")
+			t.Setenv("AKAGENT_HC_LAUNCH", tc.launch)
+			previous := checkRunner
+			checkRunner = tc.runner
+			t.Cleanup(func() { checkRunner = previous })
+			mustRun(t, []string{"task", "begin", "hc-task", "--title", "x", "--execution-id", "new", "--command", "codex"})
+			result := runCommand(t, []string{"task", "inspect", "hc-task", "--format", "json"})
+			if result.code != 0 {
+				t.Fatalf("inspect: %+v", result)
+			}
+			compact := strings.Join(strings.Fields(result.stdout), "")
+			if got := strings.Contains(compact, `"hc":{"terminal":"t9","created_ms":1000,"foreground":"codex"}`); got != tc.bound {
+				t.Fatalf("bound=%v, want %v: %s", got, tc.bound, result.stdout)
+			}
+		})
+	}
+}
