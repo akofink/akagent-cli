@@ -55,6 +55,15 @@ func finishWarning(manager *lifecycle.Manager, taskID string, manifest store.Man
 	return fmt.Sprintf("Execution %s is still open; finishing the task does not close it. Its owner closes it, or close it after independently verifying it ended, with %s", open.ID, closeExecutionHint(taskID, open, manifest))
 }
 
+// resultWarning tells a caller that closed a managed attempt with a result no
+// automatic closeout will match. The completion is already recorded.
+func resultWarning(execution store.Execution, result string) string {
+	if execution.Provenance == store.ProvenanceExternal || result == "succeeded" || result == "failed" {
+		return ""
+	}
+	return fmt.Sprintf("Execution %s is closed with a result that is neither `succeeded` nor `failed`, so automatic closeout cannot match it and will not clean up this attempt. Tell whoever launched it, or close it out by hand; next time pass `--result succeeded` or `--result failed` and put the description elsewhere", execution.ID)
+}
+
 // refuseArchiveOverOwnExecution stops an agent from archiving its task and
 // leaving its own attempt recorded as active. Other callers are unaffected.
 func refuseArchiveOverOwnExecution(manager *lifecycle.Manager, taskID string) error {

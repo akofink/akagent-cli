@@ -160,6 +160,7 @@ type executionListView struct {
 type executionDetailView struct {
 	Execution         executionView          `json:"execution"`
 	SessionReferences []sessionReferenceView `json:"session_references,omitempty"`
+	Warning           string                 `json:"warning,omitempty"`
 }
 
 type executionEvidenceSummaryView struct {

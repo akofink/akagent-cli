@@ -69,7 +69,9 @@ func taskExecutionCommand(args []string, stdout io.Writer) int {
 		if err != nil {
 			return lifecycleError(stdout, err)
 		}
-		return write(stdout, executionDetail(execution, manager))
+		detail := executionDetail(execution, manager)
+		detail.Warning = resultWarning(execution, resultValue)
+		return write(stdout, detail)
 	case "create":
 		if len(args) < 2 {
 			return writeError(stdout, "usage", "Usage: akagent task execution create <task-id> --target <target> [--execution-id <id>] [--label <label>] [--command <command>] [--require <credential>] [--resource <resource-id>] [--worktree <path>]", false, "Create an execution without starting it")

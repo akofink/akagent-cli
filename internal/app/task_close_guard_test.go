@@ -162,3 +162,32 @@ func storeSnapshot(t *testing.T) map[string]string {
 	}
 	return files
 }
+
+func TestExecutionFinishWarnsAboutAResultCloseoutCannotMatch(t *testing.T) {
+	for _, result := range []string{"merged and installed", "Succeeded", "done"} {
+		t.Run(result, func(t *testing.T) {
+			beginOwnedTask(t)
+			got := runCommand(t, []string{"task", "execution", "finish", "owned-task", "owned-01", "--caller-id", "agent", "--operation-id", "close", "--expected-revision", "0", "--contract", "delivery", "--result", result})
+			if got.code != 0 {
+				t.Fatalf("finish refused: %+v", got)
+			}
+			for _, want := range []string{"warning:", "owned-01", "succeeded", "failed", "closeout"} {
+				if !strings.Contains(got.stdout, want) {
+					t.Fatalf("finish output lacks %q:\n%s", want, got.stdout)
+				}
+			}
+		})
+	}
+}
+
+func TestExecutionFinishDoesNotWarnAboutARecognizedResult(t *testing.T) {
+	for _, result := range []string{"succeeded", "failed"} {
+		t.Run(result, func(t *testing.T) {
+			beginOwnedTask(t)
+			got := runCommand(t, []string{"task", "execution", "finish", "owned-task", "owned-01", "--caller-id", "agent", "--operation-id", "close", "--expected-revision", "0", "--contract", "delivery", "--result", result})
+			if got.code != 0 || strings.Contains(got.stdout, "warning") {
+				t.Fatalf("finish with %s: %+v", result, got)
+			}
+		})
+	}
+}
