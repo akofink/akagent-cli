@@ -13,9 +13,7 @@ See the [roadmap](roadmap.md) for shipped features and next priorities.
 Run:
 
 ```bash
-go test ./...
-go test -race ./...
-go vet ./...
+scripts/check
 git diff --check
 ```
 Do not install the binary until the integrated CLI, lifecycle skill, repository instructions, and active-agent workflow are verified against `main`.

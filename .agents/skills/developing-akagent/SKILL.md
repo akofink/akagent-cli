@@ -29,9 +29,7 @@ Run:
 
 ```bash
 gofmt -w <changed-go-paths>
-go test ./...
-go test -race ./...
-go vet ./...
+scripts/check
 git diff --check
 ```
 

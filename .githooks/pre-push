@@ -1,0 +1,56 @@
+#!/bin/sh
+# Run scripts/check on each commit being pushed, and block the push if it fails.
+# The commit is checked from a clean export, so uncommitted files in the
+# worktree neither break nor rescue it.
+set -u
+
+if git_vars=$(git rev-parse --local-env-vars); then
+	# shellcheck disable=SC2086 # a list of variable names
+	unset $git_vars
+fi
+
+commits=
+while read -r _ local_sha _ _; do
+	# A deleted ref is announced with an all-zero object name.
+	case $local_sha in
+	*[!0]*) ;;
+	*) continue ;;
+	esac
+	commit=$(git rev-parse --verify --quiet "$local_sha^{commit}") || continue
+	case " $commits " in
+	*" $commit "*) ;;
+	*) commits="$commits $commit" ;;
+	esac
+done
+[ -n "$commits" ] || exit 0
+
+export_dir=
+cleanup() {
+	[ -z "$export_dir" ] || rm -rf "$export_dir"
+	export_dir=
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+status=0
+for commit in $commits; do
+	short=$(git rev-parse --short "$commit")
+	if ! git cat-file -e "$commit:scripts/check" 2>/dev/null; then
+		echo "pre-push: $short predates scripts/check; not checked" >&2
+		continue
+	fi
+	export_dir=$(mktemp -d "${TMPDIR:-/tmp}/akagent-pre-push.XXXXXX") || exit 1
+	if ! git archive --output "$export_dir/.pre-push.tar" "$commit" ||
+		! tar -xf "$export_dir/.pre-push.tar" -C "$export_dir"; then
+		echo "pre-push: could not export $short; push blocked" >&2
+		exit 1
+	fi
+	rm -f "$export_dir/.pre-push.tar"
+	echo "pre-push: running scripts/check on $short" >&2
+	if ! "$export_dir/scripts/check" </dev/null >&2; then
+		echo "pre-push: scripts/check failed on $short; push blocked" >&2
+		status=1
+	fi
+	cleanup
+done
+exit "$status"

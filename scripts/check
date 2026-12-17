@@ -1,0 +1,81 @@
+#!/bin/sh
+# Run what GitHub gates main on. The Check and Coverage workflows and the
+# pre-push hook all call this, so the list of checks lives here and nowhere else.
+#
+#   scripts/check              every check
+#   scripts/check race vet     only the named checks
+#
+# Every requested check runs, even after one fails. Failures are listed at the
+# end and make the exit status nonzero.
+set -u
+
+staticcheck=honnef.co/go/tools/cmd/staticcheck@v0.7.0
+errcheck=github.com/kisielk/errcheck@v1.10.0
+govulncheck=golang.org/x/vuln/cmd/govulncheck@v1.1.4
+all="test race vet staticcheck errcheck govulncheck coverage"
+
+check_test() { go test ./...; }
+check_race() { go test -race ./...; }
+check_vet() { go vet ./...; }
+check_staticcheck() { go run "$staticcheck" ./...; }
+check_errcheck() { go run "$errcheck" ./...; }
+check_govulncheck() { go run "$govulncheck" ./...; }
+check_coverage() {
+	packages=$(go list ./... | grep -v '/cmd/akagent$') || return 1
+	profile=$(mktemp "${TMPDIR:-/tmp}/akagent-coverage.XXXXXX") || return 1
+	status=0
+	# shellcheck disable=SC2086 # one argument per package
+	go test -count=1 -coverpkg=./... -coverprofile="$profile" $packages &&
+		python3 -I scripts/coverage-floors.py "$profile" || status=1
+	rm -f "$profile"
+	return "$status"
+}
+
+# shellcheck disable=SC2086 # one argument per check
+[ $# -gt 0 ] || set -- $all
+for name; do
+	case " $all " in
+	*" $name "*) ;;
+	*)
+		echo "check: unknown check '$name'; choose from: $all" >&2
+		exit 2
+		;;
+	esac
+done
+
+cd "$(dirname "$0")/.." || exit 2
+
+# A git hook exports GIT_DIR and friends, which would point the tests' own git
+# commands at this repository.
+if git_vars=$(git rev-parse --local-env-vars 2>/dev/null); then
+	# shellcheck disable=SC2086 # a list of variable names
+	unset $git_vars
+fi
+
+# Run the Go that go.mod asks for directly. A version-manager shim picks its Go
+# from the directory or a file argument and exports another Go's GOROOT.
+unset GOROOT GOTOOLDIR
+if ! goroot=$(go env GOROOT) || [ ! -x "$goroot/bin/go" ]; then
+	echo "check: no Go that can build this module; go.mod asks for $(sed -n 's/^go //p' go.mod)" >&2
+	exit 2
+fi
+PATH=$goroot/bin:$PATH
+export PATH
+
+failed=
+for name; do
+	echo "==> $name"
+	started=$(date +%s)
+	if ("check_$name"); then
+		echo "<== $name ok ($(($(date +%s) - started))s)"
+	else
+		echo "<== $name FAILED ($(($(date +%s) - started))s)"
+		failed="$failed $name"
+	fi
+done
+
+if [ -n "$failed" ]; then
+	echo "check: failed:$failed" >&2
+	exit 1
+fi
+echo "check: all passed: $*"

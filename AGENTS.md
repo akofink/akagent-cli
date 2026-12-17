@@ -18,7 +18,7 @@
 
 ## Verify and deliver
 
-- Run `go test ./...`, `go test -race ./...`, and `go vet ./...` before committing.
+- Run `scripts/check` before delivering. It runs everything the Check and Coverage workflows gate on; `scripts/check <name>...` runs a subset while you work. The tracked pre-push hook in `.githooks` runs it on each pushed commit; do not bypass it.
 - For explicitly requested issue delivery, you may create the issue, push the branch, and merge it to `main` after the checks pass locally. Open a PR only if asked. Fast-forward when possible. Stop on divergence or conflict. Higher-level safety rules apply.
 - Use one signed Conventional Commit and include `Fixes #<issue>` when delivering a GitHub issue.
 - Install only after verifying the integrated CLI, lifecycle skill, and active-agent compatibility on `main`.

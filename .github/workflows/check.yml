@@ -17,18 +17,6 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version-file: go.mod
-      - run: go test ./...
-      - run: go test -race ./...
-      - run: go vet ./...
-      - name: Static analysis
-        run: |
-          go install honnef.co/go/tools/cmd/staticcheck@v0.7.0
-          "$(go env GOPATH)/bin/staticcheck" ./...
-      - name: Check ignored errors
-        run: |
-          go install github.com/kisielk/errcheck@v1.10.0
-          "$(go env GOPATH)/bin/errcheck" ./...
-      - name: Check called vulnerabilities
-        run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
-          "$(go env GOPATH)/bin/govulncheck" ./...
+      # One step, because the script runs every check and reports all failures.
+      # Coverage is the other check main is gated on, in coverage.yml.
+      - run: scripts/check test race vet staticcheck errcheck govulncheck
