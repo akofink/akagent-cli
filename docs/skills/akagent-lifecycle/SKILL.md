@@ -124,6 +124,7 @@ akagent task archive <task-id>
 ```
 
 Use `failed` for an unsuccessful result.
+If you began an execution, use `akagent task deliver` instead: finish leaves it open, and archive refuses while your own execution is open. Delivery is final; check the call first with `--dry-run`.
 A missing process, terminal, provider session, checkout, or credential never proves success.
 
 ## Asking the operator

@@ -17,7 +17,7 @@ akagent id generate
 akagent repository <register|list|inspect|update|unregister>
 akagent task create --title <title> [--task-id <id>] [--repository <name>] [--branch <branch>] [--base <revision>] [--worktree <path>] [--parent <id>] [--needs <id>]... [--found-from <id>] [--require <credential>] [--optional <credential>] [--metadata <key=value>]...
 akagent task begin <task-id> --title <title> --execution-id <id> --command <label> [--host <hostname>] [--tmux-pane <pane>]
-akagent task deliver <task-id> <execution-id> --contract <name> --result <succeeded|failed> --summary <text> --verified
+akagent task deliver <task-id> <execution-id> --contract <name> --result <succeeded|failed> --summary <text> <--verified|--dry-run>
 akagent task external create <task-id> --title <title> --caller-id <id> --operation-id <id>
 akagent task external finish <task-id> --caller-id <id> --operation-id <id> --expected-revision <revision> --contract <name> --result <result>
 akagent task external archive <task-id> --caller-id <id> --operation-id <id> --expected-revision <revision>
@@ -251,6 +251,8 @@ akagent task disposition <task-id> <in-flight|deferred|terminal> --reason <reaso
 Publication updates durable conditions and heartbeats only.
 It does not synchronize process, tmux, Git, credential, or provider state.
 Finish records explicit task completion and marks the task terminal without inferring success from a missing process.
+Finish does not close executions: while a managed execution is still open, its output carries a `warning` naming the execution and how to close it.
+`task archive` refuses while the caller's own execution (the open attempt named by `AKAGENT_TASK_ID` and `AKAGENT_EXECUTION_ID`) is still open; close it with `task deliver` or `task execution finish` first. Other callers can archive as before.
 A repeated equivalent legacy finish is a successful no-op, but a different terminal result cannot overwrite the existing record without the revision-checked external completion contract.
 The record preserves unknown, stale, missing, and contradictory observations.
 A missing process never triggers completion or implicit reactivation.

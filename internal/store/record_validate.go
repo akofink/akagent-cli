@@ -116,6 +116,12 @@ func validateExternalCompletion(completion ExternalCompletion) error {
 	return validateCompletion(completion.Contract, completion.Result, completion.CallerID)
 }
 
+// ValidateCompletion reports whether a completion declaration would be
+// accepted, without recording it.
+func ValidateCompletion(contract, resultValue, callerID string) error {
+	return validateCompletion(contract, resultValue, callerID)
+}
+
 func validateCompletion(contract, resultValue, callerID string) error {
 	if err := validateCallerID(callerID); err != nil {
 		return err

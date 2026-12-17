@@ -256,6 +256,7 @@ type taskDetailView struct {
 	Task       taskView           `json:"task"`
 	Resources  []resourceListItem `json:"resources,omitempty"`
 	Executions []executionView    `json:"executions,omitempty"`
+	Warning    string             `json:"warning,omitempty"`
 	Cleanup    *taskCleanupView   `json:"cleanup,omitempty"`
 }
 type repositoryView struct {

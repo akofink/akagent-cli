@@ -255,10 +255,13 @@ func taskCommand(args []string, stdout io.Writer) int {
 		if err != nil {
 			return lifecycleError(stdout, err)
 		}
-		return write(stdout, taskDetailView{Task: view(args[1], manifest), Cleanup: closeTaskCleanup(state, manager, args[1])})
+		return write(stdout, taskDetailView{Task: view(args[1], manifest), Warning: finishWarning(manager, args[1], manifest), Cleanup: closeTaskCleanup(state, manager, args[1])})
 	case "archive":
 		if len(args) != 2 {
 			return writeError(stdout, "usage", "Usage: akagent task archive <task-id>", false, "Run `akagent task list`")
+		}
+		if err := refuseArchiveOverOwnExecution(manager, args[1]); err != nil {
+			return lifecycleError(stdout, err)
 		}
 		archived, err := manager.ArchiveRecord(args[1], "", "")
 		if err != nil {

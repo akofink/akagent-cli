@@ -11,7 +11,35 @@ import (
 )
 
 const beginUsage = "Usage: akagent task begin <task-id> --title <title> --execution-id <id> --command <label> [--host <hostname>] [--tmux-pane <pane>]"
-const deliverUsage = "Usage: akagent task deliver <task-id> <execution-id> --contract <name> --result <succeeded|failed> --summary <text> --verified"
+const deliverUsage = "Usage: akagent task deliver <task-id> <execution-id> --contract <name> --result <succeeded|failed> --summary <text> <--verified|--dry-run>"
+
+type deliverHelpView struct {
+	Usage string   `json:"usage"`
+	Notes []string `json:"notes"`
+}
+
+var deliverHelp = deliverHelpView{
+	Usage: "akagent task deliver <task-id> <execution-id> --contract <name> --result <succeeded|failed> --summary <text> <--verified|--dry-run>",
+	Notes: []string{
+		"Delivery is final: it closes the execution, finishes and archives the task, and runs registered cleanup steps. A delivered task cannot be reopened or given another result.",
+		"--contract is free text naming what was verified, such as implementation or local_publication; any non-empty single line is accepted, so a placeholder is recorded as the real contract.",
+		"--result is succeeded or failed.",
+		"--dry-run checks the call against the task and writes nothing; --verified is not needed with it.",
+	},
+}
+
+type deliverDryRunView struct {
+	DryRun deliverDryRun `json:"dry_run"`
+}
+
+type deliverDryRun struct {
+	Task      string `json:"task"`
+	Execution string `json:"execution"`
+	Contract  string `json:"contract"`
+	Result    string `json:"result"`
+	Summary   string `json:"summary"`
+	Next      string `json:"next"`
+}
 
 func shortcutOptions(args []string, allowed map[string]bool) (map[string]string, bool) {
 	values := map[string]string{}
@@ -20,7 +48,7 @@ func shortcutOptions(args []string, allowed map[string]bool) (map[string]string,
 		if !allowed[flag] || values[flag] != "" {
 			return nil, false
 		}
-		if flag == "--verified" || flag == "--apply" || flag == "--verified-ended" {
+		if flag == "--verified" || flag == "--dry-run" || flag == "--apply" || flag == "--verified-ended" {
 			values[flag] = "true"
 			args = args[1:]
 			continue
@@ -101,12 +129,16 @@ func beginTask(manager *lifecycle.Manager, id, title string) (store.Manifest, er
 }
 
 func taskDeliver(args []string, stdout io.Writer, state *store.Store, manager *lifecycle.Manager) int {
+	if len(args) == 1 && args[0] == "--help" {
+		return write(stdout, deliverHelp)
+	}
 	if len(args) < 3 {
 		return writeError(stdout, "usage", deliverUsage, false, "Verify delivery independently before declaring completion")
 	}
-	values, ok := shortcutOptions(args[2:], map[string]bool{"--contract": true, "--result": true, "--summary": true, "--verified": true})
-	if !ok || values["--contract"] == "" || values["--summary"] == "" || values["--verified"] != "true" || values["--result"] != "succeeded" && values["--result"] != "failed" {
-		return writeError(stdout, "usage", deliverUsage, false, "Name the verified delivery contract and result; missing panes are not verification")
+	values, ok := shortcutOptions(args[2:], map[string]bool{"--contract": true, "--result": true, "--summary": true, "--verified": true, "--dry-run": true})
+	dryRun := values["--dry-run"] == "true"
+	if !ok || values["--contract"] == "" || values["--summary"] == "" || values["--verified"] != "true" && !dryRun || values["--result"] != "succeeded" && values["--result"] != "failed" {
+		return writeError(stdout, "usage", deliverUsage, false, "Name the verified delivery contract and result; missing panes are not verification. Delivery is final: check a call with --dry-run, or read `akagent task deliver --help`")
 	}
 	id, executionID := args[0], args[1]
 	manifest, err := manager.Inspect(id)
@@ -147,6 +179,13 @@ func taskDeliver(args []string, stdout io.Writer, state *store.Store, manager *l
 	}
 	if manifest.Lifecycle == "finished" && (manifest.Result != values["--summary"] || manifest.Condition != values["--result"] && manifest.Condition != "none") {
 		return writeError(stdout, "conflict", "Task result differs from delivery", false, "Inspect the existing completion")
+	}
+	if dryRun {
+		if err := store.ValidateCompletion(values["--contract"], values["--result"], "agent"); err != nil {
+			return lifecycleError(stdout, err)
+		}
+		return write(stdout, deliverDryRunView{DryRun: deliverDryRun{Task: id, Execution: executionID, Contract: values["--contract"], Result: values["--result"], Summary: values["--summary"],
+			Next: "Nothing was written. Delivery is final; after verifying the outcome, run the same command with --verified in place of --dry-run"}})
 	}
 	if _, err := manager.CompleteExternalExecution(id, executionID, "agent", "deliver", values["--contract"], values["--result"], selected.Revision); err != nil {
 		return lifecycleError(stdout, err)

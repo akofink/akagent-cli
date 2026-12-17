@@ -89,6 +89,7 @@ akagent task archive <task-id>
 ```
 
 Use `failed` when work did not complete successfully.
+If you began an execution, use `akagent task deliver` instead: finish leaves it open, and archive refuses while your own execution is open.
 A missing process, checkout, provider session, or credential never proves success.
 
 ## Integration rules
