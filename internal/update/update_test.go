@@ -109,8 +109,8 @@ func successfulUpdateRunner(t *testing.T) commandRunner {
 			return nil, os.MkdirAll(command[4], 0o700)
 		case len(command) == 5 && reflect.DeepEqual(command[:4], []string{"git", "worktree", "remove", "--force"}):
 			return nil, nil
-		case reflect.DeepEqual(command, []string{"go", "env", "GOVERSION"}):
-			return []byte("go1.26.12\n"), nil
+		case reflect.DeepEqual(command, []string{"go", "env", "GOROOT"}):
+			return nil, nil
 		case len(command) == 7 && reflect.DeepEqual(command[:3], []string{"go", "build", "-ldflags"}):
 			if !hasEnvironment(env, "GOENV=off") || !hasEnvironment(env, "GOTOOLCHAIN=auto") || hasEnvironmentKey(env, "GOROOT") || hasEnvironmentKey(env, "GOTOOLDIR") {
 				t.Fatalf("go build environment = %q", env)
@@ -226,8 +226,8 @@ func TestRunPreservesBinaryWhenBuildFails(t *testing.T) {
 			return nil, os.MkdirAll(command[4], 0o700)
 		case len(command) == 5 && reflect.DeepEqual(command[:4], []string{"git", "worktree", "remove", "--force"}):
 			return nil, nil
-		case reflect.DeepEqual(command, []string{"go", "env", "GOVERSION"}):
-			return []byte("go1.26.12\n"), nil
+		case reflect.DeepEqual(command, []string{"go", "env", "GOROOT"}):
+			return nil, nil
 		case len(command) >= 2 && command[0] == "go" && command[1] == "build":
 			return nil, errors.New("build failed")
 		default:
@@ -236,7 +236,7 @@ func TestRunPreservesBinaryWhenBuildFails(t *testing.T) {
 	}
 
 	_, updateErr := run(sourceDir, executable, runner)
-	if updateErr == nil || updateErr.Message != "Failed to build the updated akagent binary" {
+	if updateErr == nil || updateErr.Message != "Failed to build the updated akagent binary: build failed" {
 		t.Fatalf("run() error = %#v", updateErr)
 	}
 	if revisionCalls != 2 {
@@ -342,5 +342,111 @@ func TestSourceRequiresThePatchedGoThatCIChecks(t *testing.T) {
 		if !strings.Contains(string(workflow), "go-version-file: go.mod") || strings.Contains(string(workflow), "go-version:") {
 			t.Errorf("%s must take its Go version from go.mod", name)
 		}
+	}
+}
+
+func TestRunReportsTheBuildOutput(t *testing.T) {
+	sourceDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(sourceDir, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	executable := filepath.Join(t.TempDir(), "akagent")
+	if err := os.WriteFile(executable, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	succeed := successfulUpdateRunner(t)
+	runner := func(dir string, env []string, name string, args ...string) ([]byte, error) {
+		if len(args) > 0 && args[0] == "build" {
+			return []byte("go: example.com/x@v1.0.0: Get \"https://someone:hunter2@proxy.example/x?token=s3cret\": refused\ninternal/app/app.go:7:2: undefined: missing\n"), errors.New("exit status 1")
+		}
+		return succeed(dir, env, name, args...)
+	}
+
+	_, updateErr := run(sourceDir, executable, runner)
+	if updateErr == nil {
+		t.Fatal("run() succeeded although the build failed")
+	}
+	for _, want := range []string{"Failed to build the updated akagent binary", "internal/app/app.go:7:2: undefined: missing", "proxy.example"} {
+		if !strings.Contains(updateErr.Message, want) {
+			t.Errorf("message %q does not contain %q", updateErr.Message, want)
+		}
+	}
+	for _, secret := range []string{"someone", "hunter2", "s3cret"} {
+		if strings.Contains(updateErr.Message, secret) {
+			t.Errorf("message %q contains %q", updateErr.Message, secret)
+		}
+	}
+}
+
+func TestBuildOutputSummaryIsBoundedAndKeepsTheEnd(t *testing.T) {
+	output := strings.Repeat("go: downloading example.com/noise v1.0.0\n", 500) + "the actual failure\n"
+	got := buildFailureMessage([]byte(output), errors.New("exit status 1"))
+	if len(got) > 2500 || !strings.HasSuffix(got, "the actual failure") {
+		t.Fatalf("message has %d bytes and ends %q", len(got), got[max(0, len(got)-60):])
+	}
+	if got := buildFailureMessage(nil, errors.New("signal: killed")); got != "Failed to build the updated akagent binary: signal: killed" {
+		t.Fatalf("message without output = %q", got)
+	}
+}
+
+// A goenv-style shim picks its Go from the directory of the first argument
+// that names an existing file, and from the working directory otherwise. The
+// build writes to a file beside the installed binary, so going through the shim
+// would take the toolchain from the install directory instead of the source.
+func TestBuildTakesTheToolchainFromTheSourceCheckoutBehindAShim(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the shim is a shell script")
+	}
+	root := t.TempDir()
+	sourceDir, installDir, shims, goroot := filepath.Join(root, "source"), filepath.Join(root, "install"), filepath.Join(root, "shims"), filepath.Join(root, "goroot")
+	for _, dir := range []string{filepath.Join(sourceDir, ".git"), installDir, shims, filepath.Join(goroot, "bin")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := map[string]string{
+		filepath.Join(sourceDir, ".go-version"):  "good\n",
+		filepath.Join(installDir, ".go-version"): "9.9.9\n",
+		filepath.Join(goroot, "bin", "go"): `#!/bin/sh
+out=
+while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
+printf new > "$out"
+`,
+		filepath.Join(shims, "go"): `#!/bin/sh
+dir=$PWD
+for arg; do
+  case "$arg" in */*) if [ -f "$arg" ]; then dir=${arg%/*}; break; fi ;; esac
+done
+version=$(cat "$dir/.go-version" 2>/dev/null || echo good)
+if [ "$version" != good ]; then echo "goenv: version '$version' is not installed" >&2; exit 1; fi
+if [ "$1 $2" = "env GOROOT" ]; then echo "go: downloading go1.99.0" >&2; echo "` + goroot + `"; exit 0; fi
+if [ "$1" = env ]; then echo go1.99.0; exit 0; fi
+exec "` + filepath.Join(goroot, "bin", "go") + `" "$@"
+`,
+	}
+	for path, content := range files {
+		if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	executable := filepath.Join(installDir, "akagent")
+	if err := os.WriteFile(executable, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", shims+string(os.PathListSeparator)+os.Getenv("PATH"))
+	succeed := successfulUpdateRunner(t)
+	runner := func(dir string, env []string, name string, args ...string) ([]byte, error) {
+		if name == "git" {
+			return succeed(dir, env, name, args...)
+		}
+		return execute(dir, env, name, args...)
+	}
+
+	if _, updateErr := run(sourceDir, executable, runner); updateErr != nil {
+		t.Fatalf("run() error = %#v", updateErr)
+	}
+	installed, err := os.ReadFile(executable)
+	if err != nil || string(installed) != "new" {
+		t.Fatalf("installed binary = %q, %v; want new", installed, err)
 	}
 }

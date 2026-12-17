@@ -174,13 +174,17 @@ func run(sourceDir, executable string, runner commandRunner) (Result, *Error) {
 
 	// Asked before building, because this is what selects or downloads the Go
 	// that go.mod requires, and a host that cannot provide it needs to hear which.
-	if _, commandErr := runner(worktreeDir, sanitizedGoEnvironment(), "go", "env", "GOVERSION"); commandErr != nil {
+	// Asked in the source checkout, and the build then runs that Go directly: a
+	// version-manager shim on PATH picks its Go from the working directory or
+	// from any file argument, and -o names a file beside the installed binary.
+	goRoot, commandErr := runner(sourceDir, sanitizedGoEnvironment(), "go", "env", "GOROOT")
+	if commandErr != nil {
 		return Result{}, goUnavailableError(filepath.Join(worktreeDir, "go.mod"))
 	}
-	if _, commandErr := runner(worktreeDir, sanitizedGoEnvironment(), "go", "build", "-ldflags", buildRevisionFlag+after, "-o", temporaryPath, "./cmd/akagent"); commandErr != nil {
+	if output, commandErr := runner(worktreeDir, sanitizedGoEnvironment(), goBinary(goRoot), "build", "-ldflags", buildRevisionFlag+after, "-o", temporaryPath, "./cmd/akagent"); commandErr != nil {
 		return Result{}, &Error{
 			Category: "internal",
-			Message:  "Failed to build the updated akagent binary",
+			Message:  buildFailureMessage(output, commandErr),
 			Recovery: fmt.Sprintf("Run `cd %q && go test ./... && go build ./cmd/akagent`", sourceDir),
 		}
 	}
@@ -225,6 +229,46 @@ func executeWithTimeout(timeout time.Duration, dir string, env []string, name st
 		command.Env = env
 	}
 	return command.CombinedOutput()
+}
+
+// goBinary is the go command of the GOROOT that `go env GOROOT` printed. The
+// output is combined, so lines about a toolchain download can come first. With
+// no usable answer the build falls back to the go on PATH.
+func goBinary(goRootOutput []byte) string {
+	lines := strings.Split(strings.TrimSpace(string(goRootOutput)), "\n")
+	root := strings.TrimSpace(lines[len(lines)-1])
+	if !filepath.IsAbs(root) {
+		return "go"
+	}
+	binary := filepath.Join(root, "bin", "go")
+	if info, err := os.Stat(binary); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return "go"
+	}
+	return binary
+}
+
+var (
+	urlUserinfo = regexp.MustCompile(`://[^/\s@"']+@`)
+	urlQuery    = regexp.MustCompile(`(://[^\s"'?]*)\?[^\s"']*`)
+)
+
+const maxBuildOutput = 2000
+
+// buildFailureMessage adds the end of the build's output, where Go says what
+// failed, without the parts of a URL that can carry a proxy credential.
+func buildFailureMessage(output []byte, buildErr error) string {
+	detail := urlUserinfo.ReplaceAllString(string(output), "://***@")
+	detail = strings.TrimSpace(urlQuery.ReplaceAllString(detail, "$1?***"))
+	if detail == "" {
+		detail = buildErr.Error()
+	} else if len(detail) > maxBuildOutput {
+		detail = detail[len(detail)-maxBuildOutput:]
+		if _, rest, found := strings.Cut(detail, "\n"); found {
+			detail = rest
+		}
+		detail = "...\n" + strings.ToValidUTF8(detail, "")
+	}
+	return "Failed to build the updated akagent binary: " + detail
 }
 
 // goLine matches the go directive of a go.mod. Only a plain version is taken

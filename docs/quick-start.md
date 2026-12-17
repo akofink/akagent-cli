@@ -23,7 +23,7 @@ akagent update --source /path/to/akagent-cli
 The update command is an explicit installation operation outside task lifecycle.
 On macOS and Linux, the updater fetches `origin`, fast-forwards to `origin/main`, builds from a temporary detached worktree, and replaces the binary atomically. Run updates explicitly and keep them separate from task recovery.
 
-The build ignores inherited `GOROOT`, `GOTOOLDIR`, `GOTOOLCHAIN` and `GOENV`. When the `go` on `PATH` is older than `go.mod` requires, the updater lets Go download the required toolchain. If the host cannot get it, the update stops, names the version, and leaves the installed binary as it was.
+The build ignores inherited `GOROOT`, `GOTOOLDIR`, `GOTOOLCHAIN` and `GOENV`. When the `go` on `PATH` is older than `go.mod` requires, the updater lets Go download the required toolchain. The Go is chosen in the source checkout and then run directly, so a version-manager shim such as goenv does not pick another one for the build. If the host cannot get it, the update stops, names the version, and leaves the installed binary as it was. A failed build reports the end of the build output.
 
 An akagent installed before the updater could select a toolchain pins the build to the `go` on `PATH`. Its first update past this change fails with `Failed to build the updated akagent binary` wherever that `go` is older than the `go` line. Run that one update with the required Go first on `PATH`, for example:
 
