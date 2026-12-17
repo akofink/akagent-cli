@@ -17,6 +17,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// ptyPatience bounds a wait for the real program to draw or exit. A wait ends
+// as soon as its condition holds, so this is only how long a hang takes to
+// fail, and it has to outlast a machine running other race suites.
+const ptyPatience = time.Minute
+
 // ptyPair is a pseudo-terminal: the test holds the master, the program the slave.
 type ptyPair struct {
 	master *os.File
@@ -63,7 +68,7 @@ func (p *ptyPair) raw() []byte {
 func (p *ptyPair) waitFrame(t *testing.T, substr string) string {
 	t.Helper()
 	var frame string
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(ptyPatience)
 	for time.Now().Before(deadline) {
 		if frame = lastFrame(p.raw()); strings.Contains(frame, substr) {
 			return frame
@@ -115,7 +120,7 @@ func waitExit(t *testing.T, cmd *exec.Cmd) {
 		if err != nil {
 			t.Fatalf("exit: %v", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(ptyPatience):
 		t.Fatal("process did not exit")
 	}
 }

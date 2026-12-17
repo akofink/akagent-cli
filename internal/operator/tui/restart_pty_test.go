@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // buildRev builds akagent into dir/name with a distinguishing build revision.
@@ -57,12 +56,22 @@ func TestPtyRestartReexecsTheUpdatedBinary(t *testing.T) {
 
 	before := len(pty.raw())
 	pty.send("R")
-	// The terminal was restored before the exec, then the new process drew its screen.
-	waitUntil(t, "re-exec into the new build", 10*time.Second, func() bool {
+	// The terminal is restored before the exec, then the new process enters the
+	// alternate screen and draws. Only what follows that is its frame: until its
+	// first draw, the last frame on the terminal is still the old process's.
+	waitUntil(t, "re-exec into the new build", ptyPatience, func() bool {
 		raw := pty.raw()[before:]
-		return bytes.Contains(raw, []byte("\x1b[?1049l")) && bytes.Contains(raw, []byte("\x1b[?1049h"))
+		left := bytes.Index(raw, []byte("\x1b[?1049l"))
+		if left < 0 {
+			return false
+		}
+		entered := bytes.Index(raw[left:], []byte("\x1b[?1049h"))
+		if entered < 0 {
+			return false
+		}
+		frame = lastFrame(raw[left+entered:])
+		return strings.Contains(frame, "m message")
 	})
-	frame = pty.waitFrame(t, "m message")
 	if strings.Contains(frame, "UPDATED") {
 		t.Fatalf("the restarted view must not show the notice:\n%s", frame)
 	}
