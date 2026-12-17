@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -114,13 +115,24 @@ func TestPtyRestartRefusesAnUnrunnableBinary(t *testing.T) {
 	pty.assertCooked(t)
 }
 
+// The header clock and the age column follow the wall clock, and two runs can
+// fall on either side of a second.
+var (
+	headerClock = regexp.MustCompile(`\b\d{2}:\d{2}:\d{2}\b`)
+	rowAge      = regexp.MustCompile(` +\d+[smhd] agent:`)
+)
+
+func withoutClock(screen string) string {
+	return rowAge.ReplaceAllString(headerClock.ReplaceAllString(screen, "<time>"), " <age> agent:")
+}
+
 // Scripted --keys output stays deterministic: no watcher, so R is a no-op.
 func TestScriptedKeysNeverShowUpdateNotice(t *testing.T) {
 	sb := newSandbox(t)
 	sb.seed()
 	first := sb.mustRun("operator", "--keys", "R", "--size", "80x24")
 	second := sb.mustRun("operator", "--keys", "R", "--size", "80x24")
-	if first != second || strings.Contains(first, "UPDATED") || !strings.Contains(first, "no update found") {
-		t.Fatalf("scripted output is not deterministic or shows an update:\n%s", first)
+	if withoutClock(first) != withoutClock(second) || strings.Contains(first, "UPDATED") || !strings.Contains(first, "no update found") {
+		t.Fatalf("scripted output is not deterministic or shows an update:\n%s\n----\n%s", first, second)
 	}
 }

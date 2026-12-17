@@ -558,12 +558,14 @@ func FuzzCardRenderingIsBounded(f *testing.F) {
 			return
 		}
 		src := prefix + strings.Repeat(unit, (maxCardFileBytes-len(prefix)-len(suffix))/len(unit)) + suffix
-		start := time.Now()
+		start, startCPU := time.Now(), cpuTime()
 		out, ok := renderMarkdown(src, figure)
-		// The renderer stops itself at maxRenderTime; the rest is slack for a
-		// busy machine and the race detector.
-		if took := time.Since(start); took > maxRenderTime+8*time.Second {
-			t.Fatalf("%d bytes took %v (prefix %q, unit %q, suffix %q)", len(src), took, prefix, unit, suffix)
+		// The renderer stops itself at maxRenderTime; the rest is slack for the
+		// race detector. It is counted in CPU time, because on a busy machine
+		// any amount of wall-clock time can pass while this process waits to
+		// run. The wall-clock bound is for a renderer that blocks.
+		if used, took := cpuTime()-startCPU, time.Since(start); used > maxRenderTime+8*time.Second || took > 3*time.Minute {
+			t.Fatalf("%d bytes used %v of CPU in %v (prefix %q, unit %q, suffix %q)", len(src), used, took, prefix, unit, suffix)
 		}
 		if !ok {
 			if out != "" {
