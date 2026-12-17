@@ -135,7 +135,7 @@ Callers gate on `summary.needs_action`, not the exit code.
 akagent task stalled [--idle <duration>] [--format <toon|json>]
 ```
 
-Lists non-terminal tasks that may have stopped without anything happening that would wake an agent. It reads cached records and the same terminal adapters as `task check`, on this host only, and writes nothing. No row is evidence of completion, and no row authorizes closing, archiving, or repairing anything.
+Lists non-terminal tasks that may have stopped without anything happening that would wake an agent. It reads cached records, the same terminal adapters as `task check`, and recorded watcher lock files, on this host only, and writes nothing. No row is evidence of completion, and no row authorizes closing, archiving, or repairing anything.
 
 | Kind | Rule |
 | --- | --- |
@@ -145,9 +145,10 @@ Lists non-terminal tasks that may have stopped without anything happening that w
 | `wait_cleared` | Every `--needs` target finished `succeeded` and no execution of this task is confirmed live. A missing target is not cleared. |
 | `wait_failed` | A `--needs` target finished `failed`, whatever the other targets are doing, and no execution of this task is confirmed live. The task is not ready to start. |
 | `wait_unverified` | No `--needs` target finished `failed`, and at least one ended without a recorded success (a `terminal` disposition, a `stopped` task, or an external completion with another result) or has no task record on this host, whatever the other targets are doing. The detail names which. |
+| `watcher_dead` | A `watch.*` entry in the task's metadata records an open wait on this host and no process holds the lock on its recorded file. A live agent execution does not suppress it. A closed or malformed entry, another host, and a lock file that is missing or cannot be probed are not rows. See [watchers](task-cli.md#watchers-and-their-open-waits). |
 | `idle` | No other row applies, no execution is confirmed live, and the newest task or execution event is at least `--idle` old (default `72h`). |
 
-Tasks with disposition `deferred` report only `execution_gone` and `agent_not_running`. `checked` counts non-terminal tasks, `total` counts rows, and `unreadable` names tasks whose records could not be loaded. Exit codes match `task check`.
+Tasks with disposition `deferred` report only `execution_gone`, `agent_not_running` and `watcher_dead`. `checked` counts non-terminal tasks, `total` counts rows, and `unreadable` names tasks whose records could not be loaded. Exit codes match `task check`.
 
 ## Adapters
 

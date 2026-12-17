@@ -136,7 +136,7 @@ Repeatable `--metadata <key=value>` on `task create` records caller facts on the
 
 Every task view, including `task inspect` and `task list`, shows a `metadata` object when the task has entries and omits it otherwise. A finished task still accepts facts. An archived or externally completed task refuses changes. Replaying `task create` for an existing task may repeat or omit its facts but cannot add or change one. An update that changes a value records a `metadata` event, which does not keep the previous value.
 
-The core stores and returns metadata without interpreting it. A dispatcher that records why a task got its model uses these keys by convention:
+The core stores and returns metadata without interpreting it, except `watch.*` keys in [`task stalled`](#watchers-and-their-open-waits). A dispatcher that records why a task got its model uses these keys by convention:
 
 | Key | Caller's meaning |
 | --- | --- |
@@ -155,6 +155,22 @@ akagent task create --title "Fix login" --task-id fix-login \
 akagent task update fix-login --metadata route.level_served=normal \
   --metadata "route.reason=no hard model could serve"
 ```
+
+### Watchers and their open waits
+
+A background process that waits on something for a task can record that wait, so `task stalled` lists it if the process dies first. There is no supervisor and nothing is restarted.
+
+1. Open a file that will persist across reboots and take an exclusive `flock` on it. Hold the lock for the life of the process and leave the file in place on exit.
+2. After the lock is held, record the wait under one `watch.<name>` key. `host` is the hostname, `lock` is the absolute path of that file, and `wait` says in one line what is awaited.
+3. When the wait is over, set the key to `closed` before exiting.
+
+```bash
+akagent task update review-12 --metadata \
+  'watch.approval={"host":"example-host","lock":"/home/me/.local/state/watchers/review-12.lock","wait":"approval of PR 12"}'
+akagent task update review-12 --metadata watch.approval=closed
+```
+
+A watcher that exits without step 3, including one that gave up or was stopped, leaves the wait open and is reported as `watcher_dead`. Reuse the key for a restarted watcher; a closed key still counts toward the 64 entries. Terminal tasks produce no rows.
 
 ## Explicit external records
 

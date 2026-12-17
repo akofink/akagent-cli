@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/akofink/akagent-cli/internal/derived"
 	"github.com/akofink/akagent-cli/internal/store"
+	"golang.org/x/sys/unix"
 )
 
 type scriptedRunner struct {
@@ -257,5 +259,102 @@ func TestTaskStalledUsage(t *testing.T) {
 		if result := runCommand(t, args); result.code != 2 || !strings.Contains(result.stdout, "task stalled") {
 			t.Fatalf("%v: %+v", args, result)
 		}
+	}
+}
+
+func TestTaskStalledReportsDeadWatchers(t *testing.T) {
+	setupCheckTest(t)
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lockFile := func(name string) *os.File {
+		t.Helper()
+		file, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = file.Close() })
+		return file
+	}
+	record := func(host, lock, wait string) string {
+		t.Helper()
+		value, err := json.Marshal(map[string]string{"host": host, "lock": lock, "wait": wait})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(value)
+	}
+	dead := lockFile("dead").Name()
+	live := lockFile("live")
+	if err := unix.Flock(int(live.Fd()), unix.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(dir, "fifo")
+	if err := unix.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"task", "update", "waiter"}
+	for key, value := range map[string]string{
+		"watch.dead":       record(host, dead, "approval of PR 12"),
+		"watch.live":       record(host, live.Name(), "approval of PR 13"),
+		"watch.closed":     "closed",
+		"watch.remote":     record(host+"-elsewhere", dead, "approval of PR 14"),
+		"watch.no-file":    record(host, filepath.Join(dir, "absent"), "approval of PR 15"),
+		"watch.directory":  record(host, dir, "approval of PR 16"),
+		"watch.fifo":       record(host, fifo, "approval of PR 17"),
+		"watch.relative":   record(host, "dead", "approval of PR 18"),
+		"watch.no-host":    record("", dead, "approval of PR 19"),
+		"watch.malformed":  "{",
+		"unrelated.record": record(host, dead, "not a watcher"),
+	} {
+		args = append(args, "--metadata", key+"="+value)
+	}
+	mustRun(t, []string{"task", "create", "--title", "waiter", "--task-id", "waiter"}, args)
+	run := func() derived.StalledReport {
+		t.Helper()
+		result := runCommand(t, []string{"task", "stalled", "--format", "json"})
+		var report derived.StalledReport
+		if result.code != 0 || json.Unmarshal([]byte(result.stdout), &report) != nil {
+			t.Fatalf("stalled: %+v", result)
+		}
+		return report
+	}
+	details := func(report derived.StalledReport) []string {
+		t.Helper()
+		var found []string
+		for _, row := range report.Stalled {
+			if row.TaskID != "waiter" || row.Kind != "watcher_dead" {
+				t.Fatalf("unexpected row: %+v", row)
+			}
+			found = append(found, row.Detail)
+		}
+		return found
+	}
+	before := runCommand(t, []string{"task", "events", "waiter"})
+	if got, want := details(run()), []string{"watch.dead waiting for approval of PR 12"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("details = %v, want %v", got, want)
+	}
+	if after := runCommand(t, []string{"task", "events", "waiter"}); after.stdout != before.stdout {
+		t.Fatalf("stalled wrote events:\n%s\n%s", before.stdout, after.stdout)
+	}
+
+	// The same watcher is reported once its process releases the lock.
+	if err := live.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := details(run()), []string{"watch.dead waiting for approval of PR 12", "watch.live waiting for approval of PR 13"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after exit: details = %v, want %v", got, want)
+	}
+
+	// Deferring the task does not hide a dead watcher; closing the wait does.
+	mustRun(t, []string{"task", "disposition", "waiter", "deferred", "--reason", "parked"})
+	if got := details(run()); len(got) != 2 {
+		t.Fatalf("deferred: %v", got)
+	}
+	mustRun(t, []string{"task", "update", "waiter", "--metadata", "watch.dead=closed", "--metadata", "watch.live=closed"})
+	if report := run(); report.Total != 0 {
+		t.Fatalf("closed: %+v", report)
 	}
 }

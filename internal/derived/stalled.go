@@ -23,6 +23,7 @@ const (
 	StalledWaitFailed      = "wait_failed"
 	StalledWaitUnverified  = "wait_unverified"
 	StalledIdle            = "idle"
+	StalledWatcherDead     = "watcher_dead"
 )
 
 // How a linked task that another task needs currently stands.
@@ -134,7 +135,13 @@ func stalledRows(snapshot StalledSnapshot, runner Runner, options StalledOptions
 			rows = append(rows, row(kind, execution.ID+" "+code, "Inspect the terminal; resume the agent or close its execution"))
 		}
 	}
-	// Deferred work is parked on purpose: only a dead attempt is worth a row.
+	// A live agent does not cover for its watcher, so these precede the live check.
+	if snapshot.Task.Metadata != nil {
+		for _, detail := range deadWatchers(*snapshot.Task.Metadata) {
+			rows = append(rows, row(StalledWatcherDead, detail, "Check whether the wait is over; restart the watcher, or close the wait by setting this metadata key to closed"))
+		}
+	}
+	// Deferred work is parked on purpose: only a dead attempt or watcher is worth a row.
 	if snapshot.Task.Disposition == "deferred" {
 		return rows
 	}
