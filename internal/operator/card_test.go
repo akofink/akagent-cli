@@ -69,7 +69,12 @@ func TestAnswerRefusedWhenCardOrFigureChanged(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			dir := t.TempDir()
+			// A staged snapshot is read in place; cards kept as copies are
+			// covered in card_copy_test.go.
+			dir := filepath.Join(f.svc.Store.Root(), snapshotDirName, "s1")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
 			card := filepath.Join(dir, "card.md")
 			writeCardFile(t, card, body)
 			writeCardFile(t, filepath.Join(dir, "state.svg"), "<svg/>")
@@ -143,7 +148,7 @@ func TestAskRetryDoesNotAdoptARewrittenCard(t *testing.T) {
 }
 
 func TestAsksWithoutARecordedCardAreAnswerable(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), "never-existed.md")
+	missing := filepath.Join(t.TempDir(), "never-existed.txt")
 	for name, artifact := range map[string]string{"no artifact": "", "url": "https://example.invalid/card", "relative": "cards/one.md", "absent when sent": missing} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)

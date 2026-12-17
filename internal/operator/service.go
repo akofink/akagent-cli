@@ -133,7 +133,11 @@ func (s *Service) Ask(in AskInput) (AskResult, error) {
 	if len(open) >= MaxOpenPerSender {
 		return AskResult{}, &Error{Category: "ask_cap_reached", Message: fmt.Sprintf("%s already has %d open asks, the per-sender cap of %d: %s", in.From, len(open), MaxOpenPerSender, strings.Join(open, ", ")), Recovery: "Do not retry. Wait for the operator to answer an open ask, fold this question into one, or fall back to your normal escalation path such as report_up"}
 	}
-	created, _, err := s.Store.CreateMessage(store.Message{ID: id, To: s.Address, From: in.From, Text: text, Artifact: in.Artifact, CardDigest: recordableCardDigest(in.Artifact), CreatedAt: s.now()})
+	cardCopy, digest, err := s.recordCard(in.Artifact)
+	if err != nil {
+		return AskResult{}, err
+	}
+	created, _, err := s.Store.CreateMessage(store.Message{ID: id, To: s.Address, From: in.From, Text: text, Artifact: in.Artifact, CardCopy: cardCopy, CardDigest: digest, CreatedAt: s.now()})
 	if err != nil {
 		if errors.As(err, &storeErr) && storeErr.Kind == store.KindConflict {
 			result.Status = "already_open"
@@ -188,14 +192,17 @@ func (s *Service) revise(in AskInput, text string) (AskResult, error) {
 			changed = append(changed, key)
 		}
 	}
-	digest := recordableCardDigest(in.Artifact)
+	cardCopy, digest, err := s.recordCard(in.Artifact)
+	if err != nil {
+		return AskResult{}, err
+	}
 	if old.Artifact != in.Artifact {
 		changed = append(changed, "artifact")
 	} else if old.CardDigest != digest {
 		changed = append(changed, "card")
 	}
 	sort.Strings(changed)
-	revised, err := s.Store.ReviseAskMessage(s.Address, in.Revise, in.From, text, in.Artifact, digest, strings.Join(changed, ","), old.Revision)
+	revised, err := s.Store.ReviseAskMessage(s.Address, in.Revise, in.From, text, in.Artifact, cardCopy, digest, strings.Join(changed, ","), old.Revision)
 	if err != nil {
 		return AskResult{}, err
 	}
@@ -231,22 +238,26 @@ func expired(e Envelope, now time.Time) bool {
 
 // Item is one pending ask as presented to the operator.
 type Item struct {
-	Revision    uint64
-	Changed     string
-	ID          string
-	From        string
-	FromName    string // readable name for From; From stays the raw address
-	Type        string
-	Kind        string
-	Urgency     string
-	Blocking    bool
-	Malformed   bool
-	Title       string
-	Detail      string
-	Task        string
-	Expires     string
-	Default     string
+	Revision  uint64
+	Changed   string
+	ID        string
+	From      string
+	FromName  string // readable name for From; From stays the raw address
+	Type      string
+	Kind      string
+	Urgency   string
+	Blocking  bool
+	Malformed bool
+	Title     string
+	Detail    string
+	Task      string
+	Expires   string
+	Default   string
+	// Artifact is what a view opens: the private copy of the card when one is
+	// kept, otherwise the reference the sender gave. CardSource is that
+	// reference when Artifact is a copy.
 	Artifact    string
+	CardSource  string
 	Options     []Option
 	Recommended []string
 	CreatedAt   time.Time
@@ -257,7 +268,11 @@ type Item struct {
 }
 
 func (it Item) message() store.Message {
-	return store.Message{ID: it.ID, Artifact: it.Artifact, CardDigest: it.CardDigest}
+	m := store.Message{ID: it.ID, Artifact: it.Artifact, CardDigest: it.CardDigest}
+	if it.CardSource != "" {
+		m.Artifact, m.CardCopy = it.CardSource, it.Artifact
+	}
+	return m
 }
 
 // ListResult is the ranked operator queue.
@@ -306,6 +321,9 @@ func Rank(items []Item) {
 func toItem(m store.Message) Item {
 	env, ok := DecodeEnvelope(m.Text)
 	it := Item{Revision: m.Revision, Changed: m.Changed, ID: m.ID, From: m.From, Artifact: m.Artifact, CardDigest: m.CardDigest, CreatedAt: m.CreatedAt.UTC(), Envelope: env, Malformed: !ok}
+	if m.CardCopy != "" {
+		it.Artifact, it.CardSource = m.CardCopy, m.Artifact
+	}
 	if !ok {
 		it.Type, it.Kind, it.Urgency = "text", "unknown", "normal"
 		it.Title = m.Text

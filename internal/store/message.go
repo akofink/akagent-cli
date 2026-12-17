@@ -43,6 +43,9 @@ type Message struct {
 	// CardDigest fingerprints an ask's local artifact as of its last send or
 	// revision. It is not part of a message's identity for idempotent retries.
 	CardDigest string `json:"card_digest,omitempty"`
+	// CardCopy is the path of the private copy of an ask's card, kept so the
+	// card outlives Artifact. Empty when no copy is kept.
+	CardCopy string `json:"card_copy,omitempty"`
 }
 
 type messageEnvelope struct {
@@ -129,7 +132,7 @@ func (s *Store) createMessageGuarded(message Message, ask *Message) (created boo
 }
 
 // ReviseAskMessage atomically replaces an open ask after checking its sender and closure receipts.
-func (s *Store) ReviseAskMessage(inbox, id, from, text, artifact, cardDigest, changed string, expected uint64) (Message, error) {
+func (s *Store) ReviseAskMessage(inbox, id, from, text, artifact, cardCopy, cardDigest, changed string, expected uint64) (Message, error) {
 	var result Message
 	if err := validateMessageID(id); err != nil {
 		return result, err
@@ -160,11 +163,11 @@ func (s *Store) ReviseAskMessage(inbox, id, from, text, artifact, cardDigest, ch
 				return err
 			}
 		}
-		if current.Text == text && current.Artifact == artifact && current.CardDigest == cardDigest {
+		if current.Text == text && current.Artifact == artifact && current.CardCopy == cardCopy && current.CardDigest == cardDigest {
 			result = current
 			return nil
 		}
-		current.Text, current.Artifact, current.CardDigest, current.Changed = text, artifact, cardDigest, changed
+		current.Text, current.Artifact, current.CardCopy, current.CardDigest, current.Changed = text, artifact, cardCopy, cardDigest, changed
 		current.Revision++
 		if err := validateMessage(current); err != nil {
 			return err

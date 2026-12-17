@@ -1023,7 +1023,9 @@ func TestOnlyUseResetsTheIdleClock(t *testing.T) {
 // recorded card digest, so it is not answered without the check either.
 func TestCardOutsideTheSnapshotsIsNeitherReadNorAnswered(t *testing.T) {
 	f := newFixture(t)
-	outside := filepath.Join(t.TempDir(), "plan.md")
+	// Not Markdown, so no private copy is kept of it, as with an ask stored by
+	// an akagent from before copies were kept.
+	outside := filepath.Join(t.TempDir(), "plan.txt")
 	f.write(outside, "Ship on Friday\n")
 	id := f.ask(outside, poll("go?"))
 	states := []struct {
@@ -1142,7 +1144,7 @@ func TestFiguresInsideTheSnapshotFolderStillAnswer(t *testing.T) {
 // either. "Got it" keeps working for one that names a file elsewhere.
 func TestNoticeWithACardOutsideTheSnapshotsIsStillMarkedRead(t *testing.T) {
 	f := newFixture(t)
-	outside := filepath.Join(t.TempDir(), "report.md")
+	outside := filepath.Join(t.TempDir(), "report.txt")
 	f.write(outside, "Disk is fine\n")
 	id := f.ask(outside, operator.Envelope{Type: "ack", Title: "Disk"})
 	f.write(outside, "Disk is failing\n")

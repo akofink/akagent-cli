@@ -178,7 +178,8 @@ func snapshotLocation(snapshotRoot, artifact string) (dir, name string, ok bool)
 		return "", "", false
 	}
 	dir, name = filepath.Dir(artifact), filepath.Base(artifact)
-	if filepath.Dir(dir) != filepath.Clean(snapshotRoot) || !siblingName.MatchString(filepath.Base(dir)) {
+	copies := filepath.Join(filepath.Dir(filepath.Clean(snapshotRoot)), operator.CardCopyDirName)
+	if parent := filepath.Dir(dir); (parent != filepath.Clean(snapshotRoot) && parent != copies) || !siblingName.MatchString(filepath.Base(dir)) {
 		return "", "", false
 	}
 	if !siblingName.MatchString(name) || !strings.HasSuffix(strings.ToLower(name), snapshotCardSuffix) {

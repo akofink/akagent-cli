@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 
 	"github.com/akofink/akagent-cli/internal/store"
 )
@@ -126,18 +127,35 @@ func checkCard(m store.Message, read CardReader) error {
 		read = readCardFile
 	}
 	fix := "The sender fixes this by revising the ask (akagent operator ask --revise " + m.ID + " with its full flags and a readable --artifact); read the new revision, then answer. To close it without answering, run akagent operator dismiss " + m.ID
-	digest, err := cardDigest(m.Artifact, read)
+	path := m.Artifact
+	if m.CardCopy != "" {
+		path = m.CardCopy
+	}
+	digest, err := cardDigest(path, read)
 	if errors.Is(err, ErrCardFileRefused) {
 		return &Error{Category: categoryCardUnchecked, Message: "Not answered: the card file for this ask, or a figure it shows, is a file this view does not read, so it cannot check that the card is unchanged. The ask is still open", Recovery: "Answer it with akagent operator in the terminal. To close it without answering, run akagent operator dismiss " + m.ID}
 	}
 	if err != nil {
 		return &Error{Category: categoryCardUnreadable, Message: "Not answered: the card file for this ask is missing or cannot be read (" + Neutralize(err.Error(), 300) + "). The ask is still open", Recovery: fix}
 	}
+	changed := &Error{Category: categoryCardChanged, Message: "Not answered: the card or a figure it shows changed after the ask was sent or last revised, without a revision. The ask is still open", Recovery: fix}
 	if digest != m.CardDigest {
-		return &Error{Category: categoryCardChanged, Message: "Not answered: the card or a figure it shows changed after the ask was sent or last revised, without a revision. The ask is still open", Recovery: fix}
+		return changed
+	}
+	if m.CardCopy == "" {
+		return nil
+	}
+	edited, err := checkSource(m.Artifact, m.CardDigest)
+	if err != nil {
+		return &Error{Category: categoryCardUnreadable, Message: "Not answered: the sender's card file for this ask is still there and cannot be read (" + Neutralize(err.Error(), 300) + "). The ask is still open", Recovery: fix}
+	}
+	if edited {
+		return changed
 	}
 	return nil
 }
+
+func isNotDir(err error) bool { return errors.Is(err, syscall.ENOTDIR) }
 
 // IsCardChanged, IsCardUnreadable and IsCardUnchecked classify an answer refused
 // by the card check.

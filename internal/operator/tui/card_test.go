@@ -16,7 +16,12 @@ func TestCardRefusalShowsInTheFooter(t *testing.T) {
 	}{
 		{"changed from the list", "", "not answered: card changed; sender must revise it, or x dismisses", func(p string) error { return os.WriteFile(p, []byte("new"), 0o600) }},
 		{"changed from the detail", "<Enter>", "not answered: card changed; sender must revise it, or x dismisses", func(p string) error { return os.WriteFile(p, []byte("new"), 0o600) }},
-		{"missing", "<Enter>", "not answered: card unreadable; sender must revise it, or x dismisses", os.Remove},
+		{"unreadable", "<Enter>", "not answered: card unreadable; sender must revise it, or x dismisses", func(p string) error {
+			if err := os.Remove(p); err != nil {
+				return err
+			}
+			return os.Mkdir(p, 0o700)
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)

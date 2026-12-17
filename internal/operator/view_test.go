@@ -98,12 +98,13 @@ func TestAnswerPrecheckRefusesBeforeAnythingIsSent(t *testing.T) {
 // A view that reads less than the terminal cannot skip the card check with its
 // reader: where it will not read, the answer is refused.
 func TestAnswerIsRefusedWhenTheViewWillNotReadTheCard(t *testing.T) {
-	card := filepath.Join(t.TempDir(), "card.md")
-	figure := filepath.Join(t.TempDir(), "plan.svg")
+	dir := t.TempDir()
+	card := filepath.Join(dir, "card.md")
+	figure := filepath.Join(dir, "plan.svg")
 	if err := os.WriteFile(figure, []byte("<svg/>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(card, []byte("Ship\n\n![plan]("+figure+")\n"), 0o600); err != nil {
+	if err := os.WriteFile(card, []byte("Ship\n\n![plan](plan.svg)\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, refused := range []string{card, figure} {
@@ -113,7 +114,7 @@ func TestAnswerIsRefusedWhenTheViewWillNotReadTheCard(t *testing.T) {
 			t.Fatal(err)
 		}
 		read := func(path string) ([]byte, error) {
-			if path == refused {
+			if filepath.Base(path) == filepath.Base(refused) {
 				return nil, fmt.Errorf("%s: %w", path, ErrCardFileRefused)
 			}
 			return os.ReadFile(path)
