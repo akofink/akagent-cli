@@ -33,6 +33,8 @@ type Service struct {
 	// ask is worth another look; it must return at once and cannot fail the
 	// operation.
 	AskChanged func(id string, blocking bool)
+	// Pending optionally shares pending reads across one dashboard session.
+	Pending *PendingInbox
 }
 
 func (s *Service) askChanged(id string, blocking bool) {
@@ -350,7 +352,7 @@ func (s *Service) List() (ListResult, error) {
 	total := 0
 	for pass := 0; pass < 5; pass++ {
 		var err error
-		pending, total, err = s.Store.PendingMessageBatch(s.Address, MaxVisible)
+		pending, total, err = s.pendingMessages()
 		if err != nil {
 			return ListResult{}, err
 		}
@@ -441,6 +443,7 @@ func answerText(b answerBody) (string, error) {
 
 // reap sends the expired reply when anyone could be waiting, then acks the ask.
 func (s *Service) reap(m store.Message, env Envelope) error {
+	defer s.Pending.Reset()
 	if env.Blocking || env.Default != "" {
 		text, err := answerText(answerBody{Ask: m.ID, Expired: true, Default: env.Default})
 		if err != nil {

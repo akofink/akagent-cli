@@ -32,6 +32,11 @@ akagent operator --once     # force the plain list
 akagent operator answer ask-agent-one-pr123-merge --choice n --note "wait for CI"
 ```
 
+In the interactive view, press `?` to see the local machine coordinator route.
+The view checks the route each time you open help, using `agent-workflow` if
+installed. Copy the address when one is available; reopen help to check it again.
+The route is a destination hint, not proof of identity or authorization.
+
 The answer comes back as `ans-<ask-id>` with `--reply-to <ask-id>`. A dismissal is `dis-<ask-id>`, an expiry is `exp-<ask-id>`. Agents accept a reply only when it is a `--reply-to` reply to their own ask id. These senders and ids are [reserved](#reserved-names).
 
 ## Commands
@@ -194,7 +199,7 @@ akagent operator --refresh 10s   # 1s to 5m, default 5s
 akagent operator --once          # force the plain list
 ```
 
-An explicit `--format` or any subcommand uses CLI output. The single-column view fits 80x24 and redraws on resize. The title bar shows the machine, ask counts, snoozed count, `unread N`, `withdrawn N`, and the last refresh.
+An explicit `--format` or any subcommand uses CLI output. The single-column view fits 80x24 and redraws on resize. The title bar shows the machine, ask counts, snoozed count, `unread N`, `withdrawn N`, and the last refresh. The view reuses a pending-message snapshot while the message directory is unchanged. Normal sends and acknowledgements appear on the next poll; a full scan on the first poll after 30 seconds checks for changes that did not update the directory. Press `r` to force a scan immediately.
 
 | Key | Action |
 | --- | --- |

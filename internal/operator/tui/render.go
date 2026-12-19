@@ -951,5 +951,12 @@ func (m *Model) helpBody() []string {
  PgUp/PgDn g/G scroll a long detail or conversation (j/k when long)
  g (list)      group: flat, by sender, by task
  r refresh     q quit        ?  this help`), "\n")
+	if route := m.coordinatorRoute; route.Status != "" {
+		top := []string{lines[0], " Machine coordinator: " + route.Status}
+		if route.Address != "" {
+			top = append(top, " "+route.Address)
+		}
+		lines = append(top, lines[1:]...)
+	}
 	return lines
 }
