@@ -16,7 +16,7 @@ Stdout uses TOON for data and structured errors. `task list` and `task inspect` 
 akagent id generate
 akagent repository <register|list|inspect|update|unregister>
 akagent task create --title <title> [--task-id <id>] [--repository <name>] [--branch <branch>] [--base <revision>] [--worktree <path>] [--parent <id>] [--needs <id>]... [--found-from <id>] [--require <credential>] [--optional <credential>] [--metadata <key=value>]...
-akagent task begin <task-id> --title <title> --execution-id <id> --command <label> [--host <hostname>] [--tmux-pane <pane>]
+akagent task begin <task-id> --title <title> --execution-id <id> --command <label> [--host <hostname>] [--tmux-pane <pane>] [--takeover-from <execution-id>]
 akagent task deliver <task-id> <execution-id> --contract <name> --result <succeeded|failed> --summary <text> <--verified|--dry-run>
 akagent task external create <task-id> --title <title> --caller-id <id> --operation-id <id>
 akagent task external finish <task-id> --caller-id <id> --operation-id <id> --expected-revision <revision> --contract <name> --result <result>

@@ -254,7 +254,10 @@ func (s *Store) WriteExecution(taskID string, execution Execution) error {
 	return s.WithLock(taskID, func() error { return s.writeExecutionLocked(taskID, execution) })
 }
 
-func (s *Store) CreateExecution(taskID string, execution Execution) (bool, Execution, error) {
+// CreateExecution records a new execution, or returns the matching existing
+// one. A non-nil admit sees the task's other executions before a new record is
+// written, under the same lock, and can refuse it.
+func (s *Store) CreateExecution(taskID string, execution Execution, admit func([]Execution) error) (bool, Execution, error) {
 	if err := validateTaskID(taskID); err != nil {
 		return false, Execution{}, err
 	}
@@ -279,6 +282,15 @@ func (s *Store) CreateExecution(taskID string, execution Execution) (bool, Execu
 		if !IsKind(err, KindNotFound) {
 			return err
 		}
+		if admit != nil {
+			others, err := s.otherExecutions(taskID, execution.ID)
+			if err != nil {
+				return err
+			}
+			if err := admit(others); err != nil {
+				return err
+			}
+		}
 		if err := s.writeExecutionLocked(taskID, execution); err != nil {
 			return err
 		}
@@ -286,6 +298,29 @@ func (s *Store) CreateExecution(taskID string, execution Execution) (bool, Execu
 		return nil
 	})
 	return created, existing, err
+}
+
+// otherExecutions reads every recorded execution of a task except one.
+func (s *Store) otherExecutions(taskID, except string) ([]Execution, error) {
+	ids, err := s.ExecutionIDs(taskID)
+	if err != nil {
+		return nil, err
+	}
+	executions := make([]Execution, 0, len(ids))
+	for _, id := range ids {
+		if id == except {
+			continue
+		}
+		execution, err := s.ReadExecution(taskID, id)
+		if IsKind(err, KindNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		executions = append(executions, execution)
+	}
+	return executions, nil
 }
 
 func (s *Store) ReadExecution(taskID, executionID string) (Execution, error) {

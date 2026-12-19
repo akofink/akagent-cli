@@ -5,11 +5,52 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/akofink/akagent-cli/internal/derived"
 	"github.com/akofink/akagent-cli/internal/store"
 	"github.com/google/uuid"
 )
 
 func (m *Manager) CreateExecution(taskID string, request ExecutionRequest) (store.Execution, bool, error) {
+	return m.createExecution(taskID, request, nil)
+}
+
+// BeginExecution creates an attempt that must be the only open one on its task.
+// Other open attempts are allowed only when they published a handoff, or when
+// takeoverFrom names the one being replaced. Repeating an existing execution ID
+// stays idempotent.
+func (m *Manager) BeginExecution(taskID string, request ExecutionRequest, takeoverFrom string) (store.Execution, bool, error) {
+	return m.createExecution(taskID, request, func(others []store.Execution) error {
+		return admitAttempt(taskID, others, takeoverFrom)
+	})
+}
+
+func admitAttempt(taskID string, others []store.Execution, takeoverFrom string) error {
+	found := takeoverFrom == ""
+	var open []string
+	for _, other := range others {
+		switch {
+		case other.ID == takeoverFrom:
+			found = true
+		case derived.ExecutionClosed(other), other.Condition == "waiting" && other.Activity == "handed off":
+		default:
+			open = append(open, other.ID)
+		}
+	}
+	if !found {
+		return &store.Error{Kind: store.KindConflict,
+			Message:  fmt.Sprintf("--takeover-from %s is not an execution of task %s", takeoverFrom, taskID),
+			Recovery: fmt.Sprintf("Run `akagent task execution list %s` and name the attempt being replaced", taskID)}
+	}
+	if len(open) == 0 {
+		return nil
+	}
+	return &store.Error{Kind: store.KindConflict,
+		Message: fmt.Sprintf("task %s already has an open execution: %s", taskID, strings.Join(open, ", ")),
+		Recovery: fmt.Sprintf("Do not start a second attempt on another agent's work. To hand off, %[2]s publishes `akagent task execution publish %[1]s %[2]s --condition waiting --activity 'handed off'` before the successor begins. To replace it, confirm you have authority and repeat this command with `--takeover-from %[2]s`. If it has ended, verify that and close it with `akagent task execution finish %[1]s %[2]s`",
+			taskID, open[0])}
+}
+
+func (m *Manager) createExecution(taskID string, request ExecutionRequest, admit func([]store.Execution) error) (store.Execution, bool, error) {
 	if taskID == "" || request.Target == "" {
 		return store.Execution{}, false, validationError("task ID and execution target are required")
 	}
@@ -40,7 +81,7 @@ func (m *Manager) CreateExecution(taskID string, request ExecutionRequest) (stor
 		WorkingDirectory: request.WorkingDirectory, Host: request.Host, TmuxPane: request.TmuxPane, TmuxServer: request.TmuxServer, HC: request.HC,
 		Lifecycle: "created", Condition: "none", HeartbeatAt: m.now(),
 	}
-	created, existing, err := m.Store.CreateExecution(taskID, execution)
+	created, existing, err := m.Store.CreateExecution(taskID, execution, admit)
 	if err != nil {
 		return store.Execution{}, false, err
 	}

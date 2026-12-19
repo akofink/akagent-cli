@@ -60,3 +60,39 @@ func TestDeliverResumesAfterExecutionClose(t *testing.T) {
 		[]string{"task", "execution", "finish", "partial-task", "attempt", "--caller-id", "agent", "--operation-id", "deliver", "--expected-revision", "0", "--contract", "implementation", "--result", "succeeded"})
 	mustRun(t, []string{"task", "deliver", "partial-task", "attempt", "--contract", "implementation", "--result", "succeeded", "--summary", "verified", "--verified"})
 }
+
+func TestBeginRefusesSecondOpenAttempt(t *testing.T) {
+	setupTaskCommandTest(t)
+	t.Setenv("TMUX_PANE", "")
+	begin := func(id string, extra ...string) []string {
+		return append([]string{"task", "begin", "guarded", "--title", "work", "--execution-id", id, "--command", "pi"}, extra...)
+	}
+	refused := func(args []string, want ...string) {
+		t.Helper()
+		got := runCommand(t, args)
+		for _, text := range want {
+			if got.code != 1 || !strings.Contains(got.stdout, text) {
+				t.Fatalf("%v: want refusal naming %q, got %+v", args, text, got)
+			}
+		}
+	}
+	mustRun(t, begin("first"))
+	mustRun(t, begin("first"))
+	refused(begin("second"), "open execution: first", "handed off", "--takeover-from first")
+	if got := runCommand(t, []string{"task", "inspect", "guarded", "--format", "json"}); strings.Contains(got.stdout, "second") {
+		t.Fatalf("refused attempt was recorded: %s", got.stdout)
+	}
+	refused(begin("second", "--takeover-from", "missing"), "not an execution")
+	mustRun(t, begin("second", "--takeover-from", "first"))
+	mustRun(t, begin("second"))
+	// One named takeover does not cover a second open attempt.
+	refused(begin("third", "--takeover-from", "first"), "open execution: second")
+	// A published handoff admits the successor without the flag.
+	mustRun(t, []string{"task", "execution", "publish", "guarded", "first", "--condition", "waiting", "--activity", "handed off"},
+		[]string{"task", "execution", "publish", "guarded", "second", "--condition", "waiting", "--activity", "handed off"},
+		begin("third"),
+		[]string{"task", "execution", "handoff", "guarded", "second", "--successor-execution", "third", "--operation-id", "baton", "--expected-revision", "0", "--takeover-verified", "--predecessor-closed"})
+	refused(begin("fourth"), "open execution: third")
+	mustRun(t, []string{"task", "execution", "finish", "guarded", "third", "--caller-id", "agent", "--operation-id", "ended", "--expected-revision", "0", "--contract", "implementation", "--result", "unverified"},
+		begin("fourth"))
+}

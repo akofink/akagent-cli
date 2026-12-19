@@ -207,7 +207,7 @@ func TestListenerNamesComeFromVerifiedTaskAndSessionRecordsOnly(t *testing.T) {
 	if err := st.WriteManifest("task-a", store.Manifest{Title: "Build pipeline worker", Lifecycle: "running", Condition: "active", HeartbeatAt: f.now}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := st.CreateExecution("task-a", store.Execution{ID: "exec-a", TaskID: "task-a", Label: "external", Target: "external", Lifecycle: "created", Condition: "active", SessionReferences: []store.SessionReference{{Tool: "claude", SessionID: "sess-known"}}}); err != nil {
+	if _, _, err := st.CreateExecution("task-a", store.Execution{ID: "exec-a", TaskID: "task-a", Label: "external", Target: "external", Lifecycle: "created", Condition: "active", SessionReferences: []store.SessionReference{{Tool: "claude", SessionID: "sess-known"}}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	ad := newAdapter(t, f.now)
@@ -247,7 +247,7 @@ func TestRecipientsRankListeningFirstAndTagEverything(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err := st.CreateExecution("t-mapped", store.Execution{ID: "e1", TaskID: "t-mapped", Label: "external", Target: "external", Lifecycle: "created", Condition: "active"}); err != nil {
+	if _, _, err := st.CreateExecution("t-mapped", store.Execution{ID: "e1", TaskID: "t-mapped", Label: "external", Target: "external", Lifecycle: "created", Condition: "active"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	ad := newAdapter(t, f.now)

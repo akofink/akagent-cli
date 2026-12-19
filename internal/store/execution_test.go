@@ -16,7 +16,7 @@ func TestExecutionRoundTripAndIndependentArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	execution := Execution{ID: "shell-one", TaskID: taskID, Label: "review-shell", Target: "shell", Command: "/bin/sh", Lifecycle: "stopped", Condition: "none"}
-	if created, _, err := state.CreateExecution(taskID, execution); err != nil || !created {
+	if created, _, err := state.CreateExecution(taskID, execution, nil); err != nil || !created {
 		t.Fatalf("CreateExecution() = %v, %v", created, err)
 	}
 	if _, err := state.AppendExecutionEvent(taskID, execution.ID, Event{Operation: "create"}); err != nil {
@@ -56,7 +56,7 @@ func TestExecutionSessionReferencesRoundTripAndArchive(t *testing.T) {
 			{Tool: "other", SessionID: "session-two", ReferencePath: missingPath},
 		},
 	}
-	if _, _, err := state.CreateExecution(taskID, execution); err != nil {
+	if _, _, err := state.CreateExecution(taskID, execution, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(missingPath); err != nil {
@@ -82,7 +82,7 @@ func TestExecutionEventsStayContiguousUnderConcurrency(t *testing.T) {
 	if err := state.WriteManifest(taskID, Manifest{Title: "concurrent", Lifecycle: "created"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := state.CreateExecution(taskID, Execution{ID: "execution", TaskID: taskID, Label: "concurrent", Target: "shell", Lifecycle: "created"}); err != nil {
+	if _, _, err := state.CreateExecution(taskID, Execution{ID: "execution", TaskID: taskID, Label: "concurrent", Target: "shell", Lifecycle: "created"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	const writers = 12
@@ -124,7 +124,7 @@ func TestManagedExecutionFinishRequiresTerminalTaskAndPreservesProvenance(t *tes
 		t.Fatal(err)
 	}
 	execution := Execution{ID: "stuck-1", TaskID: taskID, Label: "external", Target: "external", Command: "pi", Lifecycle: "created", Condition: "active"}
-	if _, _, err := state.CreateExecution(taskID, execution); err != nil {
+	if _, _, err := state.CreateExecution(taskID, execution, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := state.CompleteExternalExecution(taskID, execution.ID, "caller", "stale", "delivery", "succeeded", 1); err == nil || !strings.Contains(err.Error(), "revision conflict") {
@@ -155,7 +155,7 @@ func TestManagedExecutionFinishIsRevisionCheckedUnderConcurrency(t *testing.T) {
 	if err := state.WriteManifest(taskID, Manifest{Title: "race", Lifecycle: "finished", ArchiveState: "complete"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := state.CreateExecution(taskID, Execution{ID: "race-1", TaskID: taskID, Label: "external", Target: "external", Lifecycle: "created", Condition: "active"}); err != nil {
+	if _, _, err := state.CreateExecution(taskID, Execution{ID: "race-1", TaskID: taskID, Label: "external", Target: "external", Lifecycle: "created", Condition: "active"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	errors := make(chan error, 2)

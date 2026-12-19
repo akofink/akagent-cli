@@ -33,7 +33,7 @@ func TestRepairSupersededRequiresLiveSuccessorAndAttestation(t *testing.T) {
 	t.Cleanup(func() { checkRunner = previous })
 	mustRun(t, []string{"task", "create", "--title", "takeover", "--task-id", "takeover-task"},
 		[]string{"task", "execution", "create", "takeover-task", "--execution-id", "old", "--target", "external", "--host", host, "--tmux-pane", "%21"},
-		[]string{"task", "begin", "takeover-task", "--title", "takeover", "--execution-id", "new", "--command", "pi", "--host", host, "--tmux-pane", "%22"})
+		[]string{"task", "begin", "takeover-task", "--title", "takeover", "--execution-id", "new", "--takeover-from", "old", "--command", "pi", "--host", host, "--tmux-pane", "%22"})
 	base := []string{"task", "repair", "superseded-execution", "--task-id", "takeover-task", "--execution-id", "old", "--successor-id", "new"}
 	if result := runCommand(t, base); result.code != 0 || !strings.Contains(result.stdout, "old,0,") {
 		t.Fatalf("preview: %+v", result)
@@ -114,7 +114,7 @@ func TestRepairSupersededAfterTmuxServerRestartReusesPaneID(t *testing.T) {
 		[]string{"task", "begin", "reuse-task", "--title", "takeover", "--execution-id", "old", "--command", "pi", "--host", host, "--tmux-pane", "%7"})
 	// The tmux server restarts and hands %7 to the successor.
 	checkRunner = panesRunner{server: "200:2000", panes: "%7|@1|200:2000|\n"}
-	mustRun(t, []string{"task", "begin", "reuse-task", "--title", "takeover", "--execution-id", "new", "--command", "pi", "--host", host, "--tmux-pane", "%7"})
+	mustRun(t, []string{"task", "begin", "reuse-task", "--title", "takeover", "--execution-id", "new", "--takeover-from", "old", "--command", "pi", "--host", host, "--tmux-pane", "%7"})
 	check := runCommand(t, []string{"task", "check", "reuse-task"})
 	if !strings.Contains(check.stdout, "pane_reused") || !strings.Contains(check.stdout, "live") {
 		t.Fatalf("predecessor and successor not distinguished: %s", check.stdout)
@@ -162,12 +162,12 @@ func TestRepairSupersededObservesHCSuccessor(t *testing.T) {
 	t.Cleanup(func() { checkRunner = previous })
 	mustRun(t, []string{"task", "create", "--title", "takeover", "--task-id", "hc-task"},
 		[]string{"task", "execution", "create", "hc-task", "--execution-id", "old", "--target", "external", "--host", host},
-		[]string{"task", "begin", "hc-task", "--title", "takeover", "--execution-id", "new", "--command", "claude"})
+		[]string{"task", "begin", "hc-task", "--title", "takeover", "--execution-id", "new", "--takeover-from", "old", "--command", "claude"})
 	if result := runCommand(t, []string{"task", "inspect", "hc-task"}); !strings.Contains(result.stdout, "t9") {
 		t.Fatalf("hc binding not recorded: %+v", result)
 	}
 	// A repeated begin from the same terminal stays idempotent.
-	mustRun(t, []string{"task", "begin", "hc-task", "--title", "takeover", "--execution-id", "new", "--command", "claude"})
+	mustRun(t, []string{"task", "begin", "hc-task", "--title", "takeover", "--execution-id", "new", "--takeover-from", "old", "--command", "claude"})
 	base := []string{"task", "repair", "superseded-execution", "--task-id", "hc-task", "--execution-id", "old", "--successor-id", "new"}
 	if result := runCommand(t, base); result.code != 0 || !strings.Contains(result.stdout, "old,0,") {
 		t.Fatalf("live hc successor refused: %+v", result)

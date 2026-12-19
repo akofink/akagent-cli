@@ -10,7 +10,7 @@ import (
 	"github.com/akofink/akagent-cli/internal/store"
 )
 
-const beginUsage = "Usage: akagent task begin <task-id> --title <title> --execution-id <id> --command <label> [--host <hostname>] [--tmux-pane <pane>]"
+const beginUsage = "Usage: akagent task begin <task-id> --title <title> --execution-id <id> --command <label> [--host <hostname>] [--tmux-pane <pane>] [--takeover-from <execution-id>]"
 const deliverUsage = "Usage: akagent task deliver <task-id> <execution-id> --contract <name> --result <succeeded|failed> --summary <text> <--verified|--dry-run>"
 
 type deliverHelpView struct {
@@ -66,7 +66,7 @@ func taskBegin(args []string, stdout io.Writer, manager *lifecycle.Manager) int 
 	if len(args) < 2 {
 		return writeError(stdout, "usage", beginUsage, false, "Provide stable task and execution identities")
 	}
-	values, ok := shortcutOptions(args[1:], map[string]bool{"--title": true, "--execution-id": true, "--command": true, "--host": true, "--tmux-pane": true})
+	values, ok := shortcutOptions(args[1:], map[string]bool{"--title": true, "--execution-id": true, "--command": true, "--host": true, "--tmux-pane": true, "--takeover-from": true})
 	if !ok || values["--title"] == "" || values["--execution-id"] == "" || values["--command"] == "" {
 		return writeError(stdout, "usage", beginUsage, false, "Provide title, execution ID, and a non-secret command label")
 	}
@@ -88,7 +88,7 @@ func taskBegin(args []string, stdout io.Writer, manager *lifecycle.Manager) int 
 	if derived.TaskTerminal(manifest) {
 		return writeError(stdout, "conflict", "Cannot begin a terminal task", false, "Inspect the task and create a new task for new work")
 	}
-	execution, _, err := manager.CreateExecution(id, lifecycle.ExecutionRequest{ID: values["--execution-id"], Target: "external", Command: values["--command"], Host: host, TmuxPane: pane, TmuxServer: bindTmuxServer(host, pane), HC: bindHC(host, pane, values["--execution-id"])})
+	execution, _, err := manager.BeginExecution(id, lifecycle.ExecutionRequest{ID: values["--execution-id"], Target: "external", Command: values["--command"], Host: host, TmuxPane: pane, TmuxServer: bindTmuxServer(host, pane), HC: bindHC(host, pane, values["--execution-id"])}, values["--takeover-from"])
 	if err != nil {
 		return lifecycleError(stdout, err)
 	}

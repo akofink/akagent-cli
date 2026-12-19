@@ -490,7 +490,7 @@ func TestSuggestRanksByTaskStatus(t *testing.T) {
 	write("t-stale", "Stale unknown", store.Manifest{Lifecycle: "running", Condition: "active", HeartbeatAt: now.Add(-time.Hour)})
 	// A task whose manifest looks idle but has an active execution ranks active.
 	write("t-exec", "Exec job", store.Manifest{Lifecycle: "created", Condition: "none"})
-	if _, _, err := st.CreateExecution("t-exec", store.Execution{ID: "ex-1", TaskID: "t-exec", Label: "external", Target: "external", Lifecycle: "created", Condition: "active"}); err != nil {
+	if _, _, err := st.CreateExecution("t-exec", store.Execution{ID: "ex-1", TaskID: "t-exec", Label: "external", Target: "external", Lifecycle: "created", Condition: "active"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	// ObservedAt is the write time (now), so the ancient task only drops out by age
