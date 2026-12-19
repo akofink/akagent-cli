@@ -277,7 +277,7 @@ A missing process never triggers completion or implicit reactivation.
 
 ```text
 akagent task checkpoint write <task-id> --idempotency-key <key> --expected-revision <revision> --task-kind <kind> --completion-contract <contract> --next-action <action> ...
-akagent task checkpoint inspect <task-id>
+akagent task checkpoint inspect <task-id> [--format <toon|json>]
 akagent task reconcile [<task-id>]
 ```
 

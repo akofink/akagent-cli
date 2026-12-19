@@ -58,8 +58,10 @@ akagent task checkpoint write <task-id> \
 Inspect a checkpoint without requiring tmux, Git, provider binaries, network, or credentials:
 
 ```text
-akagent task checkpoint inspect <task-id>
+akagent task checkpoint inspect <task-id> [--format <toon|json>]
 ```
+
+The default output is TOON. `--format json` returns the same fields as JSON for programs.
 
 A task created before checkpoints were introduced returns `available: false` and `state: unavailable` with guidance to create a checkpoint.
 It does not fabricate a next action from task status, branch names, process IDs, or terminal history.

@@ -10,6 +10,8 @@ import (
 	"github.com/akofink/akagent-cli/internal/store"
 )
 
+const checkpointInspectUsage = "Usage: akagent task checkpoint inspect <task-id> [--format <toon|json>]"
+
 func taskCheckpointCommand(args []string, stdout io.Writer, manager *lifecycle.Manager) int {
 	if len(args) == 0 {
 		return writeError(stdout, "usage", "Usage: akagent task checkpoint <write|inspect> <task-id> ...", false, "Inspect a task checkpoint or write the next acknowledged revision")
@@ -29,14 +31,22 @@ func taskCheckpointCommand(args []string, stdout io.Writer, manager *lifecycle.M
 		}
 		return write(stdout, checkpointDetailView{Available: true, State: "acknowledged", Checkpoint: viewCheckpoint(&checkpoint)})
 	case "inspect":
-		if len(args) != 2 {
-			return writeError(stdout, "usage", "Usage: akagent task checkpoint inspect <task-id>", false, "Provide a task ID")
+		if len(args) == 2 && args[1] == "--help" {
+			return write(stdout, helpView{Usage: checkpointInspectUsage, Commands: []string{"akagent task checkpoint inspect <task-id>", "akagent task checkpoint inspect <task-id> --format json"}})
 		}
-		inspection, err := manager.InspectCheckpoint(args[1])
+		taskID, format, ok := parseTaskInspect(args[1:])
+		if !ok || format == outputFormatHuman {
+			return writeError(stdout, "usage", checkpointInspectUsage, false, "Provide a task ID, and add `--format json` for JSON")
+		}
+		inspection, err := manager.InspectCheckpoint(taskID)
 		if err != nil {
 			return lifecycleError(stdout, err)
 		}
-		return write(stdout, checkpointDetailView{Available: inspection.Available, State: inspection.State, Reason: inspection.Reason, Checkpoint: viewCheckpoint(inspection.Checkpoint)})
+		view := checkpointDetailView{Available: inspection.Available, State: inspection.State, Reason: inspection.Reason, Checkpoint: viewCheckpoint(inspection.Checkpoint)}
+		if format == outputFormatJSON {
+			return writeJSON(stdout, view)
+		}
+		return write(stdout, view)
 	default:
 		return writeError(stdout, "usage", "Usage: akagent task checkpoint <write|inspect> <task-id> ...", false, "Inspect a task checkpoint or write the next acknowledged revision")
 	}

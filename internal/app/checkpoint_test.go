@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -56,5 +57,43 @@ func TestCheckpointInspectReportsUnavailableLegacyState(t *testing.T) {
 	inspected := runCommand(t, []string{"task", "checkpoint", "inspect", "legacy-checkpoint-cli"})
 	if inspected.code != 0 || !strings.Contains(inspected.stdout, "available: false") || !strings.Contains(inspected.stdout, "state: unavailable") || !strings.Contains(inspected.stdout, "No acknowledged recovery checkpoint") {
 		t.Fatalf("checkpoint inspect = (%d, %q), want actionable unavailable state", inspected.code, inspected.stdout)
+	}
+}
+
+func TestCheckpointInspectFormats(t *testing.T) {
+	setupTaskCommandTest(t)
+	if result := runCommand(t, []string{"task", "create", "--task-id", "checkpoint-json", "--title", "JSON"}); result.code != 0 {
+		t.Fatalf("task create = (%d, %q)", result.code, result.stdout)
+	}
+	inspect := []string{"task", "checkpoint", "inspect", "checkpoint-json"}
+	missing := runCommand(t, append(inspect, "--format", "json"))
+	want := "{\"available\":false,\"state\":\"unavailable\",\"reason\":\"No acknowledged recovery checkpoint exists for task checkpoint-json\"}\n"
+	if missing.code != 0 || missing.stdout != want {
+		t.Fatalf("missing checkpoint json = (%d, %q), want %q", missing.code, missing.stdout, want)
+	}
+
+	action := `check "a, b": then | stop`
+	if result := runCommand(t, []string{"task", "checkpoint", "write", "checkpoint-json", "--idempotency-key", "k", "--expected-revision", "0", "--task-kind", "change", "--completion-contract", "done", "--next-action", action}); result.code != 0 {
+		t.Fatalf("checkpoint write = (%d, %q)", result.code, result.stdout)
+	}
+	var view checkpointDetailView
+	got := runCommand(t, []string{"task", "checkpoint", "inspect", "--format", "json", "checkpoint-json"})
+	if err := json.Unmarshal([]byte(got.stdout), &view); err != nil || got.code != 0 {
+		t.Fatalf("checkpoint json = (%d, %q): %v", got.code, got.stdout, err)
+	}
+	if !view.Available || view.Checkpoint == nil || view.Checkpoint.Revision != 1 || view.Checkpoint.NextAction != action {
+		t.Fatalf("checkpoint json = %q, want the acknowledged checkpoint", got.stdout)
+	}
+
+	if toon := runCommand(t, append(inspect, "--format", "toon")); toon.stdout != runCommand(t, inspect).stdout {
+		t.Fatalf("explicit toon = %q, want the default output", toon.stdout)
+	}
+	for _, extra := range [][]string{{"--format", "human"}, {"--format", "yaml"}, {"--format"}, {"second-task"}} {
+		if result := runCommand(t, append(inspect, extra...)); result.code != 2 || !strings.Contains(result.stdout, "category: usage") {
+			t.Fatalf("inspect %v = (%d, %q), want usage error", extra, result.code, result.stdout)
+		}
+	}
+	if help := runCommand(t, []string{"task", "checkpoint", "inspect", "--help"}); help.code != 0 || !strings.Contains(help.stdout, "--format <toon|json>") {
+		t.Fatalf("inspect help = (%d, %q), want --format listed", help.code, help.stdout)
 	}
 }
