@@ -111,7 +111,7 @@ func TestPtyThreadsOpenScrollReplyEsc(t *testing.T) {
 	pty.send("thanks")
 	pty.waitFrame(t, "message> thanks_")
 	pty.send("\r")
-	waitUntil(t, "thread reply delivered", 5*time.Second, func() bool { return len(sb.inbox(hashAddr)) == 1 })
+	waitUntil(t, "thread reply delivered", func() bool { return len(sb.inbox(hashAddr)) == 1 })
 	env, ok := operator.DecodeMsg(sb.inbox(hashAddr)[0].Text)
 	if !ok || env.Thread != "rel-42" || env.Text != "thanks" {
 		t.Fatalf("reply = %q", sb.inbox(hashAddr)[0].Text)
@@ -152,7 +152,7 @@ func TestPtyPickerStartsThreadAndKillSwitchMidConversation(t *testing.T) {
 	pty.send("\r")
 	pty.waitFrame(t, "new thread task:fresh")
 	pty.send("hello\r")
-	waitUntil(t, "new thread message", 5*time.Second, func() bool { return len(sb.inbox("task:fresh")) == 1 })
+	waitUntil(t, "new thread message", func() bool { return len(sb.inbox("task:fresh")) == 1 })
 	env, ok := operator.DecodeMsg(sb.inbox("task:fresh")[0].Text)
 	if !ok || env.Thread != "task:fresh" || env.Text != "hello" {
 		t.Fatalf("first message = %+v", env)
@@ -186,7 +186,7 @@ func TestTmuxThreadsEndToEnd(t *testing.T) {
 	tm.waitFor("reply in thread agent:two")
 	tm.literal("on it")
 	tm.keys("Enter")
-	waitUntil(t, "tmux thread reply", 5*time.Second, func() bool { return len(sb.inbox("agent:two")) == 1 })
+	waitUntil(t, "tmux thread reply", func() bool { return len(sb.inbox("agent:two")) == 1 })
 	env, ok := operator.DecodeMsg(sb.inbox("agent:two")[0].Text)
 	if !ok || env.Thread != "agent:two" || env.Text != "on it" {
 		t.Fatalf("reply = %+v", env)
@@ -203,7 +203,7 @@ func TestTmuxThreadsEndToEnd(t *testing.T) {
 	tm.waitFor("reply in thread agent:two")
 	tm.literal("found via picker")
 	tm.keys("Enter")
-	waitUntil(t, "tmux picker message", 5*time.Second, func() bool { return len(sb.inbox("agent:two")) == 2 })
+	waitUntil(t, "tmux picker message", func() bool { return len(sb.inbox("agent:two")) == 2 })
 	tm.waitFor("found via picker")
 	// A new message from the agent shows up in the open conversation on refresh.
 	sb.agentSend("agent:two", "seed-t2", "second plain reply")
@@ -211,10 +211,11 @@ func TestTmuxThreadsEndToEnd(t *testing.T) {
 	tm.keys("Escape")
 	tm.waitFor("Threads: 2")
 	tm.keys("Escape", "q")
-	waitUntil(t, "tui exit", 5*time.Second, func() bool {
+	waitUntil(t, "tui exit", func() bool {
 		out, err := tm.cmd("list-panes", "-t", "ops").CombinedOutput()
 		return err != nil || len(out) == 0
 	})
+
 }
 
 func writeFile(path string) error { return os.WriteFile(path, nil, 0o600) }

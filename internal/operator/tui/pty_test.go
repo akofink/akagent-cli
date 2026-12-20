@@ -17,7 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ptyPatience bounds a wait for the real program to draw or exit. A wait ends
+// ptyPatience bounds a wait for the real program to draw, act, or exit. A wait ends
 // as soon as its condition holds, so this is only how long a hang takes to
 // fail, and it has to outlast a machine running other race suites.
 const ptyPatience = time.Minute
@@ -152,16 +152,17 @@ func TestPtyKeystrokesResizeAndQuit(t *testing.T) {
 	pty.send("\r")
 	pty.waitFrame(t, "press the option key or its digit")
 	pty.send("b")
-	waitUntil(t, "poll answer through the pty", 5*time.Second, func() bool { return sb.answerFor("agent:two", ids["region"]) != "" })
+	waitUntil(t, "poll answer through the pty", func() bool { return sb.answerFor("agent:two", ids["region"]) != "" })
 	if ans := sb.answerFor("agent:two", ids["region"]); !strings.Contains(ans, `"choice":"b"`) {
 		t.Fatalf("answer = %s", ans)
 	}
 
 	pty.send("q")
 	waitExit(t, cmd)
-	waitUntil(t, "restore sequence after quit", 5*time.Second, func() bool {
+	waitUntil(t, "restore sequence after quit", func() bool {
 		return bytes.Contains(pty.raw(), []byte("\x1b[?25h\x1b[?1049l"))
 	})
+
 	pty.assertCooked(t)
 	if before != nil && pty.termios().Lflag != before.Lflag {
 		t.Fatalf("lflag %#x != original %#x", pty.termios().Lflag, before.Lflag)
@@ -176,9 +177,10 @@ func TestPtyCtrlCRestoresTerminal(t *testing.T) {
 	pty.waitFrame(t, "open 5")
 	pty.send("\x03")
 	waitExit(t, cmd)
-	waitUntil(t, "restore sequence after Ctrl-C", 5*time.Second, func() bool {
+	waitUntil(t, "restore sequence after Ctrl-C", func() bool {
 		return bytes.Contains(pty.raw(), []byte("\x1b[?25h\x1b[?1049l"))
 	})
+
 	pty.assertCooked(t)
 }
 
@@ -227,12 +229,13 @@ func TestPtyPanicRestoresTerminal(t *testing.T) {
 		if r != "boom" {
 			t.Fatalf("panic = %v", r)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(ptyPatience):
 		t.Fatal("Run did not panic")
 	}
-	waitUntil(t, "restore sequence after panic", 5*time.Second, func() bool {
+	waitUntil(t, "restore sequence after panic", func() bool {
 		return bytes.Contains(pty.raw(), []byte("\x1b[?25h\x1b[?1049l"))
 	})
+
 	pty.assertCooked(t)
 }
 
@@ -252,7 +255,7 @@ func TestPtyComposeMessageAndDismiss(t *testing.T) {
 	pty.waitFrame(t, "message> hello from pty_")
 	pty.send("\r")
 	pty.waitFrame(t, "sent to agent:two")
-	waitUntil(t, "pty message delivered", 5*time.Second, func() bool { return len(sb.inbox("agent:two")) == 1 })
+	waitUntil(t, "pty message delivered", func() bool { return len(sb.inbox("agent:two")) == 1 })
 	if got := sb.inbox("agent:two")[0]; got.Text != "hello from pty" || got.ReplyTo != ids["region"] || !strings.HasPrefix(got.ID, "op-") {
 		t.Fatalf("message = %+v", got)
 	}
@@ -270,7 +273,7 @@ func TestPtyComposeMessageAndDismiss(t *testing.T) {
 
 	// x dismisses the selected non-blocking ask and tells the asker.
 	pty.send("x")
-	waitUntil(t, "dismissal", 5*time.Second, func() bool { return sb.askAcked(ids["region"]) })
+	waitUntil(t, "dismissal", func() bool { return sb.askAcked(ids["region"]) })
 	if sb.answerFor("agent:two", ids["region"]) != "" {
 		t.Fatal("dismiss is not an answer")
 	}
@@ -351,7 +354,7 @@ func TestPtyOfflineStoreKeepsDraft(t *testing.T) {
 	_ = os.Rename(backup, msgs)
 	pty.send("\r")
 	pty.waitFrame(t, "sent to agent:one")
-	waitUntil(t, "delivered after recovery", 5*time.Second, func() bool { return len(sb.inbox("agent:one")) == 1 })
+	waitUntil(t, "delivered after recovery", func() bool { return len(sb.inbox("agent:one")) == 1 })
 	pty.send("q")
 	waitExit(t, cmd)
 }

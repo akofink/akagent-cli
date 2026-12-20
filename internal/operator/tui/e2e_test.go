@@ -176,9 +176,9 @@ func (s *sandbox) startListener(inbox string) (*bytes.Buffer, func()) {
 	}
 }
 
-func waitUntil(t *testing.T, what string, timeout time.Duration, cond func() bool) {
+func waitUntil(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
+	deadline := time.Now().Add(ptyPatience)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return
@@ -246,7 +246,7 @@ func (tm *tmuxSession) screen() string {
 func (tm *tmuxSession) waitFor(substr string) string {
 	tm.t.Helper()
 	var screen string
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(ptyPatience)
 	for time.Now().Before(deadline) {
 		if screen = tm.screen(); strings.Contains(screen, substr) {
 			return screen
@@ -285,7 +285,7 @@ func TestTmuxEndToEnd(t *testing.T) {
 		t.Fatal("answered before Enter")
 	}
 	tm.keys("Enter")
-	waitUntil(t, "approval answer", 5*time.Second, func() bool { return sb.answerFor("agent:one", ids["merge"]) != "" })
+	waitUntil(t, "approval answer", func() bool { return sb.answerFor("agent:one", ids["merge"]) != "" })
 	if ans := sb.answerFor("agent:one", ids["merge"]); !strings.Contains(ans, `"choice":"n"`) || !strings.Contains(ans, `"ask":"`+ids["merge"]+`"`) {
 		t.Fatalf("answer = %s", ans)
 	}
@@ -298,11 +298,11 @@ func TestTmuxEndToEnd(t *testing.T) {
 	// Poll: one key. Text: i, type, Enter. fyi: A.
 	tm.waitFor("Which region?")
 	tm.keys("2")
-	waitUntil(t, "poll answer", 5*time.Second, func() bool { return sb.answerFor("agent:two", ids["region"]) != "" })
+	waitUntil(t, "poll answer", func() bool { return sb.answerFor("agent:two", ids["region"]) != "" })
 	tm.keys("i")
 	tm.literal("orion")
 	tm.keys("Enter")
-	waitUntil(t, "text answer", 5*time.Second, func() bool { return sb.answerFor("agent:three", ids["name"]) != "" })
+	waitUntil(t, "text answer", func() bool { return sb.answerFor("agent:three", ids["name"]) != "" })
 	if ans := sb.answerFor("agent:three", ids["name"]); !strings.Contains(ans, "orion") {
 		t.Fatalf("text answer = %s", ans)
 	}
@@ -319,14 +319,15 @@ func TestTmuxEndToEnd(t *testing.T) {
 	tm.waitFor("A ack fyi")
 
 	tm.keys("j", "A")
-	waitUntil(t, "fyi ack", 5*time.Second, func() bool { return !strings.Contains(sb.stillOpen(), "build finished") })
+	waitUntil(t, "fyi ack", func() bool { return !strings.Contains(sb.stillOpen(), "build finished") })
 
 	// Quit restores the normal screen.
 	tm.keys("q")
-	waitUntil(t, "tui exit", 5*time.Second, func() bool {
+	waitUntil(t, "tui exit", func() bool {
 		out, err := tm.cmd("list-panes", "-t", "ops").CombinedOutput()
 		return err != nil || len(out) == 0
 	})
+
 }
 
 func TestTmuxEnvKillSwitchAtStart(t *testing.T) {
@@ -390,7 +391,7 @@ func TestTmuxMessageAndDismissRoundTrip(t *testing.T) {
 	tm.literal("hold the canary")
 	tm.keys("Enter")
 	tm.waitFor("sent to agent:two")
-	waitUntil(t, "op message in agent:two inbox", 5*time.Second, func() bool { return len(sb.inbox("agent:two")) == 1 })
+	waitUntil(t, "op message in agent:two inbox", func() bool { return len(sb.inbox("agent:two")) == 1 })
 	msg := sb.inbox("agent:two")[0]
 	if !strings.HasPrefix(msg.ID, "op-") || msg.From != opAddr || msg.To != "agent:two" || msg.Text != "hold the canary" || msg.ReplyTo != ids["region"] {
 		t.Fatalf("message = %+v", msg)
@@ -415,7 +416,7 @@ func TestTmuxMessageAndDismissRoundTrip(t *testing.T) {
 	// Nobody listens on task:throwaway: the send needs an explicit confirm.
 	tm.waitFor("nobody is listening; it will not be read")
 	tm.keys("Enter")
-	waitUntil(t, "typed address message", 5*time.Second, func() bool { return len(sb.inbox("task:throwaway")) == 1 })
+	waitUntil(t, "typed address message", func() bool { return len(sb.inbox("task:throwaway")) == 1 })
 	if got := sb.inbox("task:throwaway")[0]; got.ReplyTo != "" || got.Text != `akagent.msg/v1 {"thread":"task:throwaway","task":"throwaway","text":"status please"}` || got.From != opAddr {
 		t.Fatalf("typed message = %+v", got)
 	}
@@ -424,7 +425,7 @@ func TestTmuxMessageAndDismissRoundTrip(t *testing.T) {
 	tm.keys("Escape")
 	// x dismisses the selected non-blocking ask with one key and the asker is told.
 	tm.keys("x")
-	waitUntil(t, "dismiss reply", 5*time.Second, func() bool { return sb.askAcked(ids["region"]) })
+	waitUntil(t, "dismiss reply", func() bool { return sb.askAcked(ids["region"]) })
 	var dis inboxMessage
 	for _, m := range sb.inbox("agent:two") {
 		if m.ID == "dis-"+ids["region"] {
@@ -445,7 +446,7 @@ func TestTmuxMessageAndDismissRoundTrip(t *testing.T) {
 		t.Fatal("blocking ask closed before Enter")
 	}
 	tm.keys("Enter")
-	waitUntil(t, "blocking dismissal", 5*time.Second, func() bool { return sb.askAcked(ids["merge"]) })
+	waitUntil(t, "blocking dismissal", func() bool { return sb.askAcked(ids["merge"]) })
 	tm.keys("q")
 }
 

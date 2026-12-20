@@ -138,10 +138,10 @@ func TestRenderingIsBounded(t *testing.T) {
 		strings.Repeat("**a ", maxCardFileBytes/4),
 		strings.Repeat("- a\n  ", maxCardFileBytes/6),
 	} {
-		start := time.Now()
+		start, startCPU := time.Now(), cpuTime()
 		renderText(src)
-		if took := time.Since(start); took > 20*time.Second {
-			t.Fatalf("rendering %.20q… took %v", src, took)
+		if used, took := cpuTime()-startCPU, time.Since(start); used > 20*time.Second || took > 3*time.Minute {
+			t.Fatalf("rendering %.20q… used %v CPU in %v", src, used, took)
 		}
 	}
 }
@@ -339,10 +339,10 @@ func TestACardCannotBeSlowOrHuge(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			card := f.snapshot("s1", tc.src, map[string]string{"a.svg": figureSVG + strings.Repeat(" ", 8<<10)})
-			start := time.Now()
+			start, startCPU := time.Now(), cpuTime()
 			drawn := drawCard(filepath.Join(f.root, "card-snapshots"), item(card))
-			if took := time.Since(start); took > 6*time.Second {
-				t.Errorf("drawing took %v", took)
+			if used, took := cpuTime()-startCPU, time.Since(start); used > 6*time.Second || took > 3*time.Minute {
+				t.Errorf("drawing used %v CPU in %v", used, took)
 			}
 			if len(drawn.HTML) > 6<<20 {
 				t.Errorf("%d bytes of card became %d bytes of HTML", len(tc.src), len(drawn.HTML))

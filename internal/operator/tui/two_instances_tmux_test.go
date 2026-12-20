@@ -38,10 +38,11 @@ func TestTmuxTwoInstancesWithdrawAndAnswer(t *testing.T) {
 	}
 	for name, tm := range map[string]*tmuxSession{"A": a, "B": b} {
 		var screen string
-		waitUntil(t, name+" drops the withdrawn ask", 10*time.Second, func() bool {
+		waitUntil(t, name+" drops the withdrawn ask", func() bool {
 			screen = tm.screen()
 			return !strings.Contains(screen, "Merge PR 123?") && strings.Contains(screen, "withdrawn 1")
 		})
+
 		noErrorText(t, name, screen)
 		mustContain(t, screen, "open 4")
 	}
@@ -56,19 +57,20 @@ func TestTmuxTwoInstancesWithdrawAndAnswer(t *testing.T) {
 	a.keys("T", "Enter")
 	a.waitFor("withdrawn by agent:one: the PR was closed")
 	a.keys("Escape", "Escape")
-	waitUntil(t, "withdrawn count clears once viewed", 10*time.Second, func() bool {
+	waitUntil(t, "withdrawn count clears once viewed", func() bool {
 		return !strings.Contains(a.screen(), "withdrawn 1") && !strings.Contains(b.screen(), "withdrawn 1")
 	})
 
 	// 2. An answer made in A removes the item from B.
 	a.waitFor("Which region?")
 	a.keys("2")
-	waitUntil(t, "poll answered", 5*time.Second, func() bool { return sb.answerFor("agent:two", ids["region"]) != "" })
+	waitUntil(t, "poll answered", func() bool { return sb.answerFor("agent:two", ids["region"]) != "" })
 	var screen string
-	waitUntil(t, "B drops the answered ask", 10*time.Second, func() bool {
+	waitUntil(t, "B drops the answered ask", func() bool {
 		screen = b.screen()
 		return !strings.Contains(screen, "Which region?")
 	})
+
 	noErrorText(t, "B", screen)
 
 	b.keys("q")
@@ -122,10 +124,11 @@ func TestTmuxConcurrentIndexWritersLoseAndDuplicateNothing(t *testing.T) {
 		t.Error(f)
 	}
 	// Let both views and one CLI refresh drain everything.
-	waitUntil(t, "all asks closed", 15*time.Second, func() bool {
+	waitUntil(t, "all asks closed", func() bool {
 		out := sb.mustRun("operator", "list", "--format", "json")
 		return strings.Contains(out, `"open":0`)
 	})
+
 	time.Sleep(2500 * time.Millisecond)
 
 	data, err := os.ReadFile(filepath.Join(sb.stateRoot(), "operator-threads.jsonl"))

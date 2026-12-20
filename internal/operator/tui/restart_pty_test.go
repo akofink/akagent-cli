@@ -60,7 +60,7 @@ func TestPtyRestartReexecsTheUpdatedBinary(t *testing.T) {
 	// The terminal is restored before the exec, then the new process enters the
 	// alternate screen and draws. Only what follows that is its frame: until its
 	// first draw, the last frame on the terminal is still the old process's.
-	waitUntil(t, "re-exec into the new build", ptyPatience, func() bool {
+	waitUntil(t, "re-exec into the new build", func() bool {
 		raw := pty.raw()[before:]
 		left := bytes.Index(raw, []byte("\x1b[?1049l"))
 		if left < 0 {
@@ -73,6 +73,7 @@ func TestPtyRestartReexecsTheUpdatedBinary(t *testing.T) {
 		frame = lastFrame(raw[left+entered:])
 		return strings.Contains(frame, "m message")
 	})
+
 	if strings.Contains(frame, "UPDATED") {
 		t.Fatalf("the restarted view must not show the notice:\n%s", frame)
 	}
