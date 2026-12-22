@@ -14,16 +14,16 @@ const checkpointInspectUsage = "Usage: akagent task checkpoint inspect <task-id>
 
 func taskCheckpointCommand(args []string, stdout io.Writer, manager *lifecycle.Manager) int {
 	if len(args) == 0 {
-		return writeError(stdout, "usage", "Usage: akagent task checkpoint <write|inspect> <task-id> ...", false, "Inspect a task checkpoint or write the next acknowledged revision")
+		return writeError(stdout, "usage", taskCheckpointSynopsis, false, "Inspect a task checkpoint or write the next acknowledged revision")
 	}
 	switch args[0] {
 	case "write":
 		if len(args) < 2 {
-			return writeError(stdout, "usage", "Usage: akagent task checkpoint write <task-id> --idempotency-key <key> --expected-revision <revision> --task-kind <kind> --completion-contract <contract> --next-action <action> [--context <purpose=reference>] [--resource-reference <id>] [--session-reference <execution-id=tool:session-id>] [--previous-attempt-reference <reference>] [--verification-scope <scope>] [--verification-revision <revision>] [--verification-result <result>] [--verification-time <RFC3339>] [--uncertain-operation <key=operation>]", false, "Use a new idempotency key and the last acknowledged revision")
+			return writeError(stdout, "usage", taskCheckpointWriteSynopsis, false, "Use a new idempotency key and the last acknowledged revision")
 		}
 		request, ok := parseCheckpointWrite(args[2:])
 		if !ok {
-			return writeError(stdout, "usage", "Usage: akagent task checkpoint write <task-id> --idempotency-key <key> --expected-revision <revision> --task-kind <kind> --completion-contract <contract> --next-action <action> [--context <purpose=reference>] [--resource-reference <id>] [--session-reference <execution-id=tool:session-id>] [--previous-attempt-reference <reference>] [--verification-scope <scope>] [--verification-revision <revision>] [--verification-result <result>] [--verification-time <RFC3339>] [--uncertain-operation <key=operation>]", false, "Provide bounded, non-secret checkpoint fields")
+			return writeError(stdout, "usage", taskCheckpointWriteSynopsis, false, "Provide bounded, non-secret checkpoint fields")
 		}
 		checkpoint, err := manager.WriteCheckpoint(args[1], request)
 		if err != nil {
@@ -31,9 +31,6 @@ func taskCheckpointCommand(args []string, stdout io.Writer, manager *lifecycle.M
 		}
 		return write(stdout, checkpointDetailView{Available: true, State: "acknowledged", Checkpoint: viewCheckpoint(&checkpoint)})
 	case "inspect":
-		if len(args) == 2 && args[1] == "--help" {
-			return write(stdout, helpView{Usage: checkpointInspectUsage, Commands: []string{"akagent task checkpoint inspect <task-id>", "akagent task checkpoint inspect <task-id> --format json"}})
-		}
 		taskID, format, ok := parseTaskInspect(args[1:])
 		if !ok || format == outputFormatHuman {
 			return writeError(stdout, "usage", checkpointInspectUsage, false, "Provide a task ID, and add `--format json` for JSON")
@@ -48,7 +45,7 @@ func taskCheckpointCommand(args []string, stdout io.Writer, manager *lifecycle.M
 		}
 		return write(stdout, view)
 	default:
-		return writeError(stdout, "usage", "Usage: akagent task checkpoint <write|inspect> <task-id> ...", false, "Inspect a task checkpoint or write the next acknowledged revision")
+		return writeError(stdout, "usage", taskCheckpointSynopsis, false, "Inspect a task checkpoint or write the next acknowledged revision")
 	}
 }
 

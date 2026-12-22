@@ -38,6 +38,8 @@ func taskCommand(args []string, stdout io.Writer) int {
 		return writeError(stdout, "usage", "Usage: akagent "+taskCommandUsage(), false, "Run `akagent task list`")
 	}
 	switch args[0] {
+	case "show":
+		return writeError(stdout, "usage", "Usage: akagent "+taskCommandUsage(), false, "To read one task, run `akagent task inspect <task-id>`")
 	case "record":
 		return removedCommandError(stdout, "task record", "Use the normal task, resource, execution, and repository record commands")
 	case "credential", "deploy", "launch", "start", "attach", "stop", "clean":
@@ -80,7 +82,7 @@ func taskCommand(args []string, stdout io.Writer) int {
 	case "create":
 		request, ok := parseCreate(args[1:])
 		if !ok {
-			return writeError(stdout, "usage", "Usage: akagent task create --title <title> [--task-id <id>] [--repository <name>] [--branch <branch>] [--base <revision>] [--worktree <path>] [--parent <id>] [--needs <id>]... [--found-from <id>] [--require <credential>] [--optional <credential>] [--metadata <key=value>]...", false, "Create the task, then add resources with `akagent task resource create`")
+			return writeError(stdout, "usage", taskCreateSynopsis, false, "Create the task, then add resources with `akagent task resource create`")
 		}
 		if request.ID == "" {
 			id, idErr := uuid.NewV7()
@@ -97,7 +99,7 @@ func taskCommand(args []string, stdout io.Writer) int {
 	case "update":
 		metadata, ok := parseTaskUpdate(args[1:])
 		if !ok {
-			return writeError(stdout, "usage", "Usage: akagent task update <task-id> --metadata <key=value> [--metadata <key=value>]...", false, "Record non-secret caller facts on the task")
+			return writeError(stdout, "usage", taskUpdateSynopsis, false, "Record non-secret caller facts on the task")
 		}
 		manifest, err := manager.UpdateTaskMetadata(args[1], metadata)
 		if err != nil {
@@ -106,11 +108,11 @@ func taskCommand(args []string, stdout io.Writer) int {
 		return write(stdout, taskDetailView{Task: view(args[1], manifest)})
 	case "disposition":
 		if len(args) < 4 {
-			return writeError(stdout, "usage", "Usage: akagent task disposition <task-id> <in-flight|deferred|terminal> --reason <reason> [--expected-revision <revision>]", false, "Set record-only work disposition without changing process or Git state")
+			return writeError(stdout, "usage", taskDispositionSynopsis, false, "Set record-only work disposition without changing process or Git state")
 		}
 		disposition, reason, expectedRevision, ok := parseDisposition(args[2:])
 		if !ok {
-			return writeError(stdout, "usage", "Usage: akagent task disposition <task-id> <in-flight|deferred|terminal> --reason <reason> [--expected-revision <revision>]", false, "Set a valid disposition and reason; use the current revision for a guarded transition")
+			return writeError(stdout, "usage", taskDispositionSynopsis, false, "Set a valid disposition and reason; use the current revision for a guarded transition")
 		}
 		manifest, err := manager.SetDisposition(args[1], disposition, reason, expectedRevision)
 		if err != nil {
@@ -194,7 +196,7 @@ func taskCommand(args []string, stdout io.Writer) int {
 		}
 	case "events":
 		if len(args) != 2 {
-			return writeError(stdout, "usage", "Usage: akagent task events <task-id>", false, "Run `akagent task inspect <task-id>` to verify the task ID")
+			return writeError(stdout, "usage", taskEventsSynopsis, false, "`akagent task events` takes only a task ID and has no flags; find the ID with `akagent task list`")
 		}
 		events, err := state.ReadEvents(args[1])
 		if err != nil {
@@ -212,7 +214,7 @@ func taskCommand(args []string, stdout io.Writer) int {
 	case "inspect":
 		argument, format, ok := parseTaskInspect(args[1:])
 		if !ok {
-			return writeError(stdout, "usage", "Usage: akagent task inspect <task-id|keyword> [--format <toon|human|json>]", false, "Run `akagent task list [keyword]`, add `--format human` for terminal output, or add `--format json` for JSON")
+			return writeError(stdout, "usage", taskInspectSynopsis, false, "Run `akagent task list [keyword]`, add `--format human` for terminal output, or add `--format json` for JSON")
 		}
 		taskID, err := resolveTaskID(state, manager, argument)
 		if err != nil {
@@ -236,7 +238,7 @@ func taskCommand(args []string, stdout io.Writer) int {
 		}
 	case "publish":
 		if len(args) < 4 {
-			return writeError(stdout, "usage", "Usage: akagent task publish <task-id> --condition <condition> [--reason <reason>] [--activity <activity>]", false, "Publish active, waiting, blocked, failed, or none")
+			return writeError(stdout, "usage", taskPublishSynopsis, false, "Publish active, waiting, blocked, failed, or none")
 		}
 		condition, reason, activity, ok := parsePublish(args[2:])
 		if !ok {
@@ -249,7 +251,7 @@ func taskCommand(args []string, stdout io.Writer) int {
 		return write(stdout, taskDetailView{Task: view(args[1], manifest)})
 	case "finish":
 		if len(args) != 4 || (args[2] != "succeeded" && args[2] != "failed") {
-			return writeError(stdout, "usage", "Usage: akagent task finish <task-id> <succeeded|failed> <result>", false, "Record a concise task outcome")
+			return writeError(stdout, "usage", taskFinishSynopsis, false, "Record a concise task outcome")
 		}
 		manifest, err := manager.FinishRecord(args[1], args[2], args[3])
 		if err != nil {
@@ -258,7 +260,7 @@ func taskCommand(args []string, stdout io.Writer) int {
 		return write(stdout, taskDetailView{Task: view(args[1], manifest), Warning: finishWarning(manager, args[1], manifest), Cleanup: closeTaskCleanup(state, manager, args[1])})
 	case "archive":
 		if len(args) != 2 {
-			return writeError(stdout, "usage", "Usage: akagent task archive <task-id>", false, "Run `akagent task list`")
+			return writeError(stdout, "usage", taskArchiveSynopsis, false, "Run `akagent task list`")
 		}
 		if err := refuseArchiveOverOwnExecution(manager, args[1]); err != nil {
 			return lifecycleError(stdout, err)
@@ -617,7 +619,7 @@ func taskUsage(stdout io.Writer) int {
 }
 
 func taskListUsage(stdout io.Writer) int {
-	return writeError(stdout, "usage", "Usage: akagent task list [keyword] [--all] [--view <in-flight|attention|maintenance|deferred|history>] [--repository <name>] [--worktree <path>] [--format <toon|human|json>]", false, "Use a bounded inventory view; `--all` retains the historical compatibility view")
+	return writeError(stdout, "usage", taskListSynopsis, false, "Use a bounded inventory view; `--all` retains the historical compatibility view")
 }
 
 func validTaskListView(view string) bool {

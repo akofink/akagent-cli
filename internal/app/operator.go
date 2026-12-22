@@ -185,13 +185,6 @@ type operatorAckView struct {
 }
 
 func operatorCommand(args []string, stdout io.Writer) int {
-	if len(args) == 1 && args[0] == "--help" {
-		return write(stdout, helpView{Usage: operatorUsage, Commands: []string{
-			"operator ask --help", "operator withdraw --help", "operator listeners --help", "operator list --help", "operator answer --help", "operator dismiss --help", "operator web --help", "operator send --help", "operator ack-fyi --help", "operator threads --help", "operator thread --help", "operator status --help",
-			"Bare `operator` on a terminal opens the interactive view; --once, --format, or a pipe prints the list (see docs/operator.md)",
-			"Kill switch: set AKAGENT_OPERATOR=off or create <state-root>/operator.disabled; `operator status` explains the state",
-		}})
-	}
 	sub := "list"
 	rest := args
 	if len(args) > 0 && !strings.HasPrefix(args[0], "--") {
@@ -207,13 +200,7 @@ func operatorCommand(args []string, stdout io.Writer) int {
 	}
 	// The kill switch is evaluated before any flag parsing or store access.
 	if state := operator.CheckSwitch(); !state.Enabled {
-		if len(rest) == 1 && rest[0] == "--help" {
-			return operatorSubHelp(sub, stdout)
-		}
 		return writeError(stdout, "disabled", "The operator inbox is disabled: "+state.Reason, false, disabledRecovery)
-	}
-	if len(rest) == 1 && rest[0] == "--help" {
-		return operatorSubHelp(sub, stdout)
 	}
 	switch sub {
 	case "ask":
@@ -251,28 +238,7 @@ func knownOperatorSub(sub string) bool {
 	return false
 }
 
-func operatorSubHelp(sub string, stdout io.Writer) int {
-	usage := map[string]string{"ask": operatorAskUsage, "withdraw": operatorWithdrawUsage, "listeners": operatorListenersUsage, "list": operatorListUsage, "answer": operatorAnswerUsage, "dismiss": operatorDismissUsage, "web": operatorWebUsage, "send": operatorSendUsage, "ack-fyi": operatorAckUsage, "threads": operatorThreadsUsage, "thread": operatorThreadUsage}[sub]
-	examples := map[string][]string{
-		"withdraw":  {"akagent operator withdraw ask-agent-one-pr123-merge --from agent:one --reason \"the blocker is gone\""},
-		"listeners": {"akagent operator listeners --format json"},
-		"ask":       {"akagent operator ask --from agent:one --type confirm --title \"Merge PR 123?\" --blocking --recommended n --dedupe pr123-merge"},
-		"list":      {"akagent operator list --format json"},
-		"answer":    {"akagent operator answer ask-agent-one-pr123-merge --choice y --note \"go\""},
-		"dismiss":   {"akagent operator dismiss ask-agent-one-pr123-merge --note \"no longer needed\""},
-		"web":       {"akagent operator web", "akagent operator web --no-open --idle 2h", "akagent operator web --card ask-agent-one-pr123-merge"},
-		"send":      {"akagent operator send --to <address from `akagent operator listeners`> --text \"hello\"", "akagent operator send --to task:my-task --text \"please pause and report status\"", "akagent operator send --to task:my-task --thread t-1 --text \"continue the thread\""},
-		"ack-fyi":   {"akagent operator ack-fyi --sender agent:one"},
-		"threads":   {"akagent operator threads --format json"},
-		"thread":    {"akagent operator thread \"Build pipeline\" --limit 20"},
-	}[sub]
-	return write(stdout, helpView{Usage: usage, Commands: examples})
-}
-
 func operatorStatusCommand(args []string, stdout io.Writer) int {
-	if len(args) == 1 && args[0] == "--help" {
-		return write(stdout, helpView{Usage: operatorStatusUsage, Commands: []string{"akagent operator status", "akagent operator status --since 7d"}})
-	}
 	flags, ok := parseOperatorFlags(args, newSpec(0, []string{"--since"}, nil, nil))
 	if !ok {
 		return writeError(stdout, "usage", operatorStatusUsage, false, "Use only --since and --format")

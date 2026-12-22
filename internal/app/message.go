@@ -72,9 +72,6 @@ type messageAckResult struct {
 }
 
 func messageCommand(args []string, stdout io.Writer) int {
-	if len(args) == 1 && args[0] == "--help" {
-		return write(stdout, helpView{Usage: "akagent message <send|listen|read|ack>", Commands: []string{"message send --help", "message listen --help", "message read --help", "message ack --help"}})
-	}
 	if len(args) == 0 {
 		return messageUsageError(stdout)
 	}
@@ -93,13 +90,10 @@ func messageCommand(args []string, stdout io.Writer) int {
 }
 
 func messageUsageError(stdout io.Writer) int {
-	return writeError(stdout, "usage", "Usage: akagent message <send|listen|read|ack>", false, "Run `akagent --help` for message commands")
+	return writeError(stdout, "usage", messageSynopsis, false, "Run `akagent --help` for message commands")
 }
 
 func messageSend(args []string, stdout io.Writer) int {
-	if len(args) == 1 && args[0] == "--help" {
-		return write(stdout, helpView{Usage: messageSendUsage, Commands: []string{"akagent message send --to task:reviewer --from task:author --id stable-id --text \"Please review\"", "akagent message send --to inbox:ops --from agent:one --id stable-id --reply-to message-id --text \"Following up\""}})
-	}
 	values, format, ok := parseMessageFlags(args, map[string]bool{"--to": true, "--from": true, "--text": true, "--id": true, "--reply-to": true, "--artifact": true, "--format": true})
 	if !ok || firstArg(args) != "" || values["--to"] == "" || values["--from"] == "" || values["--text"] == "" || values["--id"] == "" {
 		return writeError(stdout, "usage", messageSendUsage, false, "Provide --to, --from, --text, and a retry-stable --id")
@@ -131,9 +125,6 @@ const (
 var messageListenScanHook func()
 
 func messageListen(args []string, stdout io.Writer) int {
-	if len(args) == 1 && args[0] == "--help" {
-		return write(stdout, helpView{Usage: messageListenUsage, Commands: []string{"akagent message listen --inbox task:reviewer", "akagent message listen --inbox inbox:ops --limit 50 --wait 30s --format json"}})
-	}
 	values, format, ok := parseMessageFlags(args, map[string]bool{"--inbox": true, "--limit": true, "--wait": true, "--format": true})
 	if !ok || firstArg(args) != "" || values["--inbox"] == "" {
 		return writeError(stdout, "usage", messageListenUsage, false, "Provide --inbox and optional bounded --limit/--wait")
@@ -191,9 +182,6 @@ func messageListen(args []string, stdout io.Writer) int {
 }
 
 func messageRead(args []string, stdout io.Writer) int {
-	if len(args) == 1 && args[0] == "--help" {
-		return write(stdout, helpView{Usage: messageReadUsage, Commands: []string{"akagent message read <message-id> --inbox task:reviewer", "akagent message read <message-id> --inbox inbox:ops --format json"}})
-	}
 	id, rest := popFirstArg(args)
 	values, format, ok := parseMessageFlags(rest, map[string]bool{"--inbox": true, "--format": true})
 	if !ok || id == "" || values["--inbox"] == "" {
@@ -211,9 +199,6 @@ func messageRead(args []string, stdout io.Writer) int {
 }
 
 func messageAck(args []string, stdout io.Writer) int {
-	if len(args) == 1 && args[0] == "--help" {
-		return write(stdout, helpView{Usage: messageAckUsage, Commands: []string{"akagent message ack <message-id> --inbox task:reviewer --by task:agent", "akagent message ack <message-id> --inbox inbox:ops --by worker:one --format json"}})
-	}
 	id, rest := popFirstArg(args)
 	values, format, ok := parseMessageFlags(rest, map[string]bool{"--inbox": true, "--by": true, "--format": true})
 	if !ok || id == "" || values["--inbox"] == "" || values["--by"] == "" {

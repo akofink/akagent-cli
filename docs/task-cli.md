@@ -12,6 +12,8 @@ Stdout uses TOON for data and structured errors. `task list` and `task inspect` 
 
 ## Public commands
 
+Every command and subcommand answers `--help` and `-h` with its usage on stdout and exit 0, without reading or changing state. A help flag anywhere before `--` prints help instead of running the command, even where it follows a flag that takes a value; arguments after `--` belong to the command line being recorded.
+
 ```text
 akagent id generate
 akagent repository <register|list|inspect|update|unregister>

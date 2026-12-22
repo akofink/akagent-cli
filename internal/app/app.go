@@ -53,46 +53,8 @@ func Run(args []string, stdout io.Writer) int {
 	if len(args) == 0 {
 		return write(stdout, home())
 	}
-	if len(args) == 1 && args[0] == "--help" {
-		return write(stdout, helpView{
-			Usage: "akagent <command>",
-			Commands: []string{
-				"id generate",
-				"repository register <name> <path> [--policy <worktree|direct>] [--worktree-root <absolute-path>]",
-				"repository update <name> [--path <path>] [--policy <worktree|direct>] [--worktree-root <absolute-path>]",
-				"repository <list|inspect|unregister>",
-				taskCommandUsage(),
-				"task check <task-id|keyword|--all> [--offline] [--format <toon|json>]",
-				"task stalled [--idle <duration>] [--format <toon|json>]",
-				"task checkpoint <write|inspect> <task-id> ...",
-				"task disposition <task-id> <in-flight|deferred|terminal> --reason <reason> [--expected-revision <revision>]",
-				"task list [keyword] [--view <in-flight|attention|maintenance|deferred|history>] [--all] [--format <toon|human|json>]",
-				"task update <task-id> --metadata <key=value>...",
-				"task cleanup add <task-id> (--pid <pid> | -- <command> [argument]...)",
-				"task cleanup list <task-id>",
-				"task cleanup run <task-id>",
-				"task events <task-id>",
-				"message send --to <recipient> --from <sender> --text <message> --id <message-id> [--reply-to <message-id>] [--artifact <reference>] [--format <toon|json>]",
-				"message listen --inbox <recipient> [--limit <1..100>] [--wait <0..5m>] [--format <toon|json>]",
-				"message read <message-id> --inbox <recipient> [--format <toon|json>]",
-				"message ack <message-id> --inbox <recipient> --by <stable-address> [--format <toon|json>]",
-				"operator <ask|list|answer|ack-fyi|status> ... (see `akagent operator --help`; AKAGENT_OPERATOR=off disables it)",
-				"task external create <task-id> --title <title> --caller-id <id> --operation-id <id>",
-				"task external finish <task-id> --caller-id <id> --operation-id <id> --expected-revision <revision> --contract <name> --result <result>",
-				"task external resource create <task-id> --resource-id <id> --repository <name> --branch <branch> --base <revision> --head <revision> --worktree <absolute-path> --caller-id <id> --operation-id <id>",
-				"task external resource archive <task-id> <resource-id> --caller-id <id> --operation-id <id> --expected-revision <revision>",
-				"task external execution create <task-id> --execution-id <id> --resource <resource-id> --caller-id <id> --operation-id <id>",
-				"task external execution archive <task-id> <execution-id> --caller-id <id> --operation-id <id> --expected-revision <revision>",
-				"task external archive <task-id> --caller-id <id> --operation-id <id> --expected-revision <revision>",
-				"task execution observe <task-id> <execution-id> --caller-id <id> --operation-id <id> --expected-revision <revision> --source <source> --observed-at <RFC3339> --host-id <id> --boot-id <id> [--process-state <state>] [--result <result>] [--detail <text>]",
-				"task execution finish <task-id> <execution-id> --caller-id <id> --operation-id <id> --expected-revision <revision> --contract <name> --result <result>",
-				"task execution handoff <task-id> <predecessor-id> --successor-execution <id> --operation-id <id> --expected-revision <revision> --takeover-verified --predecessor-closed",
-				"task execution session add <task-id> <execution-id> --tool <tool> --session-id <id> [--reference-path <path>]",
-				"task execution evidence <list|inspect> <task-id> <execution-id> [<capture-id>]",
-				"update [--source <path>]",
-				"worker inspect",
-			},
-		})
+	if code, handled := helpCommand(args, stdout); handled {
+		return code
 	}
 
 	switch args[0] {
@@ -126,7 +88,7 @@ func Run(args []string, stdout io.Writer) int {
 	case "update":
 		sourceDir, valid := updateSource(args)
 		if !valid {
-			return writeError(stdout, "usage", "Usage: akagent update [--source <path>]", false, "Run `akagent update --source ~/dev/repos/akagent-cli`")
+			return writeError(stdout, "usage", updateSynopsis, false, "Run `akagent update --source ~/dev/repos/akagent-cli`")
 		}
 		executable, err := os.Executable()
 		if err != nil {
@@ -139,7 +101,7 @@ func Run(args []string, stdout io.Writer) int {
 		return write(stdout, updateView{Update: result})
 	}
 
-	return writeError(stdout, "usage", fmt.Sprintf("Unknown command: %s", formatArgs(args)), false, "Run `akagent --help`")
+	return unknownCommand(stdout, args)
 }
 
 func updateSource(args []string) (string, bool) {

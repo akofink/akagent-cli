@@ -17,11 +17,11 @@ func taskExternalCommand(args []string, stdout io.Writer, manager *lifecycle.Man
 	switch args[0] {
 	case "create":
 		if len(args) < 2 {
-			return writeError(stdout, "usage", "Usage: akagent task external create <task-id> --title <title> --caller-id <id> --operation-id <id>", false, "Create an explicitly external task record")
+			return writeError(stdout, "usage", taskExternalCreateSynopsis, false, "Create an explicitly external task record")
 		}
 		request, ok := parseExternalTaskCreate(args[2:])
 		if !ok {
-			return writeError(stdout, "usage", "Usage: akagent task external create <task-id> --title <title> --caller-id <id> --operation-id <id>", false, "Provide a stable caller and operation ID with a non-secret title")
+			return writeError(stdout, "usage", taskExternalCreateSynopsis, false, "Provide a stable caller and operation ID with a non-secret title")
 		}
 		manifest, err := manager.CreateExternalTask(args[1], request)
 		if err != nil {
@@ -30,11 +30,11 @@ func taskExternalCommand(args []string, stdout io.Writer, manager *lifecycle.Man
 		return write(stdout, taskDetailView{Task: view(args[1], manifest)})
 	case "finish":
 		if len(args) < 2 {
-			return writeError(stdout, "usage", "Usage: akagent task external finish <task-id> --caller-id <id> --operation-id <id> --expected-revision <revision> --contract <name> --result <result>", false, "Complete an external task explicitly against a named contract")
+			return writeError(stdout, "usage", taskExternalFinishSynopsis, false, "Complete an external task explicitly against a named contract")
 		}
 		callerID, operationID, contract, resultValue, expectedRevision, ok := parseExternalCompletion(args[2:])
 		if !ok {
-			return writeError(stdout, "usage", "Usage: akagent task external finish <task-id> --caller-id <id> --operation-id <id> --expected-revision <revision> --contract <name> --result <result>", false, "Provide the owning caller, current task revision, contract, and result")
+			return writeError(stdout, "usage", taskExternalFinishSynopsis, false, "Provide the owning caller, current task revision, contract, and result")
 		}
 		manifest, err := manager.CompleteExternalTask(args[1], callerID, operationID, contract, resultValue, expectedRevision)
 		if err != nil {
@@ -47,11 +47,11 @@ func taskExternalCommand(args []string, stdout io.Writer, manager *lifecycle.Man
 		return taskExternalExecutionCommand(args[1:], stdout, manager)
 	case "archive":
 		if len(args) < 2 {
-			return writeError(stdout, "usage", "Usage: akagent task external archive <task-id> --caller-id <id> --operation-id <id> --expected-revision <revision>", false, "Archive a completed external task record")
+			return writeError(stdout, "usage", taskExternalArchiveSynopsis, false, "Archive a completed external task record")
 		}
 		callerID, operationID, expectedRevision, ok := parseExternalArchive(args[2:])
 		if !ok {
-			return writeError(stdout, "usage", "Usage: akagent task external archive <task-id> --caller-id <id> --operation-id <id> --expected-revision <revision>", false, "Provide the owning caller, an idempotency key, and the current task revision")
+			return writeError(stdout, "usage", taskExternalArchiveSynopsis, false, "Provide the owning caller, an idempotency key, and the current task revision")
 		}
 		if _, err := manager.ArchiveExternal(args[1], "", "", callerID, operationID, expectedRevision); err != nil {
 			return lifecycleError(stdout, err)
@@ -73,11 +73,11 @@ func taskExternalResourceCommand(args []string, stdout io.Writer, manager *lifec
 	switch args[0] {
 	case "create":
 		if len(args) < 2 {
-			return writeError(stdout, "usage", "Usage: akagent task external resource create <task-id> --resource-id <id> --repository <name> --branch <branch> --base <revision> --head <revision> --worktree <absolute-path> --caller-id <id> --operation-id <id>", false, "Create an explicitly external resource record")
+			return writeError(stdout, "usage", taskExternalResourceCreateSynopsis, false, "Create an explicitly external resource record")
 		}
 		request, ok := parseExternalResourceCreate(args[2:])
 		if !ok {
-			return writeError(stdout, "usage", "Usage: akagent task external resource create <task-id> --resource-id <id> --repository <name> --branch <branch> --base <revision> --head <revision> --worktree <absolute-path> --caller-id <id> --operation-id <id>", false, "Provide caller-owned repository identity and an absolute referenced worktree path")
+			return writeError(stdout, "usage", taskExternalResourceCreateSynopsis, false, "Provide caller-owned repository identity and an absolute referenced worktree path")
 		}
 		resource, err := manager.CreateExternalResource(args[1], request)
 		if err != nil {
@@ -86,11 +86,11 @@ func taskExternalResourceCommand(args []string, stdout io.Writer, manager *lifec
 		return write(stdout, resourceDetailView{Resource: viewResource(resource)})
 	case "archive":
 		if len(args) < 3 {
-			return writeError(stdout, "usage", "Usage: akagent task external resource archive <task-id> <resource-id> --caller-id <id> --operation-id <id> --expected-revision <revision>", false, "Archive an external resource record")
+			return writeError(stdout, "usage", taskExternalResourceArchiveSynopsis, false, "Archive an external resource record")
 		}
 		callerID, operationID, expectedRevision, ok := parseExternalArchive(args[3:])
 		if !ok {
-			return writeError(stdout, "usage", "Usage: akagent task external resource archive <task-id> <resource-id> --caller-id <id> --operation-id <id> --expected-revision <revision>", false, "Provide the owning caller, an idempotency key, and the current resource revision")
+			return writeError(stdout, "usage", taskExternalResourceArchiveSynopsis, false, "Provide the owning caller, an idempotency key, and the current resource revision")
 		}
 		if _, err := manager.ArchiveExternal(args[1], args[2], "", callerID, operationID, expectedRevision); err != nil {
 			return lifecycleError(stdout, err)
@@ -112,11 +112,11 @@ func taskExternalExecutionCommand(args []string, stdout io.Writer, manager *life
 	switch args[0] {
 	case "create":
 		if len(args) < 2 {
-			return writeError(stdout, "usage", "Usage: akagent task external execution create <task-id> --execution-id <id> --resource <resource-id> --caller-id <id> --operation-id <id> [--predecessor <execution-id>] [--tool <tool> --session-id <id> [--reference-path <absolute-path>] ]", false, "Create an explicitly external execution record")
+			return writeError(stdout, "usage", taskExternalExecutionCreateSynopsis, false, "Create an explicitly external execution record")
 		}
 		request, ok := parseExternalExecutionCreate(args[2:])
 		if !ok {
-			return writeError(stdout, "usage", "Usage: akagent task external execution create <task-id> --execution-id <id> --resource <resource-id> --caller-id <id> --operation-id <id> [--predecessor <execution-id>] [--tool <tool> --session-id <id> [--reference-path <absolute-path>] ]", false, "Provide the owning external resource and stable caller operation identity")
+			return writeError(stdout, "usage", taskExternalExecutionCreateSynopsis, false, "Provide the owning external resource and stable caller operation identity")
 		}
 		if request.Host == "" {
 			request.Host, _ = os.Hostname()
@@ -134,11 +134,11 @@ func taskExternalExecutionCommand(args []string, stdout io.Writer, manager *life
 		return write(stdout, executionDetail(execution, manager))
 	case "archive":
 		if len(args) < 3 {
-			return writeError(stdout, "usage", "Usage: akagent task external execution archive <task-id> <execution-id> --caller-id <id> --operation-id <id> --expected-revision <revision>", false, "Archive a completed external execution record")
+			return writeError(stdout, "usage", taskExternalExecutionArchiveSynopsis, false, "Archive a completed external execution record")
 		}
 		callerID, operationID, expectedRevision, ok := parseExternalArchive(args[3:])
 		if !ok {
-			return writeError(stdout, "usage", "Usage: akagent task external execution archive <task-id> <execution-id> --caller-id <id> --operation-id <id> --expected-revision <revision>", false, "Provide the owning caller, an idempotency key, and the current execution revision")
+			return writeError(stdout, "usage", taskExternalExecutionArchiveSynopsis, false, "Provide the owning caller, an idempotency key, and the current execution revision")
 		}
 		if _, err := manager.ArchiveExternal(args[1], "", args[2], callerID, operationID, expectedRevision); err != nil {
 			return lifecycleError(stdout, err)
@@ -308,5 +308,5 @@ func parseExternalArchive(args []string) (callerID, operationID string, expected
 }
 
 func externalTaskUsage(stdout io.Writer) int {
-	return writeError(stdout, "usage", "Usage: akagent task external <create|finish|resource|execution|archive> ...", false, "Use an explicit caller-owned record operation; external tools own host side effects")
+	return writeError(stdout, "usage", taskExternalSynopsis, false, "Use an explicit caller-owned record operation; external tools own host side effects")
 }

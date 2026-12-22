@@ -11,7 +11,7 @@ import (
 
 func taskResourceCommand(args []string, stdout io.Writer) int {
 	if len(args) == 0 {
-		return writeError(stdout, "usage", "Usage: akagent task resource <create|list|inspect|update|archive>", false, "Run `akagent task resource list <task-id>`")
+		return writeError(stdout, "usage", taskResourceSynopsis, false, "Run `akagent task resource list <task-id>`")
 	}
 	if args[0] == "clean" {
 		return removedCommandError(stdout, "task resource clean", "External tools own worktree and credential cleanup; retain cleanup debt in the record")
@@ -24,11 +24,11 @@ func taskResourceCommand(args []string, stdout io.Writer) int {
 	switch args[0] {
 	case "create", "add":
 		if len(args) < 2 {
-			return writeError(stdout, "usage", "Usage: akagent task resource create <task-id> --repository <name> [--resource-id <id>] [--branch <branch>] [--base <revision>] [--worktree <path>] [--metadata <key=value>] [--external-url <https-url>]", false, "Create the task first, then add a Git resource")
+			return writeError(stdout, "usage", taskResourceCreateSynopsis, false, "Create the task first, then add a Git resource")
 		}
 		request, ok := parseResourceCreate(args[2:])
 		if !ok {
-			return writeError(stdout, "usage", "Usage: akagent task resource create <task-id> --repository <name> [--resource-id <id>] [--branch <branch>] [--base <revision>] [--worktree <path>] [--metadata <key=value>] [--external-url <https-url>]", false, "Provide a repository and immutable Git inputs")
+			return writeError(stdout, "usage", taskResourceCreateSynopsis, false, "Provide a repository and immutable Git inputs")
 		}
 		if request.ID == "" {
 			id, idErr := uuid.NewV7()
@@ -44,7 +44,7 @@ func taskResourceCommand(args []string, stdout io.Writer) int {
 		return write(stdout, resourceDetailView{Resource: viewResource(resource)})
 	case "list":
 		if len(args) != 2 {
-			return writeError(stdout, "usage", "Usage: akagent task resource list <task-id>", false, "Run `akagent task list`")
+			return writeError(stdout, "usage", taskResourceListSynopsis, false, "Run `akagent task list`")
 		}
 		resources, err := manager.ListResources(args[1])
 		if err != nil {
@@ -57,7 +57,7 @@ func taskResourceCommand(args []string, stdout io.Writer) int {
 		return write(stdout, resourceListView{Resources: items, Total: len(items)})
 	case "inspect":
 		if len(args) < 2 || len(args) > 3 {
-			return writeError(stdout, "usage", "Usage: akagent task resource inspect <task-id> [<resource-id>]", false, "Run `akagent task resource list <task-id>`")
+			return writeError(stdout, "usage", taskResourceInspectSynopsis, false, "Run `akagent task resource list <task-id>`")
 		}
 		resourceID := ""
 		if len(args) == 3 {
@@ -70,11 +70,11 @@ func taskResourceCommand(args []string, stdout io.Writer) int {
 		return write(stdout, resourceDetailView{Resource: viewResource(resource)})
 	case "update":
 		if len(args) < 3 {
-			return writeError(stdout, "usage", "Usage: akagent task resource update <task-id> <resource-id> [--metadata <key=value>] [--external-url <https-url>]", false, "Record non-secret delivery metadata for the resource")
+			return writeError(stdout, "usage", taskResourceUpdateSynopsis, false, "Record non-secret delivery metadata for the resource")
 		}
 		request, ok := parseResourceUpdate(args[3:])
 		if !ok {
-			return writeError(stdout, "usage", "Usage: akagent task resource update <task-id> <resource-id> [--metadata <key=value>] [--external-url <https-url>]", false, "Record non-secret delivery metadata for the resource")
+			return writeError(stdout, "usage", taskResourceUpdateSynopsis, false, "Record non-secret delivery metadata for the resource")
 		}
 		resource, err := manager.UpdateResource(args[1], args[2], request)
 		if err != nil {
@@ -83,7 +83,7 @@ func taskResourceCommand(args []string, stdout io.Writer) int {
 		return write(stdout, resourceDetailView{Resource: viewResource(resource)})
 	case "archive":
 		if len(args) != 3 {
-			return writeError(stdout, "usage", "Usage: akagent task resource archive <task-id> <resource-id>", false, "Inspect the resource before archiving it")
+			return writeError(stdout, "usage", taskResourceArchiveSynopsis, false, "Inspect the resource before archiving it")
 		}
 		archived, err := manager.ArchiveRecord(args[1], args[2], "")
 		if err != nil {
@@ -98,7 +98,7 @@ func taskResourceCommand(args []string, stdout io.Writer) int {
 		}
 		return write(stdout, resourceDetailView{Resource: viewResource(resource)})
 	default:
-		return writeError(stdout, "usage", "Usage: akagent task resource <create|list|inspect|update|archive>", false, "Run `akagent task resource list <task-id>`")
+		return writeError(stdout, "usage", taskResourceSynopsis, false, "Run `akagent task resource list <task-id>`")
 	}
 }
 

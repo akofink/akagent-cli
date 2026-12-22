@@ -218,7 +218,7 @@ func startWithoutInheritedDescriptors(cmd *exec.Cmd) error {
 // operatorNotify is the detached helper. It is not in the usage text.
 func operatorNotify(args []string, stdout io.Writer) int {
 	if len(args) != 1 || !validAskID(args[0]) {
-		return writeError(stdout, "usage", "Usage: akagent operator notify <ask-id>", false, "akagent runs this itself after an ask changes")
+		return writeError(stdout, "usage", operatorNotifySynopsis, false, "akagent runs this itself after an ask changes")
 	}
 	if err := syncNotification(args[0]); err != nil {
 		return writeError(stdout, "internal", "The notification could not be updated: "+operator.Neutralize(err.Error(), 200), true, "The ask itself is not affected")

@@ -17,7 +17,7 @@ import (
 
 func taskExecutionCommand(args []string, stdout io.Writer) int {
 	if len(args) == 0 {
-		return writeError(stdout, "usage", "Usage: akagent task execution <create|observe|finish|handoff|list|inspect|session|evidence|publish|archive|reconcile>", false, "Run `akagent task execution list <task-id>`")
+		return writeError(stdout, "usage", taskExecutionSynopsis, false, "Run `akagent task execution list <task-id>`")
 	}
 	if args[0] == "launch" || args[0] == "attach" || args[0] == "stop" {
 		return removedCommandError(stdout, "task execution "+args[0], "Use the normal execution record commands; external tools own process and terminal side effects")
@@ -30,11 +30,11 @@ func taskExecutionCommand(args []string, stdout io.Writer) int {
 	switch args[0] {
 	case "observe":
 		if len(args) < 4 {
-			return writeError(stdout, "usage", "Usage: akagent task execution observe <task-id> <execution-id> --caller-id <id> --operation-id <id> --expected-revision <revision> --source <source> --observed-at <RFC3339> --host-id <id> --boot-id <id> [--process-state <state>] [--result <result>] [--detail <text>]", false, "Record provenance and caller-submitted observations")
+			return writeError(stdout, "usage", taskExecutionObserveSynopsis, false, "Record provenance and caller-submitted observations")
 		}
 		callerID, operationID, expectedRevision, observation, ok := parseExternalObservation(args[3:])
 		if !ok {
-			return writeError(stdout, "usage", "Usage: akagent task execution observe <task-id> <execution-id> --caller-id <id> --operation-id <id> --expected-revision <revision> --source <source> --observed-at <RFC3339> --host-id <id> --boot-id <id> [--process-state <state>] [--result <result>] [--detail <text>]", false, "Provide complete observation provenance and the current execution revision")
+			return writeError(stdout, "usage", taskExecutionObserveSynopsis, false, "Provide complete observation provenance and the current execution revision")
 		}
 		execution, err := manager.RecordObservation(args[1], args[2], callerID, operationID, expectedRevision, observation)
 		if err != nil {
@@ -59,11 +59,11 @@ func taskExecutionCommand(args []string, stdout io.Writer) int {
 		return write(stdout, executionDetail(execution, manager))
 	case "finish", "complete":
 		if len(args) < 4 {
-			return writeError(stdout, "usage", "Usage: akagent task execution finish <task-id> <execution-id> --caller-id <id> --operation-id <id> --expected-revision <revision> --contract <name> --result <result>", false, "Declare completion explicitly against a named external contract")
+			return writeError(stdout, "usage", taskExecutionFinishSynopsis, false, "Declare completion explicitly against a named external contract")
 		}
 		callerID, operationID, contract, resultValue, expectedRevision, ok := parseExternalCompletion(args[3:])
 		if !ok {
-			return writeError(stdout, "usage", "Usage: akagent task execution finish <task-id> <execution-id> --caller-id <id> --operation-id <id> --expected-revision <revision> --contract <name> --result <result>", false, "Provide the original caller, operation, contract, result, and current execution revision")
+			return writeError(stdout, "usage", taskExecutionFinishSynopsis, false, "Provide the original caller, operation, contract, result, and current execution revision")
 		}
 		execution, err := manager.CompleteExternalExecution(args[1], args[2], callerID, operationID, contract, resultValue, expectedRevision)
 		if err != nil {
@@ -74,11 +74,11 @@ func taskExecutionCommand(args []string, stdout io.Writer) int {
 		return write(stdout, detail)
 	case "create":
 		if len(args) < 2 {
-			return writeError(stdout, "usage", "Usage: akagent task execution create <task-id> --target <target> [--execution-id <id>] [--label <label>] [--command <command>] [--require <credential>] [--resource <resource-id>] [--worktree <path>]", false, "Create an execution without starting it")
+			return writeError(stdout, "usage", taskExecutionCreateSynopsis, false, "Create an execution without starting it")
 		}
 		request, ok := parseExecutionCreate(args[2:])
 		if !ok {
-			return writeError(stdout, "usage", "Usage: akagent task execution create <task-id> --target <target> [--execution-id <id>] [--label <label>] [--command <command>] [--require <credential>] [--resource <resource-id>] [--worktree <path>]", false, "Provide a target and immutable execution inputs")
+			return writeError(stdout, "usage", taskExecutionCreateSynopsis, false, "Provide a target and immutable execution inputs")
 		}
 		if request.Host == "" {
 			request.Host, _ = os.Hostname()
@@ -96,7 +96,7 @@ func taskExecutionCommand(args []string, stdout io.Writer) int {
 		return write(stdout, executionDetail(execution, manager))
 	case "list":
 		if len(args) != 2 {
-			return writeError(stdout, "usage", "Usage: akagent task execution list <task-id>", false, "List the task executions")
+			return writeError(stdout, "usage", taskExecutionListSynopsis, false, "List the task executions")
 		}
 		executions, err := manager.ListExecutions(args[1])
 		if err != nil {
@@ -109,7 +109,7 @@ func taskExecutionCommand(args []string, stdout io.Writer) int {
 		return write(stdout, executionListView{Executions: items, Total: len(items)})
 	case "inspect":
 		if len(args) < 2 || len(args) > 3 {
-			return writeError(stdout, "usage", "Usage: akagent task execution inspect <task-id> [<execution-id>]", false, "Inspect the execution")
+			return writeError(stdout, "usage", taskExecutionInspectSynopsis, false, "Inspect the execution")
 		}
 		id := ""
 		if len(args) == 3 {
@@ -122,11 +122,11 @@ func taskExecutionCommand(args []string, stdout io.Writer) int {
 		return write(stdout, executionDetail(execution, manager))
 	case "session":
 		if len(args) < 5 || args[1] != "add" {
-			return writeError(stdout, "usage", "Usage: akagent task execution session add <task-id> <execution-id> --tool <tool> --session-id <id> [--reference-path <path>]", false, "Record provider-neutral execution session provenance")
+			return writeError(stdout, "usage", taskExecutionSessionAddSynopsis, false, "Record provider-neutral execution session provenance")
 		}
 		reference, ok := parseSessionReference(args[4:])
 		if !ok {
-			return writeError(stdout, "usage", "Usage: akagent task execution session add <task-id> <execution-id> --tool <tool> --session-id <id> [--reference-path <path>]", false, "Provide a tool, session ID, and optional local reference path")
+			return writeError(stdout, "usage", taskExecutionSessionAddSynopsis, false, "Provide a tool, session ID, and optional local reference path")
 		}
 		execution, err := manager.AddExecutionSessionReference(args[2], args[3], reference)
 		if err != nil {
@@ -135,12 +135,12 @@ func taskExecutionCommand(args []string, stdout io.Writer) int {
 		return write(stdout, executionDetail(execution, manager))
 	case "evidence":
 		if len(args) < 4 || len(args) > 5 {
-			return writeError(stdout, "usage", "Usage: akagent task execution evidence <list|inspect> <task-id> <execution-id> [<capture-id>]", false, "Inspect read-only metadata for execution session references")
+			return writeError(stdout, "usage", taskExecutionEvidenceSynopsis, false, "Inspect read-only metadata for execution session references")
 		}
 		switch args[1] {
 		case "list":
 			if len(args) != 4 {
-				return writeError(stdout, "usage", "Usage: akagent task execution evidence list <task-id> <execution-id>", false, "List read-only execution evidence")
+				return writeError(stdout, "usage", taskExecutionEvidenceListSynopsis, false, "List read-only execution evidence")
 			}
 			summary, captures, err := manager.ListExecutionEvidence(args[2], args[3])
 			if err != nil {
@@ -149,7 +149,7 @@ func taskExecutionCommand(args []string, stdout io.Writer) int {
 			return write(stdout, executionEvidenceList(summary, captures))
 		case "inspect":
 			if len(args) != 5 {
-				return writeError(stdout, "usage", "Usage: akagent task execution evidence inspect <task-id> <execution-id> <capture-id>", false, "Inspect one read-only execution evidence record")
+				return writeError(stdout, "usage", taskExecutionEvidenceInspectSynopsis, false, "Inspect one read-only execution evidence record")
 			}
 			capture, err := manager.InspectExecutionEvidence(args[2], args[3], args[4])
 			if err != nil {
@@ -157,11 +157,11 @@ func taskExecutionCommand(args []string, stdout io.Writer) int {
 			}
 			return write(stdout, executionEvidenceDetail(capture))
 		default:
-			return writeError(stdout, "usage", "Usage: akagent task execution evidence <list|inspect> <task-id> <execution-id> [<capture-id>]", false, "Inspect read-only metadata for execution session references")
+			return writeError(stdout, "usage", taskExecutionEvidenceSynopsis, false, "Inspect read-only metadata for execution session references")
 		}
 	case "publish":
 		if len(args) < 4 {
-			return writeError(stdout, "usage", "Usage: akagent task execution publish <task-id> <execution-id> --condition <condition> [--reason <reason>] [--activity <activity>]", false, "Publish execution condition and heartbeat")
+			return writeError(stdout, "usage", taskExecutionPublishSynopsis, false, "Publish execution condition and heartbeat")
 		}
 		condition, reason, activity, ok := parsePublish(args[3:])
 		if !ok {
@@ -174,7 +174,7 @@ func taskExecutionCommand(args []string, stdout io.Writer) int {
 		return write(stdout, executionDetail(execution, manager))
 	case "archive":
 		if len(args) != 3 {
-			return writeError(stdout, "usage", "Usage: akagent task execution archive <task-id> <execution-id>", false, "Provide the task and execution IDs")
+			return writeError(stdout, "usage", taskExecutionArchiveSynopsis, false, "Provide the task and execution IDs")
 		}
 		archived, err := manager.ArchiveRecord(args[1], "", args[2])
 		if err != nil {
@@ -187,7 +187,7 @@ func taskExecutionCommand(args []string, stdout io.Writer) int {
 		return write(stdout, executionDetail(execution, manager))
 	case "reconcile":
 		if len(args) != 2 {
-			return writeError(stdout, "usage", "Usage: akagent task execution reconcile <task-id>", false, "Reconcile executions without changing resources")
+			return writeError(stdout, "usage", taskExecutionReconcileSynopsis, false, "Reconcile executions without changing resources")
 		}
 		executions, err := manager.ReconcileRecordExecutions(args[1])
 		if err != nil {
@@ -199,12 +199,12 @@ func taskExecutionCommand(args []string, stdout io.Writer) int {
 		}
 		return write(stdout, executionListView{Executions: items, Total: len(items)})
 	default:
-		return writeError(stdout, "usage", "Usage: akagent task execution <create|observe|finish|handoff|list|inspect|session|evidence|publish|archive|reconcile>", false, "Run `akagent task execution list <task-id>`")
+		return writeError(stdout, "usage", taskExecutionSynopsis, false, "Run `akagent task execution list <task-id>`")
 	}
 }
 
 func executionHandoffUsage(stdout io.Writer, guidance string) int {
-	return writeError(stdout, "usage", "Usage: akagent task execution handoff <task-id> <predecessor-id> --successor-execution <id> --operation-id <id> --expected-revision <revision> --takeover-verified --predecessor-closed", false, guidance)
+	return writeError(stdout, "usage", taskExecutionHandoffSynopsis, false, guidance)
 }
 
 func parseExecutionHandoff(args []string) (request store.HandoffDispositionRequest, verified, predecessorClosed, ok bool) {

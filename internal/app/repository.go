@@ -30,7 +30,7 @@ type repositoryUnregisteredView struct {
 func repositoryRegisterCommand(args []string, stdout io.Writer) int {
 	name, path, policy, worktreeRoot, ok := parseRepositoryRegister(args)
 	if !ok {
-		return writeError(stdout, "usage", "Usage: akagent repository register <name> <path> [--policy <worktree|direct>] [--worktree-root <absolute-path>]", false, "Register a local Git repository")
+		return writeError(stdout, "usage", repositoryRegisterSynopsis, false, "Register a local Git repository")
 	}
 	state, err := store.Open()
 	if err != nil {
@@ -64,7 +64,7 @@ func repositoryListCommand(args []string, stdout io.Writer) int {
 
 func repositoryInspectCommand(args []string, stdout io.Writer) int {
 	if len(args) != 1 {
-		return writeError(stdout, "usage", "Usage: akagent repository inspect <name>", false, "Run `akagent repository list`")
+		return writeError(stdout, "usage", repositoryInspectSynopsis, false, "Run `akagent repository list`")
 	}
 	state, err := store.Open()
 	if err != nil {
@@ -80,7 +80,7 @@ func repositoryInspectCommand(args []string, stdout io.Writer) int {
 func repositoryUpdateCommand(args []string, stdout io.Writer) int {
 	name, path, policy, worktreeRoot, ok := parseRepositoryUpdate(args)
 	if !ok {
-		return writeError(stdout, "usage", "Usage: akagent repository update <name> [--path <path>] [--policy <worktree|direct>] [--worktree-root <absolute-path>]", false, "Update a repository registration without changing its checkout")
+		return writeError(stdout, "usage", repositoryUpdateSynopsis, false, "Update a repository registration without changing its checkout")
 	}
 	state, err := store.Open()
 	if err != nil {
@@ -95,7 +95,7 @@ func repositoryUpdateCommand(args []string, stdout io.Writer) int {
 
 func repositoryUnregisterCommand(args []string, stdout io.Writer) int {
 	if len(args) != 1 {
-		return writeError(stdout, "usage", "Usage: akagent repository unregister <name>", false, "Run `akagent repository list`")
+		return writeError(stdout, "usage", repositoryUnregisterSynopsis, false, "Run `akagent repository list`")
 	}
 	state, err := store.Open()
 	if err != nil {
@@ -175,5 +175,5 @@ func validRepositoryPolicy(policy string) bool {
 }
 
 func repositoryUsage(stdout io.Writer) int {
-	return writeError(stdout, "usage", "Usage: akagent repository <register|list|inspect|update|unregister>", false, "Run `akagent repository list`")
+	return writeError(stdout, "usage", repositorySynopsis, false, "Run `akagent repository list`")
 }

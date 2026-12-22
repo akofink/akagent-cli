@@ -129,9 +129,6 @@ func beginTask(manager *lifecycle.Manager, id, title string) (store.Manifest, er
 }
 
 func taskDeliver(args []string, stdout io.Writer, state *store.Store, manager *lifecycle.Manager) int {
-	if len(args) == 1 && args[0] == "--help" {
-		return write(stdout, deliverHelp)
-	}
 	if len(args) < 3 {
 		return writeError(stdout, "usage", deliverUsage, false, "Verify delivery independently before declaring completion")
 	}
