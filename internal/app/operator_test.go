@@ -549,3 +549,15 @@ func TestOperatorSendAndDismissRefusedFromAgentEnvironment(t *testing.T) {
 		t.Fatal("refused dismiss sent a reply")
 	}
 }
+
+func TestOperatorListJSONMultiBounds(t *testing.T) {
+	setupOperatorTest(t)
+	r := runCommand(t, []string{"operator", "ask", "--from", "agent:one", "--type", "multi", "--title", "Which?", "--option", "a=A", "--option", "b=B", "--option", "c=C", "--min", "1", "--max", "2", "--format", "json"})
+	if r.code != 0 {
+		t.Fatalf("ask = %q", r.stdout)
+	}
+	row := opList(t)["asks"].([]any)[0].(map[string]any)
+	if row["min"] != float64(1) || row["max"] != float64(2) {
+		t.Fatalf("bounds = %v", row)
+	}
+}

@@ -99,7 +99,7 @@ Untrusted fields have control, escape, and invisible characters replaced with `?
 | `ack-fyi` | Acknowledges fyi notices, optionally from one `--sender`. With `--expected-revision <ask-id>=<revision>` (repeatable) it acknowledges only the named notices, and leaves one revised since then open, listed in `changed`. |
 | `send` | Writes a plain message from the operator to any inbox. |
 
-Each `operator list --format json` row also has `choices`, a list of `{"key", "label"}` objects (empty when the ask has no options), and `created_at`, an RFC3339 UTC time. Read options from `choices`: a label may contain a comma, so the comma-joined `options` field cannot be split reliably.
+Each `operator list --format json` row also has `choices`, a list of `{"key", "label"}` objects (empty when the ask has no options), and `created_at`, an RFC3339 UTC time. Read options from `choices`: a label may contain a comma, so the comma-joined `options` field cannot be split reliably. A `multi` row also has `min` and `max` when the ask set them; an absent `max` means every option may be chosen.
 
 Pass the revision shown by `operator list` as `--expected-revision` to `answer` or `dismiss` to refuse a changed ask. An unrevised ask is revision `0`: JSON rows report it, while the default TOON output may omit it. Pass `--expected-revision 0` for it. Omitting the flag preserves the older invocation. A stale or closed ask is not answered or dismissed. The interactive view always passes the revision on screen.
 

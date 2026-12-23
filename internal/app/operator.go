@@ -176,6 +176,8 @@ type operatorAskJSONRow struct {
 	Revision  uint64            `json:"revision"`
 	Choices   []operator.Option `json:"choices"`
 	CreatedAt string            `json:"created_at"`
+	Min       int               `json:"min,omitempty"`
+	Max       int               `json:"max,omitempty"`
 }
 
 // operatorListJSONView is operatorListView with JSON rows.
@@ -420,6 +422,7 @@ func presentOperatorListJSON(view operatorListView, res operator.ListResult) ope
 		}
 		out.Asks = append(out.Asks, operatorAskJSONRow{
 			operatorAskRow: view.Asks[i], Revision: it.Revision, Choices: choices, CreatedAt: it.CreatedAt.UTC().Format(time.RFC3339),
+			Min: it.Envelope.Min, Max: it.Envelope.Max,
 		})
 	}
 	return out
