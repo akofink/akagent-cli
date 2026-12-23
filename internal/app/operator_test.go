@@ -301,6 +301,9 @@ func TestOperatorListKeepsDetailLines(t *testing.T) {
 	if toon.code != 0 || !strings.Contains(toon.stdout, `it locks the name.\n1. Open`) {
 		t.Fatalf("toon list = (%d, %q)", toon.code, toon.stdout)
 	}
+	if got := operator.NeutralizeLines("ab\ncd\nef", 4); got != "ab\nc..." {
+		t.Fatalf("total cap = %q", got)
+	}
 }
 
 func TestOperatorUsageErrorsAndHelp(t *testing.T) {
