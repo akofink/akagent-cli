@@ -117,7 +117,7 @@ func (s *sandbox) seed() map[string]string {
 		}
 		ids[name] = v.ID
 	}
-	ask("merge", "--from", "agent:one", "--type", "confirm", "--kind", "approval", "--blocking", "--recommended", "n", "--title", "Merge PR 123?")
+	ask("merge", "--from", "agent:one", "--type", "confirm", "--kind", "approval", "--expires", "2099-01-01T00:00:00Z", "--blocking", "--recommended", "n", "--title", "Merge PR 123?")
 	ask("region", "--from", "agent:two", "--type", "poll", "--option", "a=east", "--option", "b=west", "--recommended", "b", "--title", "Which region?")
 	ask("name", "--from", "agent:three", "--type", "text", "--title", "Name the release")
 	ask("long", "--from", "agent:four", "--type", "confirm", "--title", "A long question title that cannot fit in eighty columns but does fit wide ok")

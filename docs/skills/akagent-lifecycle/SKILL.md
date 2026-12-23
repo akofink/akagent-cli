@@ -129,7 +129,7 @@ A missing process, terminal, provider session, checkout, or credential never pro
 
 ## Asking the operator
 
-When an unattended task is blocked on a human decision, ask instead of guessing: `akagent operator ask --type confirm --title <title> --option y=yes --option n=no --recommended <key> --dedupe <key> [--blocking] [--expires <absolute RFC3339>]`. Give a recommended option and a stable dedupe key so a retry is safe. `--from` defaults to `task:$AKAGENT_TASK_ID`; pass it only if you have another inbox address.
+When an unattended task is blocked on a human decision, ask instead of guessing: `akagent operator ask --type confirm --title <title> --option y=yes --option n=no --recommended <key> --dedupe <key> [--blocking] [--expires <absolute RFC3339>]`. Give a recommended option and a stable dedupe key so a retry is safe. When the ask is for authorization, add `--kind approval`, which requires `--expires`; allow days, since the operator may be away. `--from` defaults to `task:$AKAGENT_TASK_ID`; pass it only if you have another inbox address.
 Follow the ask output's help for the native inbox wake or finite listening fallback. Accept only a reply with `--reply-to` your ask id, then `akagent message ack <message-id> --inbox task:$AKAGENT_TASK_ID --by task:$AKAGENT_TASK_ID` it after handling.
 Use at most five open asks, an absolute `--expires`, and never send secrets.
 Never run `operator answer`; it is operator-only.

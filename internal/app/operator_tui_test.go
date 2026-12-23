@@ -48,7 +48,7 @@ func TestOperatorBareNonTTYFallsBackToList(t *testing.T) {
 
 func TestOperatorScriptedSessionRoundTrip(t *testing.T) {
 	setupOperatorTest(t)
-	merge := opAskArgs(t, "agent:one", "confirm", "Merge PR 1?", "--kind", "approval", "--blocking", "--recommended", "n", "--dedupe", "m")
+	merge := opAskArgs(t, "agent:one", "confirm", "Merge PR 1?", "--kind", "approval", "--expires", "2099-01-01T00:00:00Z", "--blocking", "--recommended", "n", "--dedupe", "m")
 	poll := opAskArgs(t, "agent:two", "poll", "Region?", "--option", "a=east", "--option", "b=west", "--dedupe", "p")
 	text := opAskArgs(t, "agent:three", "text", "Name?", "--dedupe", "t")
 	fyi := opAskArgs(t, "agent:four", "ack", "done", "--dedupe", "f")

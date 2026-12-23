@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -16,7 +17,7 @@ import (
 
 const (
 	operatorUsage          = "Usage: akagent operator [--once] [--refresh <1s..5m>] [--format <toon|json>] | <ask|withdraw|list|answer|dismiss|web|send|ack-fyi|threads|thread|listeners|status> ..."
-	operatorAskUsage       = "Usage: akagent operator ask [--from <sender-address>] --type <confirm|poll|multi|text|provide|ack> --title <title> [--kind <decision|approval|blocked|fyi|review>] [--urgency <now|high|normal|low>] [--blocking] [--option <key=label>]... [--recommended <key[,key]>] [--min <n>] [--max <n>] [--task <task-id>] [--expires <absolute RFC3339>] [--default <key|none>] [--dedupe <key>] [--detail <text>] [--artifact <reference>] [--id <ask-id> | --revise <ask-id>] [--format <toon|json>]"
+	operatorAskUsage       = "Usage: akagent operator ask [--from <sender-address>] --type <confirm|poll|multi|text|provide|ack> --title <title> [--kind <decision|approval|blocked|fyi|review>] [--urgency <now|high|normal|low>] [--blocking] [--option <key=label>]... [--recommended <key[,key]>] [--min <n>] [--max <n>] [--task <task-id>] [--expires <absolute RFC3339, required with --kind approval>] [--default <key|none>] [--dedupe <key>] [--detail <text>] [--artifact <reference>] [--id <ask-id> | --revise <ask-id>] [--format <toon|json>]"
 	operatorWithdrawUsage  = "Usage: akagent operator withdraw <ask-id> [--from <sender-address>] [--reason <text>] [--format <toon|json>]"
 	operatorListenersUsage = "Usage: akagent operator listeners [--all] [--format <toon|json>]"
 	operatorListUsage      = "Usage: akagent operator list [--format <toon|json>]"
@@ -338,6 +339,24 @@ func operatorSender(flags operatorFlags) (string, bool) {
 
 const noSenderHelp = "Pass --from <your inbox address>; inside a dispatched task it defaults to task:<AKAGENT_TASK_ID> when that variable is set"
 
+// approvalExpiry is the suggested life of an approval ask. The operator may be
+// away for days, so it is days, and it still bounds how stale an approval gets.
+const approvalExpiry = 7 * 24 * time.Hour
+
+var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+func approvalExpiryRecovery(args []string, now time.Time) string {
+	words := []string{"akagent", "operator", "ask"}
+	for _, a := range args {
+		if !shellSafe.MatchString(a) {
+			a = shellQuote(a)
+		}
+		words = append(words, a)
+	}
+	words = append(words, "--expires", now.Add(approvalExpiry).UTC().Truncate(time.Hour).Format(time.RFC3339))
+	return "Run it again with an expiry. The suggested one is 7 days out, because the operator may be away for days and an expired ask has to be sent again; choose a shorter one if the action goes stale sooner:\n" + strings.Join(words, " ")
+}
+
 func operatorAsk(args []string, stdout io.Writer) int {
 	spec := newSpec(0, []string{"--from", "--type", "--title", "--kind", "--urgency", "--recommended", "--min", "--max", "--task", "--expires", "--default", "--dedupe", "--detail", "--artifact", "--id", "--revise"}, []string{"--option"}, []string{"--blocking", "--secret"})
 	flags, ok := parseOperatorFlags(args, spec)
@@ -376,6 +395,14 @@ func operatorAsk(args []string, stdout io.Writer) int {
 		return operatorError(stdout, err)
 	}
 	env.Expires = expires
+	if env.Kind == "approval" && env.Expires == "" {
+		// Report any other fault first, so that the printed command works.
+		check := env
+		if _, err := check.Validate(); err != nil {
+			return operatorError(stdout, err)
+		}
+		return writeError(stdout, "usage", "An approval ask needs --expires. Nothing was sent or stored", false, approvalExpiryRecovery(args, time.Now()))
+	}
 	svc, err := openOperator()
 	if err != nil {
 		return operatorError(stdout, err)
