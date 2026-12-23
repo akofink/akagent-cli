@@ -273,4 +273,14 @@ func Neutralize(s string, maxRunes int) string {
 	return b.String()
 }
 
+// NeutralizeLines is Neutralize for text that may hold numbered steps: line
+// breaks are kept and each line is neutralized.
+func NeutralizeLines(s string, maxRunes int) string {
+	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
+	for i, line := range lines {
+		lines[i] = Neutralize(line, maxRunes)
+	}
+	return strings.Join(lines, "\n")
+}
+
 func nonIDChars() *regexp.Regexp { return regexp.MustCompile(`[^A-Za-z0-9._+-]+`) }

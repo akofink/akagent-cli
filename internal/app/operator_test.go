@@ -290,6 +290,19 @@ func TestOperatorListRankingAndNeutralization(t *testing.T) {
 	}
 }
 
+func TestOperatorListKeepsDetailLines(t *testing.T) {
+	setupOperatorTest(t)
+	opAsk(t, "agent:a", "add a domain", "--detail", "Why: it locks the name.\r\n1. Open \x1b[31msettings\r2. Add it")
+	got := opList(t)["asks"].([]any)[0].(map[string]any)["detail"]
+	if want := "Why: it locks the name.\n1. Open ?[31msettings?2. Add it"; got != want {
+		t.Fatalf("detail = %q, want %q", got, want)
+	}
+	toon := runCommand(t, []string{"operator", "list"})
+	if toon.code != 0 || !strings.Contains(toon.stdout, `it locks the name.\n1. Open`) {
+		t.Fatalf("toon list = (%d, %q)", toon.code, toon.stdout)
+	}
+}
+
 func TestOperatorUsageErrorsAndHelp(t *testing.T) {
 	setupOperatorTest(t)
 	for _, args := range [][]string{

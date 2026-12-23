@@ -470,7 +470,7 @@ func presentOperatorList(res operator.ListResult, now time.Time) operatorListVie
 			Revision: it.Revision, Changed: it.Changed, Rank: i + 1, ID: operator.Neutralize(it.ID, 128), Type: operator.Neutralize(it.Type, 16), Kind: operator.Neutralize(it.Kind, 16), Urgency: operator.Neutralize(it.Urgency, 8), Blocking: it.Blocking,
 			From: operator.Neutralize(it.From, 128), FromName: operator.Neutralize(it.FromName, 64), Task: operator.Neutralize(it.Task, 64), Age: formatAge(now.Sub(it.CreatedAt)), Expires: operator.Neutralize(it.Expires, 40),
 			Title: operator.Neutralize(title, 120), Options: strings.Join(opts, ","), Recommended: operator.Neutralize(strings.Join(it.Recommended, ","), 80), Default: operator.Neutralize(it.Default, 32),
-			Artifact: operator.Neutralize(it.Artifact, 200), Detail: operator.Neutralize(it.Detail, operator.MaxDetailBytes), Malformed: it.Malformed,
+			Artifact: operator.Neutralize(it.Artifact, 200), Detail: operator.NeutralizeLines(it.Detail, operator.MaxDetailBytes), Malformed: it.Malformed,
 		})
 	}
 	if len(res.Items) > 0 {

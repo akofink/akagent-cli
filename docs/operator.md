@@ -91,7 +91,7 @@ When `list`, `answer`, or any other operator command reads an expired ask, it se
 
 The message store lists only the oldest 100 pending messages. `list` shows a `notice` from 81 pending and the banner "showing oldest 100 of N" above 100. The per-sender cap is counted in the same view.
 
-Untrusted fields have control, escape, and invisible characters replaced with `?` and are length capped. A message that starts with `akagent.ask/v1` but has a bad envelope is still listed as `malformed`. Any other message is a [thread message](#threads), never malformed.
+Untrusted fields have control, escape, and invisible characters replaced with `?` and are length capped. `detail` keeps its line breaks, so numbered steps stay one per line in the list, the interactive view and the browser page. A message that starts with `akagent.ask/v1` but has a bad envelope is still listed as `malformed`. Any other message is a [thread message](#threads), never malformed.
 
 | Command | Effect |
 | --- | --- |
