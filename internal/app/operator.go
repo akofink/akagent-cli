@@ -168,6 +168,22 @@ type operatorListView struct {
 	Help         []string         `json:"help"`
 }
 
+// operatorAskJSONRow adds the fields only JSON consumers get. A nested list
+// would break the TOON table, so TOON keeps operatorAskRow as it is. Revision
+// shadows the embedded field so that an unrevised ask reports 0.
+type operatorAskJSONRow struct {
+	operatorAskRow
+	Revision  uint64            `json:"revision"`
+	Choices   []operator.Option `json:"choices"`
+	CreatedAt string            `json:"created_at"`
+}
+
+// operatorListJSONView is operatorListView with JSON rows.
+type operatorListJSONView struct {
+	operatorListView
+	Asks []operatorAskJSONRow `json:"asks"`
+}
+
 type operatorAnswerView struct {
 	ID       string `json:"id"`
 	AnswerID string `json:"answer_id"`
@@ -387,7 +403,26 @@ func operatorList(args []string, stdout io.Writer) int {
 	if err != nil {
 		return operatorError(stdout, err)
 	}
-	return writeMessageFormat(stdout, presentOperatorList(res, svc.Now()), flags.format)
+	view := presentOperatorList(res, svc.Now())
+	if flags.format == "json" {
+		return writeJSON(stdout, presentOperatorListJSON(view, res))
+	}
+	return write(stdout, view)
+}
+
+// presentOperatorListJSON relies on view.Asks being in res.Items order.
+func presentOperatorListJSON(view operatorListView, res operator.ListResult) operatorListJSONView {
+	out := operatorListJSONView{operatorListView: view, Asks: []operatorAskJSONRow{}}
+	for i, it := range res.Items {
+		choices := []operator.Option{}
+		for _, o := range it.Options {
+			choices = append(choices, operator.Option{Key: operator.Neutralize(o.Key, 32), Label: operator.Neutralize(o.Label, 80)})
+		}
+		out.Asks = append(out.Asks, operatorAskJSONRow{
+			operatorAskRow: view.Asks[i], Revision: it.Revision, Choices: choices, CreatedAt: it.CreatedAt.UTC().Format(time.RFC3339),
+		})
+	}
+	return out
 }
 
 func presentOperatorList(res operator.ListResult, now time.Time) operatorListView {

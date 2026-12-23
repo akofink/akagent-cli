@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/akofink/akagent-cli/internal/operator"
 )
@@ -77,7 +78,19 @@ func TestOperatorAskListAnswerAckFYIRoundTrip(t *testing.T) {
 	if first["id"] != "ask-agent-one-pr123" || first["options"] != "y=yes,n=no" || first["recommended"] != "n" || first["artifact"] != "https://example.test/pr/123" {
 		t.Fatalf("first ask = %v", first)
 	}
+	if got := fmt.Sprint(first["choices"]); got != "[map[key:y label:yes] map[key:n label:no]]" || first["revision"] != float64(0) {
+		t.Fatalf("first ask choices and revision = %v", first)
+	}
+	if _, err := time.Parse(time.RFC3339, first["created_at"].(string)); err != nil {
+		t.Fatalf("created_at: %v", err)
+	}
+	if second := list["asks"].([]any)[1].(map[string]any); fmt.Sprint(second["choices"]) != "[]" {
+		t.Fatalf("notice choices = %v", second["choices"])
+	}
 	toon := runCommand(t, []string{"operator", "list"})
+	if strings.Contains(toon.stdout, "choices") || strings.Contains(toon.stdout, "created_at") {
+		t.Fatalf("toon list gained JSON fields: %q", toon.stdout)
+	}
 	if !strings.HasPrefix(toon.stdout, "open: 2\nblocking: 1\nfyi: 1\n") || !strings.Contains(toon.stdout, "asks[2]{rank,id,type,") {
 		t.Fatalf("toon list = %q", toon.stdout)
 	}
