@@ -121,8 +121,11 @@ func taskExecutionCommand(args []string, stdout io.Writer) int {
 		}
 		return write(stdout, executionDetail(execution, manager))
 	case "session":
+		if len(args) >= 2 && (args[1] == "end" || args[1] == "resume") {
+			return taskExecutionSessionEvent(args[1], args[2:], stdout, manager)
+		}
 		if len(args) < 5 || args[1] != "add" {
-			return writeError(stdout, "usage", taskExecutionSessionAddSynopsis, false, "Record provider-neutral execution session provenance")
+			return writeError(stdout, "usage", taskExecutionSessionSynopsis, false, "Record provider-neutral execution session provenance")
 		}
 		reference, ok := parseSessionReference(args[4:])
 		if !ok {

@@ -24,6 +24,7 @@ const (
 	StalledWaitUnverified  = "wait_unverified"
 	StalledIdle            = "idle"
 	StalledWatcherDead     = "watcher_dead"
+	StalledSessionEnded    = "session_ended"
 )
 
 // How a linked task that another task needs currently stands.
@@ -123,6 +124,16 @@ func stalledRows(snapshot StalledSnapshot, runner Runner, options StalledOptions
 			continue
 		}
 		open++
+		// A recorded end outranks the terminal probe: the terminal may run another
+		// program's agent by now, or the execution may be bound to no terminal.
+		if end, ended := SessionEnd(execution); ended {
+			detail := execution.ID + " agent session ended " + end.ObservedAt.UTC().Format(time.RFC3339)
+			if end.Detail != "" {
+				detail += " (" + end.Detail + ")"
+			}
+			rows = append(rows, row(StalledSessionEnded, detail, "Resume that session, or verify it ended and close its execution"))
+			continue
+		}
 		kind, code := probeStalledExecution(execution, runner)
 		switch kind {
 		case "":

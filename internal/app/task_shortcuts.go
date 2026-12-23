@@ -95,6 +95,14 @@ func taskBegin(args []string, stdout io.Writer, manager *lifecycle.Manager) int 
 	if derived.ExecutionClosed(execution) {
 		return writeError(stdout, "conflict", "Cannot begin a closed execution", false, "Create a successor execution for new work")
 	}
+	// Only a caller that binds itself owns the execution with its own session.
+	// The record is best effort: an attempt without one only misses the note
+	// that its session ended.
+	if values["--host"] == "" && values["--tmux-pane"] == "" {
+		if reference, ok := callerSession(); ok {
+			_ = manager.BeginSession(id, execution.ID, reference.Tool, reference.SessionID)
+		}
+	}
 	if manifest.Condition != "active" {
 		if _, err := manager.PublishRecord(id, "active", "", ""); err != nil {
 			return lifecycleError(stdout, err)

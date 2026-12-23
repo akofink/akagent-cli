@@ -25,6 +25,9 @@ func TestMain(m *testing.M) {
 		"XDG_STATE_HOME": filepath.Join(root, "state"),
 		// No test posts a notification unless it sets up a stub and turns this on.
 		"AKAGENT_OPERATOR_NOTIFY": "off",
+		// Tests run inside agent sessions must not record that session.
+		"CLAUDE_CODE_SESSION_ID": "",
+		"CLAUDE_PID":             "",
 	} {
 		if err := os.Setenv(key, value); err != nil {
 			fmt.Fprintln(os.Stderr, err)

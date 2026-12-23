@@ -17,7 +17,10 @@ const (
 	taskExecutionCreateSynopsis          = "Usage: akagent task execution create <task-id> --target <target> [--execution-id <id>] [--label <label>] [--command <command>] [--require <credential>] [--resource <resource-id>] [--worktree <path>]"
 	taskExecutionListSynopsis            = "Usage: akagent task execution list <task-id>"
 	taskExecutionInspectSynopsis         = "Usage: akagent task execution inspect <task-id> [<execution-id>]"
+	taskExecutionSessionSynopsis         = "Usage: akagent task execution session <add|end|resume>"
 	taskExecutionSessionAddSynopsis      = "Usage: akagent task execution session add <task-id> <execution-id> --tool <tool> --session-id <id> [--reference-path <path>]"
+	taskExecutionSessionEndSynopsis      = "Usage: akagent task execution session end --tool <tool> --session-id <id> [--reason <reason>] [--task-id <id> --execution-id <id>]"
+	taskExecutionSessionResumeSynopsis   = "Usage: akagent task execution session resume --tool <tool> --session-id <id> [--previous-session-id <id>] [--task-id <id> --execution-id <id>]"
 	taskExecutionEvidenceSynopsis        = "Usage: akagent task execution evidence <list|inspect> <task-id> <execution-id> [<capture-id>]"
 	taskExecutionEvidenceListSynopsis    = "Usage: akagent task execution evidence list <task-id> <execution-id>"
 	taskExecutionEvidenceInspectSynopsis = "Usage: akagent task execution evidence inspect <task-id> <execution-id> <capture-id>"
@@ -150,8 +153,10 @@ var commandTable = []commandUsage{
 	{path: "task execution publish", usage: taskExecutionPublishSynopsis},
 	{path: "task execution archive", usage: taskExecutionArchiveSynopsis},
 	{path: "task execution reconcile", usage: taskExecutionReconcileSynopsis},
-	{path: "task execution session", usage: taskExecutionSessionAddSynopsis},
+	{path: "task execution session", usage: taskExecutionSessionSynopsis},
 	{path: "task execution session add", usage: taskExecutionSessionAddSynopsis},
+	{path: "task execution session end", usage: taskExecutionSessionEndSynopsis},
+	{path: "task execution session resume", usage: taskExecutionSessionResumeSynopsis},
 	{path: "task execution evidence", usage: taskExecutionEvidenceSynopsis},
 	{path: "task execution evidence list", usage: taskExecutionEvidenceListSynopsis},
 	{path: "task execution evidence inspect", usage: taskExecutionEvidenceInspectSynopsis},
@@ -214,6 +219,7 @@ func rootHelp() helpView {
 		"task execution finish <task-id> <execution-id> --caller-id <id> --operation-id <id> --expected-revision <revision> --contract <name> --result <result>",
 		"task execution handoff <task-id> <predecessor-id> --successor-execution <id> --operation-id <id> --expected-revision <revision> --takeover-verified --predecessor-closed",
 		"task execution session add <task-id> <execution-id> --tool <tool> --session-id <id> [--reference-path <path>]",
+		"task execution session <end|resume> --tool <tool> --session-id <id>",
 		"task execution evidence <list|inspect> <task-id> <execution-id> [<capture-id>]",
 		"update [--source <path>]",
 		"worker inspect",

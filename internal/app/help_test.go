@@ -33,6 +33,7 @@ var dispatchers = map[string]string{
 // Commands matched by something other than a case or a comparison on args[0].
 var nestedCommands = []string{
 	"worker inspect", "id generate", "task execution session add",
+	"task execution session end", "task execution session resume",
 	"task execution evidence list", "task execution evidence inspect",
 }
 

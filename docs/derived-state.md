@@ -139,6 +139,7 @@ Lists non-terminal tasks that may have stopped without anything happening that w
 
 | Kind | Rule |
 | --- | --- |
+| `session_ended` | The agent session working on an open execution ended and has not been resumed, as recorded by [`task execution session end`](task-cli.md#agent-session-ends). It replaces the terminal rows for that execution, and applies even while the terminal shows an agent or the execution has no terminal. |
 | `execution_gone` | An open execution's bound pane or hc terminal is absent, reused, or ended. Unlike `task check`, this includes tmux answering that no server is running and hc answering `not_found`. Any other adapter failure is not a row. |
 | `agent_not_running` | An open execution's hc terminal is live with another foreground program, or its tmux pane reports `@agent_state=done`. |
 | `no_open_execution` | The task is `active`, has executions, and all of them are closed. |
@@ -148,7 +149,7 @@ Lists non-terminal tasks that may have stopped without anything happening that w
 | `watcher_dead` | A `watch.*` entry in the task's metadata records an open wait on this host and no process holds the lock on its recorded file. A live agent execution does not suppress it. A closed or malformed entry, another host, and a lock file that is missing or cannot be probed are not rows. See [watchers](task-cli.md#watchers-and-their-open-waits). |
 | `idle` | No other row applies, no execution is confirmed live, and the newest task or execution event is at least `--idle` old (default `72h`). |
 
-Tasks with disposition `deferred` report only `execution_gone`, `agent_not_running` and `watcher_dead`. `checked` counts non-terminal tasks, `total` counts rows, and `unreadable` names tasks whose records could not be loaded. Exit codes match `task check`.
+Tasks with disposition `deferred` report only `session_ended`, `execution_gone`, `agent_not_running` and `watcher_dead`. `checked` counts non-terminal tasks, `total` counts rows, and `unreadable` names tasks whose records could not be loaded. Exit codes match `task check`.
 
 ## Adapters
 

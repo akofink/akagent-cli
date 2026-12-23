@@ -174,6 +174,16 @@ akagent task update review-12 --metadata watch.approval=closed
 
 A watcher that exits without step 3, including one that gave up or was stopped, leaves the wait open and is reported as `watcher_dead`. Reuse the key for a restarted watcher; a closed key still counts toward the 64 entries. Terminal tasks produce no rows.
 
+## Agent session ends
+
+A provider hook records that an agent session ended, so a task quit without a closeout does not keep looking active. It is a note on the execution, not a completion: nothing is finished, delivered, published, or cleaned up, and `task stalled` lists the execution as `session_ended` until the session comes back.
+
+- `task begin` records the calling Claude Code session on the execution when the caller binds itself (no `--host` or `--tmux-pane`) and the process named by `CLAUDE_PID` is an ancestor. Beginning a flagged execution again clears its end.
+- `session end` and `session resume` apply to every open managed execution on this host that references the session, plus the launch execution named with `--task-id` and `--execution-id`. A session that owns none changes nothing.
+- The hook runs them inside the session's terminal. An end is skipped when another terminal is running the execution. A resume moves the binding to the caller's terminal when the recorded one no longer runs the execution.
+- After a context clear or an in-session branch, pass the earlier ID as `--previous-session-id` so the new session keeps its executions.
+- Ends and resumes are kept in the execution's `external_observations` with process state `session_ended` or `session_resumed`, the reason in `detail`.
+
 ## Explicit external records
 
 The `task external` family is the public creation boundary for caller-owned records.
@@ -211,6 +221,8 @@ akagent task execution handoff <task-id> <predecessor-id> --successor-execution 
 akagent task execution list <task-id>
 akagent task execution inspect <task-id> [<execution-id>]
 akagent task execution session add <task-id> <execution-id> --tool <tool> --session-id <id> [--reference-path <path>]
+akagent task execution session end --tool <tool> --session-id <id> [--reason <reason>] [--task-id <id> --execution-id <id>]
+akagent task execution session resume --tool <tool> --session-id <id> [--previous-session-id <id>] [--task-id <id> --execution-id <id>]
 akagent task execution evidence <list|inspect> <task-id> <execution-id> [<capture-id>]
 akagent task execution publish <task-id> <execution-id> --condition <condition> [--reason <reason>] [--activity <activity>]
 akagent task execution archive <task-id> <execution-id>
@@ -227,8 +239,8 @@ Human `task inspect` output includes the same revision.
 An execution can select one resource while coordinating other resources through the task ID.
 External callers can append typed provenance with `task execution observe`.
 Observation writes require `--caller-id`, `--operation-id`, and the current `--expected-revision`, plus source, timestamp, host, and boot provenance.
-Observation applies only to external executions, which start at revision `1`; `--expected-revision 0` is accepted syntactically and is rejected as a managed-record or stale-revision conflict, never as malformed input.
-A managed execution, whose revision starts at `0`, is closed with `task execution finish` and cannot receive observations.
+The `observe` command applies only to external executions, which start at revision `1`; `--expected-revision 0` is accepted syntactically and is rejected as a managed-record or stale-revision conflict, never as malformed input.
+A managed execution, whose revision starts at `0`, is closed with `task execution finish` and cannot receive `observe` calls; its only observations are [session ends and resumes](#agent-session-ends).
 Observations remain historical and do not change execution lifecycle state.
 External callers can finish an attempt with `task execution finish` by naming the completion contract and supplying the current revision.
 The same command closes a managed execution, including one whose revision is `0`, before or after the parent task is terminal.

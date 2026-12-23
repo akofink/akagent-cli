@@ -581,8 +581,11 @@ func (s *Store) ensureExecutionDir(taskID, executionID string) error {
 	return nil
 }
 
+// sameExecutionInputs compares a stored execution a with a repeated request b.
+// Session references are recorded after creation, so a request that names none
+// still matches.
 func sameExecutionInputs(a, b Execution) bool {
-	return a.ID == b.ID && a.TaskID == b.TaskID && a.Label == b.Label && a.Target == b.Target && a.Command == b.Command && strings.Join(a.Arguments, "\x00") == strings.Join(b.Arguments, "\x00") && a.Requirements == b.Requirements && a.ResourceID == b.ResourceID && a.WorkingDirectory == b.WorkingDirectory && a.Host == b.Host && a.TmuxPane == b.TmuxPane && (a.HC == nil || b.HC == nil || *a.HC == *b.HC) && (a.TmuxServer == "" || b.TmuxServer == "" || a.TmuxServer == b.TmuxServer) && slices.Equal(a.SessionReferences, b.SessionReferences)
+	return a.ID == b.ID && a.TaskID == b.TaskID && a.Label == b.Label && a.Target == b.Target && a.Command == b.Command && strings.Join(a.Arguments, "\x00") == strings.Join(b.Arguments, "\x00") && a.Requirements == b.Requirements && a.ResourceID == b.ResourceID && a.WorkingDirectory == b.WorkingDirectory && a.Host == b.Host && a.TmuxPane == b.TmuxPane && (a.HC == nil || b.HC == nil || *a.HC == *b.HC) && (a.TmuxServer == "" || b.TmuxServer == "" || a.TmuxServer == b.TmuxServer) && (len(b.SessionReferences) == 0 || slices.Equal(a.SessionReferences, b.SessionReferences))
 }
 
 func executionManifestEnvelope(taskID, executionID string, execution Execution) (Envelope, error) {
