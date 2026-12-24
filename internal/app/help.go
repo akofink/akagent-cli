@@ -66,6 +66,7 @@ const (
 type commandUsage struct {
 	path     string
 	usage    string
+	rule     string // shown under the usage line of --help only, not in usage errors
 	examples []string
 	view     any
 	hidden   bool // run by akagent itself, so left out of its group's list
@@ -88,7 +89,7 @@ var commandTable = []commandUsage{
 		"Bare `operator` on a terminal opens the interactive view; --once, --format, or a pipe prints the list (see docs/operator.md)",
 		"Kill switch: set AKAGENT_OPERATOR=off or create <state-root>/operator.disabled; `operator status` explains the state",
 	}},
-	{path: "operator ask", usage: operatorAskUsage, examples: []string{"akagent operator ask --from agent:one --type confirm --title \"Merge PR 123?\" --blocking --recommended n --dedupe pr123-merge", "akagent operator ask --from agent:one --type confirm --kind approval --title \"Merge PR 123?\" --blocking --recommended n --expires 2026-11-29T18:00:00-05:00 --dedupe pr123-approval"}},
+	{path: "operator ask", usage: operatorAskUsage, rule: operatorAskRule, examples: []string{"akagent operator ask --from agent:one --type confirm --title \"Merge PR 123?\" --blocking --recommended n --dedupe pr123-merge", "akagent operator ask --from agent:one --type confirm --kind approval --title \"Merge PR 123?\" --blocking --recommended n --expires 2026-11-29T18:00:00-05:00 --dedupe pr123-approval"}},
 	{path: "operator withdraw", usage: operatorWithdrawUsage, examples: []string{"akagent operator withdraw ask-agent-one-pr123-merge --from agent:one --reason \"the blocker is gone\""}},
 	{path: "operator listeners", usage: operatorListenersUsage, examples: []string{"akagent operator listeners --format json"}},
 	{path: "operator list", usage: operatorListUsage, examples: []string{"akagent operator list --format json"}},
@@ -258,7 +259,7 @@ func helpCommand(args []string, stdout io.Writer) (int, bool) {
 			listed = append(listed, child.path+" --help")
 		}
 	}
-	return write(stdout, helpView{Usage: command.usage, Commands: append(listed, command.examples...)}), true
+	return write(stdout, helpView{Usage: command.usage, Rule: command.rule, Commands: append(listed, command.examples...)}), true
 }
 
 // removedCommands are refused by dispatch with their own guidance.

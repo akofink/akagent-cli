@@ -44,3 +44,19 @@ func TestOperatorApprovalAskRequiresExpiry(t *testing.T) {
 		t.Fatalf("expiry lost: %s", list.stdout)
 	}
 }
+
+func TestOperatorAskHelpStatesApprovalRule(t *testing.T) {
+	setupOperatorTest(t)
+	help := runCommand(t, []string{"operator", "ask", "--help"})
+	lines := strings.Split(help.stdout, "\n")
+	want := `rule: "A choice with an option that cannot be undone is an approval: send it with --kind approval and --expires."`
+	if help.code != 0 || len(lines) < 3 || !strings.HasPrefix(lines[0], `usage: "Usage: akagent operator ask `) || lines[1] != want || !strings.HasPrefix(lines[2], "commands[2]: ") {
+		t.Fatalf("help = %d %s", help.code, help.stdout)
+	}
+	if bad := runCommand(t, []string{"operator", "ask"}); strings.Contains(bad.stdout, "cannot be undone") {
+		t.Fatalf("usage error = %s", bad.stdout)
+	}
+	if other := runCommand(t, []string{"operator", "list", "--help"}); strings.Contains(other.stdout, "rule:") {
+		t.Fatalf("other help = %s", other.stdout)
+	}
+}

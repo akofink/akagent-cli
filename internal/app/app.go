@@ -29,6 +29,7 @@ type identifierView struct {
 
 type helpView struct {
 	Usage    string   `json:"usage"`
+	Rule     string   `json:"rule,omitempty"`
 	Commands []string `json:"commands"`
 }
 
