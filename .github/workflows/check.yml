@@ -2,9 +2,10 @@ name: Check
 
 on:
   pull_request:
+  # Every branch, so a commit has its "test" status before main moves to it.
   push:
     branches:
-      - main
+      - '**'
 
 permissions:
   contents: read
