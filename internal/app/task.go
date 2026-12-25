@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,14 +20,23 @@ var taskSubcommands = []string{
 }
 
 type taskEventsView struct {
-	TaskID string          `json:"task_id"`
-	Events []taskEventView `json:"events"`
+	TaskID   string              `json:"task_id"`
+	Events   []taskEventView     `json:"events"`
+	Replaced []replacedEventView `json:"replaced,omitempty"`
 }
 
 type taskEventView struct {
 	Sequence   int    `json:"sequence"`
 	ObservedAt string `json:"observed_at"`
 	Operation  string `json:"operation"`
+}
+
+type replacedEventView struct {
+	Sequence  int    `json:"sequence"`
+	Record    string `json:"record"`
+	Condition string `json:"condition"`
+	Reason    string `json:"reason"`
+	Activity  string `json:"activity"`
 }
 
 func taskCommandUsage() string {
@@ -68,7 +78,7 @@ func taskCommand(args []string, stdout io.Writer) int {
 	case "repair":
 		return taskRepair(args[1:], stdout, state, manager)
 	case "begin":
-		return taskBegin(args[1:], stdout, manager)
+		return taskBegin(args[1:], stdout, state, manager)
 	case "deliver":
 		return taskDeliver(args[1:], stdout, state, manager)
 	case "external":
@@ -209,6 +219,12 @@ func taskCommand(args []string, stdout io.Writer) int {
 				ObservedAt: event.ObservedAt.UTC().Format(time.RFC3339Nano),
 				Operation:  event.Event.Operation,
 			})
+			if event.Event.Operation == replacedOperation {
+				var kept replacedView
+				if json.Unmarshal([]byte(event.Event.Detail), &kept) == nil {
+					result.Replaced = append(result.Replaced, replacedEventView{Sequence: event.Sequence, Record: kept.Record, Condition: kept.Condition, Reason: kept.Reason, Activity: kept.Activity})
+				}
+			}
 		}
 		return write(stdout, result)
 	case "inspect":

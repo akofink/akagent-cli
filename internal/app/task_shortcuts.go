@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -62,7 +63,7 @@ func shortcutOptions(args []string, allowed map[string]bool) (map[string]string,
 	return values, true
 }
 
-func taskBegin(args []string, stdout io.Writer, manager *lifecycle.Manager) int {
+func taskBegin(args []string, stdout io.Writer, state *store.Store, manager *lifecycle.Manager) int {
 	if len(args) < 2 {
 		return writeError(stdout, "usage", beginUsage, false, "Provide stable task and execution identities")
 	}
@@ -88,12 +89,20 @@ func taskBegin(args []string, stdout io.Writer, manager *lifecycle.Manager) int 
 	if derived.TaskTerminal(manifest) {
 		return writeError(stdout, "conflict", "Cannot begin a terminal task", false, "Inspect the task and create a new task for new work")
 	}
-	execution, _, err := manager.BeginExecution(id, lifecycle.ExecutionRequest{ID: values["--execution-id"], Target: "external", Command: values["--command"], Host: host, TmuxPane: pane, TmuxServer: bindTmuxServer(host, pane), HC: bindHC(host, pane, values["--execution-id"])}, values["--takeover-from"])
+	execution, created, err := manager.BeginExecution(id, lifecycle.ExecutionRequest{ID: values["--execution-id"], Target: "external", Command: values["--command"], Host: host, TmuxPane: pane, TmuxServer: bindTmuxServer(host, pane), HC: bindHC(host, pane, values["--execution-id"])}, values["--takeover-from"])
 	if err != nil {
 		return lifecycleError(stdout, err)
 	}
 	if derived.ExecutionClosed(execution) {
 		return writeError(stdout, "conflict", "Cannot begin a closed execution", false, "Create a successor execution for new work")
+	}
+	if !created {
+		if successor, err := handoffSuccessor(manager, id, execution); err != nil {
+			return lifecycleError(stdout, err)
+		} else if successor != "" {
+			return writeError(stdout, "conflict", fmt.Sprintf("Execution %s is handed off and execution %s of task %s is open; beginning %s again would remove the handed off marker that the handoff needs", execution.ID, successor, id, execution.ID), false,
+				fmt.Sprintf("The successor runs `akagent task execution handoff %[1]s %[2]s --successor-execution %[3]s`. If the handoff is abandoned and %[2]s is yours to resume, publish `akagent task execution publish %[1]s %[2]s --condition active` first", id, execution.ID, successor))
+		}
 	}
 	// Only a caller that binds itself owns the execution with its own session.
 	// The record is best effort: an attempt without one only misses the note
@@ -102,6 +111,20 @@ func taskBegin(args []string, stdout io.Writer, manager *lifecycle.Manager) int 
 		if reference, ok := callerSession(); ok {
 			_ = manager.BeginSession(id, execution.ID, reference.Tool, reference.SessionID)
 		}
+	}
+	// Activating a record drops its reason and activity, so keep them first.
+	var replaced []replacedView
+	for _, record := range []replacedView{
+		{Record: "task", Condition: manifest.Condition, Reason: manifest.Reason, Activity: manifest.Activity},
+		{Record: "execution:" + execution.ID, Condition: execution.Condition, Reason: execution.Reason, Activity: execution.Activity},
+	} {
+		if record.Condition == "active" || record.Reason == "" && record.Activity == "" {
+			continue
+		}
+		if err := recordReplaced(state, id, record); err != nil {
+			return lifecycleError(stdout, err)
+		}
+		replaced = append(replaced, record)
 	}
 	if manifest.Condition != "active" {
 		if _, err := manager.PublishRecord(id, "active", "", ""); err != nil {
@@ -121,7 +144,46 @@ func taskBegin(args []string, stdout io.Writer, manager *lifecycle.Manager) int 
 	if err != nil {
 		return lifecycleError(stdout, err)
 	}
+	detail.Replaced = replaced
 	return write(stdout, detail)
+}
+
+// replacedOperation marks the task event that keeps what begin overwrote.
+const replacedOperation = "replaced"
+
+type replacedView struct {
+	Record    string `json:"record"`
+	Condition string `json:"condition"`
+	Reason    string `json:"reason"`
+	Activity  string `json:"activity"`
+}
+
+func recordReplaced(state *store.Store, taskID string, record replacedView) error {
+	detail, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	_, err = state.AppendEvent(taskID, store.Event{Operation: replacedOperation, Outcome: record.Condition, Detail: string(detail)})
+	return err
+}
+
+// handoffSuccessor names an open execution that may still need the handed off
+// marker of execution, or "" when there is none or execution carries no marker.
+func handoffSuccessor(manager *lifecycle.Manager, taskID string, execution store.Execution) (string, error) {
+	handedOff := func(e store.Execution) bool { return e.Condition == "waiting" && e.Activity == "handed off" }
+	if !handedOff(execution) {
+		return "", nil
+	}
+	others, err := manager.ListExecutions(taskID)
+	if err != nil {
+		return "", err
+	}
+	for _, other := range others {
+		if other.ID != execution.ID && !derived.ExecutionClosed(other) && !handedOff(other) {
+			return other.ID, nil
+		}
+	}
+	return "", nil
 }
 
 // beginTask adopts the managed task already recorded under id and title,

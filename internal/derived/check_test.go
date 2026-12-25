@@ -46,6 +46,10 @@ func (f fixtureRunner) Run(_ context.Context, name string, args ...string) ([]by
 		return nil, errors.New("unknown api")
 	}
 	switch {
+	case strings.HasSuffix(key, "--show-toplevel --git-common-dir"):
+		return []byte(f.path + "\n" + f.path + "/.git\n"), nil
+	case strings.HasSuffix(key, "--git-common-dir"):
+		return []byte(f.path + "/.git\n"), nil
 	case strings.HasSuffix(key, "rev-parse --show-toplevel"):
 		return []byte(f.path + "\n"), nil
 	case strings.HasSuffix(key, "config --get remote.origin.url"):
