@@ -50,7 +50,7 @@ func taskCommand(args []string, stdout io.Writer) int {
 		}
 	case "resource":
 		if len(args) > 1 && args[1] == "clean" {
-			return removedCommandError(stdout, "task resource clean", "External tools own worktree and credential cleanup; retain cleanup debt in the record")
+			return removedCommandError(stdout, "task resource clean", "External tools own worktree and credential cleanup; remove finished, clean and published ones without asking, and record only what you had to keep")
 		}
 	}
 	state, err := store.Open()

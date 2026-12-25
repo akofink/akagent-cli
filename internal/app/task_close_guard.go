@@ -61,7 +61,7 @@ func resultWarning(execution store.Execution, result string) string {
 	if execution.Provenance == store.ProvenanceExternal || result == "succeeded" || result == "failed" {
 		return ""
 	}
-	return fmt.Sprintf("Execution %s is closed with a result that is neither `succeeded` nor `failed`, so automatic closeout cannot match it and will not clean up this attempt. Tell whoever launched it, or close it out by hand; next time pass `--result succeeded` or `--result failed` and put the description elsewhere", execution.ID)
+	return fmt.Sprintf("Execution %s is closed with a result that is neither `succeeded` nor `failed`, so automatic closeout cannot match it and will not clean up this attempt. Tell whoever launched it, or clean up what is verified finished yourself without asking the operator; next time pass `--result succeeded` or `--result failed` and put the description elsewhere", execution.ID)
 }
 
 // refuseArchiveOverOwnExecution stops an agent from archiving its task and
