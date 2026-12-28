@@ -1,8 +1,11 @@
 package app
 
 import (
+	"os"
 	"strings"
 	"testing"
+
+	"github.com/akofink/akagent-cli/internal/store"
 )
 
 func TestBeginAndDeliverWithResourceAndRetry(t *testing.T) {
@@ -95,4 +98,77 @@ func TestBeginRefusesSecondOpenAttempt(t *testing.T) {
 	refused(begin("fourth"), "open execution: third")
 	mustRun(t, []string{"task", "execution", "finish", "guarded", "third", "--caller-id", "agent", "--operation-id", "ended", "--expected-revision", "0", "--contract", "implementation", "--result", "unverified"},
 		begin("fourth"))
+}
+
+func TestRefusedFirstBeginLeavesNoTask(t *testing.T) {
+	for _, tc := range []struct {
+		name, execution, message string
+		extra                    []string
+		code                     int
+	}{
+		{name: "invalid execution ID", execution: "bad id", message: "Invalid execution ID", code: 2},
+		{name: "missing takeover", execution: "attempt", message: "--takeover-from missing is not an execution of task fresh",
+			extra: []string{"--takeover-from", "missing"}, code: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t, nil)
+			begin := []string{"task", "begin", "fresh", "--title", "Fresh work", "--execution-id", tc.execution, "--command", "pi"}
+			result := runCommand(t, append(begin, tc.extra...))
+			if result.code != tc.code || !strings.Contains(result.stdout, tc.message) {
+				t.Fatalf("want exit %d and %q, got %+v", tc.code, tc.message, result)
+			}
+			if after := w.read(); !equalFiles(w.current.files, after.files) {
+				t.Fatalf("refused begin changed the store: %s", differences(w.current.files, after.files))
+			}
+		})
+	}
+}
+
+func TestEndedTaskGuards(t *testing.T) {
+	w := newWorld(t, nil)
+	mustRun(t,
+		[]string{"task", "begin", "ended", "--title", "Work", "--execution-id", "first", "--command", "pi"},
+		[]string{"task", "execution", "create", "ended", "--execution-id", "second", "--target", "external"},
+		[]string{"task", "finish", "ended", "succeeded", "done"},
+	)
+	create := []string{"task", "execution", "create", "ended", "--execution-id", "late", "--target", "external"}
+	refused := func(args []string, message string) {
+		t.Helper()
+		before := w.read()
+		result := runCommand(t, args)
+		if result.code != 1 || !strings.Contains(result.stdout, message) ||
+			!strings.Contains(result.stdout, "Create a new task with `akagent task begin` to continue the work") {
+			t.Fatalf("%v: expected conflict with %q and recovery, got %+v", args, message, result)
+		}
+		if after := w.read(); !equalFiles(before.files, after.files) {
+			t.Fatalf("refused %v changed the store: %s", args, differences(before.files, after.files))
+		}
+	}
+	refused(create, "Cannot create an execution for terminal task ended")
+	mustRun(t, []string{"task", "archive", "ended"})
+	refused(create, "Cannot create an execution for terminal task ended")
+	refused([]string{"task", "publish", "ended", "--condition", "active"}, "Cannot publish archived task ended as active")
+	refused([]string{"task", "disposition", "ended", "in-flight", "--reason", "resume"}, "Cannot set archived task ended to in-flight")
+}
+
+func TestTerminalTaskExecutionCreateCanRepairPartialWrite(t *testing.T) {
+	w := newWorld(t, nil)
+	mustRun(t, []string{"task", "create", "--task-id", "partial", "--title", "Partial work"})
+	// The execution file made it to disk, but the task index did not.
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := w.state.CreateExecution("partial", store.Execution{
+		ID: "attempt", TaskID: "partial", Target: "tool", Label: "tool", Host: host, Lifecycle: "created", Condition: "none",
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	mustRun(t, []string{"task", "finish", "partial", "succeeded", "done"})
+	retry := []string{"task", "execution", "create", "partial", "--execution-id", "attempt", "--target", "tool"}
+	requireContains(t, "wrong inputs", runCommand(t, append(retry, "--command", "different")), 1,
+		"Cannot create an execution for terminal task partial")
+	mustRun(t, retry)
+	requireContains(t, "repaired index", runCommand(t, []string{"task", "execution", "inspect", "partial", "attempt"}), 0, "id: attempt")
+	requireContains(t, "already indexed", runCommand(t, retry), 1, "Cannot create an execution for terminal task partial")
 }

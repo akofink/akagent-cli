@@ -90,8 +90,8 @@ func TestHandoffRefusalNamesEveryFailedPreconditionAndRecovery(t *testing.T) {
 	requireContains(t, "repeat with new operation", handoff("old-orch", "old-orch-01", "old-orch-02", "handoff-6", "1"), 1,
 		"predecessor execution old-orch-01 is already closed (handed off to successor old-orch-02)", "No handoff is needed")
 
-	mustRun(t, []string{"task", "finish", "new-orch", "succeeded", "done"})
-	mustRun(t, []string{"task", "execution", "create", "new-orch", "--execution-id", "new-orch-02", "--target", "tool"})
+	mustRun(t, []string{"task", "execution", "create", "new-orch", "--execution-id", "new-orch-02", "--target", "tool"},
+		[]string{"task", "finish", "new-orch", "succeeded", "done"})
 	requireContains(t, "terminal task", handoff("new-orch", "new-orch-01", "new-orch-02", "handoff-7", "0"), 1, "task new-orch is terminal (finished, result done)")
 }
 

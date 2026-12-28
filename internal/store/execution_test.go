@@ -38,7 +38,7 @@ func TestExecutionRoundTripAndIndependentArchive(t *testing.T) {
 func TestExecutionSessionReferencesRoundTripAndArchive(t *testing.T) {
 	state := openTest(t)
 	taskID := validTaskID(t)
-	if err := state.WriteManifest(taskID, Manifest{Title: "sessions", Lifecycle: "stopped"}); err != nil {
+	if err := state.WriteManifest(taskID, Manifest{Title: "sessions", Lifecycle: "created"}); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "session.json")
@@ -57,6 +57,9 @@ func TestExecutionSessionReferencesRoundTripAndArchive(t *testing.T) {
 		},
 	}
 	if _, _, err := state.CreateExecution(taskID, execution, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.WriteManifest(taskID, Manifest{Title: "sessions", ExecutionIDs: execution.ID, Lifecycle: "stopped"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(missingPath); err != nil {
@@ -152,10 +155,13 @@ func TestManagedExecutionFinishRequiresTerminalTaskAndPreservesProvenance(t *tes
 func TestManagedExecutionFinishIsRevisionCheckedUnderConcurrency(t *testing.T) {
 	state := openTest(t)
 	taskID := "019fe8f2-ac67-7406-a6e6-2717b2cd31c7"
-	if err := state.WriteManifest(taskID, Manifest{Title: "race", Lifecycle: "finished", ArchiveState: "complete"}); err != nil {
+	if err := state.WriteManifest(taskID, Manifest{Title: "race", Lifecycle: "created"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := state.CreateExecution(taskID, Execution{ID: "race-1", TaskID: taskID, Label: "external", Target: "external", Lifecycle: "created", Condition: "active"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.WriteManifest(taskID, Manifest{Title: "race", ExecutionIDs: "race-1", Lifecycle: "finished", ArchiveState: "complete"}); err != nil {
 		t.Fatal(err)
 	}
 	errors := make(chan error, 2)

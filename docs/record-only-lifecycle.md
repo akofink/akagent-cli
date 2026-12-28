@@ -53,6 +53,10 @@ akagent task execution create <task-id> \
 
 These commands persist caller-declared facts without resolving repository names, checking revisions, reading paths, starting processes, invoking Git, inspecting tmux, or reading provider files.
 
+`task execution create` permits multiple open executions on a nonterminal managed task.
+A terminal task refuses execution creation. Use `akagent task begin` with a new task ID to continue the work.
+Existing executions can still be closed after their task ends. If a partial write recorded an execution without adding it to the task's index, retry the original execution creation with identical inputs to repair the index.
+
 ## Observations and references
 
 Publish record conditions and activity:
@@ -103,6 +107,9 @@ Equivalent retries are successful no-ops.
 Stale revisions, changed operation inputs, wrong callers, and terminal mutations return conflicts.
 
 ## Completion and archive
+
+An archived task refuses `task publish --condition active` and `task disposition in-flight`.
+Use a new task to resume the work.
 
 Completion is explicit and is checked against the caller's contract outside the core.
 

@@ -294,6 +294,10 @@ func (m *Manager) PublishRecord(id, condition, reason, activity string) (store.M
 		return store.Manifest{}, validationError("condition must be active, waiting, blocked, failed, or none")
 	}
 	manifest, err := m.Store.UpdateManifest(id, func(manifest *store.Manifest) error {
+		if condition == "active" && manifest.ArchiveState == archiveComplete {
+			return &store.Error{Kind: store.KindConflict, Message: fmt.Sprintf("Cannot publish archived task %s as active", id),
+				Recovery: "Create a new task with `akagent task begin` to continue the work"}
+		}
 		manifest.Condition, manifest.Reason, manifest.Activity, manifest.HeartbeatAt = condition, reason, activity, m.now()
 		return nil
 	})

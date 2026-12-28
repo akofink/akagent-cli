@@ -164,7 +164,8 @@ func validateHCBinding(binding *HCBinding) error {
 	return nil
 }
 
-func validateExecution(execution Execution) error {
+// Validate checks the inputs of a new execution before they are recorded.
+func (execution Execution) Validate() error {
 	if err := validateExecutionID(execution.ID); err != nil {
 		return err
 	}
@@ -244,7 +245,7 @@ func (s *Store) WriteExecution(taskID string, execution Execution) error {
 	if err := validateTaskID(taskID); err != nil {
 		return err
 	}
-	if err := validateExecution(execution); err != nil {
+	if err := execution.Validate(); err != nil {
 		return err
 	}
 	if execution.TaskID != "" && execution.TaskID != taskID {
@@ -261,17 +262,25 @@ func (s *Store) CreateExecution(taskID string, execution Execution, admit func([
 	if err := validateTaskID(taskID); err != nil {
 		return false, Execution{}, err
 	}
-	if err := validateExecution(execution); err != nil {
+	if err := execution.Validate(); err != nil {
 		return false, Execution{}, err
 	}
 	execution.TaskID = taskID
 	var created bool
 	var existing Execution
 	err := s.WithLock(taskID, func() error {
-		if _, err := s.ReadManifest(taskID); err != nil {
+		manifest, err := s.readManifestLocked(taskID)
+		if err != nil {
 			return err
 		}
 		current, err := s.ReadExecution(taskID, execution.ID)
+		// An exact retry can still repair a partial write that recorded
+		// the execution before adding it to the task's execution index.
+		needsProjection := err == nil && !slices.Contains(strings.Split(manifest.ExecutionIDs, ","), execution.ID) && sameExecutionInputs(current, execution)
+		if (externalTaskTerminal(manifest) || manifest.Lifecycle == "stopped") && !needsProjection {
+			return newError(KindConflict, fmt.Sprintf("Cannot create an execution for terminal task %s", taskID),
+				"Create a new task with `akagent task begin` to continue the work")
+		}
 		if err == nil {
 			existing = current
 			if !sameExecutionInputs(current, execution) {
@@ -552,7 +561,7 @@ func (s *Store) ReadExecutionArchive(taskID, executionID string) (ExecutionArchi
 }
 
 func (s *Store) writeExecutionLocked(taskID string, execution Execution) error {
-	if err := validateExecution(execution); err != nil {
+	if err := execution.Validate(); err != nil {
 		return err
 	}
 	if err := s.ensureExecutionDir(taskID, execution.ID); err != nil {

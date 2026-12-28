@@ -60,6 +60,10 @@ func (m *Manager) SetDisposition(id string, disposition WorkDisposition, reason 
 				Retryable: false,
 			}
 		}
+		if disposition == DispositionInFlight && manifest.ArchiveState == archiveComplete {
+			return &store.Error{Kind: store.KindConflict, Message: fmt.Sprintf("Cannot set archived task %s to in-flight", id),
+				Recovery: "Create a new task with `akagent task begin` to continue the work"}
+		}
 		if manifest.Disposition == string(disposition) && manifest.DispositionReason == reason {
 			return nil
 		}

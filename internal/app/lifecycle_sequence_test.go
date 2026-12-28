@@ -395,17 +395,14 @@ func (w *world) step(args []string) *violation {
 	}
 
 	if !ok && !equalFiles(before.files, after.files) {
-		if !w.knownBeginResidue(args, before, after) {
-			return &violation{ruleRefused, result.stdout + differences(before.files, after.files)}
-		}
-		w.stats[gapBeginResidue]++
+		return &violation{ruleRefused, result.stdout + differences(before.files, after.files)}
 	}
 	for id, task := range after.tasks {
 		previous := before.tasks[id]
 		if !terminal(previous.manifest) {
 			continue
 		}
-		if (verb == "begin" || verb == "external execution create") && slices.Contains(args, id) {
+		if (verb == "begin" || verb == "execution create" || verb == "external execution create") && slices.Contains(args, id) {
 			if _, had := previous.executions[flagValue(args, "--execution-id")]; !had {
 				w.stats["new execution attempted on a terminal task"]++
 			}
@@ -414,12 +411,7 @@ func (w *world) step(args []string) *violation {
 			if _, had := previous.executions[executionID]; had {
 				continue
 			}
-			// Known gap: `task execution create` does not refuse a terminal
-			// managed task. Remove this exception when it does.
-			if verb != "execution create" {
-				return &violation{ruleTerminal, fmt.Sprintf("task %s gained execution %s", id, executionID)}
-			}
-			w.stats[gapTerminalCreate]++
+			return &violation{ruleTerminal, fmt.Sprintf("task %s gained execution %s", id, executionID)}
 		}
 	}
 	if verb == "begin" && ok {
@@ -570,39 +562,6 @@ func (w *world) checkRevision(args []string, ok bool, before, after storeRecords
 	}
 	w.stats["accepted a stale replay"]++
 	return nil
-}
-
-// The known gaps, counted so that the walks fail once one is closed.
-const (
-	gapTerminalCreate = "used the exception for execution create on a terminal task"
-	gapBeginResidue   = "used the exception for a task left by a refused begin"
-)
-
-// knownBeginResidue allows one known gap: `task begin` creates the task before
-// it validates the execution, so a refused first attempt leaves a new task with
-// no execution. Remove this exception when begin refuses without writing.
-func (w *world) knownBeginResidue(args []string, before, after storeRecords) bool {
-	if commandVerb(args) != "begin" || before.tasks[args[2]].exists {
-		return false
-	}
-	// Nothing outside the new task may differ. Its parent directory appears
-	// with the first task.
-	tasks := filepath.Join(w.state.Root(), "tasks")
-	own := filepath.Join(tasks, args[2])
-	outside := func(files map[string]string) map[string]string {
-		kept := map[string]string{}
-		for path, data := range files {
-			if path != tasks && path != own && !strings.HasPrefix(path, own+string(filepath.Separator)) {
-				kept[path] = data
-			}
-		}
-		return kept
-	}
-	if !equalFiles(outside(before.files), outside(after.files)) {
-		return false
-	}
-	task := after.tasks[args[2]]
-	return task.exists && len(task.executions) == 0 && len(task.resources) == 0 && task.manifest.Condition == "none"
 }
 
 func terminal(manifest store.Manifest) bool {
@@ -760,7 +719,7 @@ func TestLifecycleSequences(t *testing.T) {
 	// The rules hold vacuously unless the walks reach the states they guard.
 	wanted := []string{
 		"refused", "refused a stale write", "accepted a stale replay", "new execution attempted on a terminal task",
-		"began by takeover", "began beside a handed off attempt", gapTerminalCreate, gapBeginResidue,
+		"began by takeover", "began beside a handed off attempt",
 	}
 	// Each guarded write succeeded after its stale probe, so the probe reached
 	// the revision check.

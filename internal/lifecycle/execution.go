@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/akofink/akagent-cli/internal/derived"
@@ -11,17 +12,57 @@ import (
 )
 
 func (m *Manager) CreateExecution(taskID string, request ExecutionRequest) (store.Execution, bool, error) {
-	return m.createExecution(taskID, request, nil)
+	execution, err := m.executionIntent(taskID, request)
+	if err != nil {
+		return store.Execution{}, false, err
+	}
+	manifest, err := m.Inspect(taskID)
+	if err != nil {
+		return store.Execution{}, false, err
+	}
+	if manifest.Provenance == store.ProvenanceExternal {
+		return store.Execution{}, false, externalRecordOperationError("task", taskID)
+	}
+	return m.createExecution(manifest, execution, nil)
 }
 
-// BeginExecution creates an attempt that must be the only open one on its task.
-// Other open attempts are allowed only when they published a handoff, or when
-// takeoverFrom names the one being replaced. Repeating an existing execution ID
-// stays idempotent.
-func (m *Manager) BeginExecution(taskID string, request ExecutionRequest, takeoverFrom string) (store.Execution, bool, error) {
-	return m.createExecution(taskID, request, func(others []store.Execution) error {
+// BeginExecution adopts a matching task or records its intent after checking
+// that the first attempt is admissible. Existing tasks use the normal
+// per-task admission check for new attempts.
+func (m *Manager) BeginExecution(taskID, title string, request ExecutionRequest, takeoverFrom string) (store.Manifest, store.Execution, bool, error) {
+	execution, err := m.executionIntent(taskID, request)
+	if err != nil {
+		return store.Manifest{}, store.Execution{}, false, err
+	}
+	manifest, err := m.Inspect(taskID)
+	if store.IsKind(err, store.KindNotFound) {
+		if err := execution.Validate(); err != nil {
+			return store.Manifest{}, store.Execution{}, false, err
+		}
+		if err := admitAttempt(taskID, nil, takeoverFrom); err != nil {
+			return store.Manifest{}, store.Execution{}, false, err
+		}
+		created, err := m.CreateRecord(CreateRequest{ID: taskID, Title: title})
+		if err != nil {
+			return store.Manifest{}, store.Execution{}, false, err
+		}
+		manifest = created.Manifest
+	} else if err != nil {
+		return store.Manifest{}, store.Execution{}, false, err
+	}
+	if manifest.Title != title {
+		return store.Manifest{}, store.Execution{}, false, &store.Error{Kind: store.KindConflict, Message: "task inputs conflict with the existing task"}
+	}
+	if manifest.Provenance == store.ProvenanceExternal {
+		return store.Manifest{}, store.Execution{}, false, externalRecordOperationError("task", taskID)
+	}
+	if derived.TaskTerminal(manifest) {
+		return store.Manifest{}, store.Execution{}, false, &store.Error{Kind: store.KindConflict, Message: "Cannot begin a terminal task", Recovery: "Inspect the task and create a new task for new work"}
+	}
+	current, created, err := m.createExecution(manifest, execution, func(others []store.Execution) error {
 		return admitAttempt(taskID, others, takeoverFrom)
 	})
+	return manifest, current, created, err
 }
 
 func admitAttempt(taskID string, others []store.Execution, takeoverFrom string) error {
@@ -50,21 +91,14 @@ func admitAttempt(taskID string, others []store.Execution, takeoverFrom string) 
 			taskID, open[0])}
 }
 
-func (m *Manager) createExecution(taskID string, request ExecutionRequest, admit func([]store.Execution) error) (store.Execution, bool, error) {
+func (m *Manager) executionIntent(taskID string, request ExecutionRequest) (store.Execution, error) {
 	if taskID == "" || request.Target == "" {
-		return store.Execution{}, false, validationError("task ID and execution target are required")
-	}
-	manifest, err := m.Inspect(taskID)
-	if err != nil {
-		return store.Execution{}, false, err
-	}
-	if manifest.Provenance == store.ProvenanceExternal {
-		return store.Execution{}, false, externalRecordOperationError("task", taskID)
+		return store.Execution{}, validationError("task ID and execution target are required")
 	}
 	if request.ID == "" {
 		id, err := uuid.NewV7()
 		if err != nil {
-			return store.Execution{}, false, errors.New("failed to generate an execution ID")
+			return store.Execution{}, errors.New("failed to generate an execution ID")
 		}
 		request.ID = id.String()
 	}
@@ -72,27 +106,33 @@ func (m *Manager) createExecution(taskID string, request ExecutionRequest, admit
 		request.Label = request.Target
 	}
 	if strings.ContainsAny(request.Label, "\r\n") || strings.TrimSpace(request.Label) == "" {
-		return store.Execution{}, false, validationError("execution label must be a non-empty single line")
+		return store.Execution{}, validationError("execution label must be a non-empty single line")
 	}
-	execution := store.Execution{
+	return store.Execution{
 		ID: request.ID, TaskID: taskID, Label: request.Label, Target: request.Target,
 		Command: request.Command, Arguments: append([]string(nil), request.Arguments...),
 		Requirements: strings.Join(unique(request.Requirements), ","), ResourceID: request.ResourceID,
 		WorkingDirectory: request.WorkingDirectory, Host: request.Host, TmuxPane: request.TmuxPane, TmuxServer: request.TmuxServer, HC: request.HC,
 		Lifecycle: "created", Condition: "none", HeartbeatAt: m.now(),
-	}
+	}, nil
+}
+
+func (m *Manager) createExecution(manifest store.Manifest, execution store.Execution, admit func([]store.Execution) error) (store.Execution, bool, error) {
+	taskID := execution.TaskID
 	created, existing, err := m.Store.CreateExecution(taskID, execution, admit)
 	if err != nil {
 		return store.Execution{}, false, err
 	}
-	if _, err := m.Store.UpdateManifest(taskID, func(task *store.Manifest) error {
-		task.ExecutionIDs = appendResourceID(task.ExecutionIDs, request.ID)
-		return nil
-	}); err != nil {
-		return store.Execution{}, false, err
+	if created || !slices.Contains(strings.Split(manifest.ExecutionIDs, ","), execution.ID) {
+		if _, err := m.Store.UpdateManifest(taskID, func(task *store.Manifest) error {
+			task.ExecutionIDs = appendResourceID(task.ExecutionIDs, execution.ID)
+			return nil
+		}); err != nil {
+			return store.Execution{}, false, err
+		}
 	}
 	if created {
-		if _, err := m.Store.AppendExecutionEvent(taskID, request.ID, store.Event{Operation: "create", Outcome: "intent"}); err != nil {
+		if _, err := m.Store.AppendExecutionEvent(taskID, execution.ID, store.Event{Operation: "create", Outcome: "intent"}); err != nil {
 			return store.Execution{}, false, err
 		}
 	}
