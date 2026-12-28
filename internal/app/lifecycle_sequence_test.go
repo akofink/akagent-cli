@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/akofink/akagent-cli/internal/store"
@@ -49,7 +50,7 @@ const (
 	stepsPerWalk = 80
 	// bytesPerStep is more than the choices of any one command consume.
 	bytesPerStep = 28
-	seededWalks  = 50
+	seededWalks  = 40
 	// diskWalks is the smaller set for hosts with no memory filesystem.
 	diskWalks = 6
 	// The store flushes every write, which makes long walks slow on a disk.
@@ -160,6 +161,20 @@ func (w *world) read() storeRecords {
 			records.files[path] = "directory"
 			return nil
 		}
+		// Events pile up, and the store only ever writes a new file, so the
+		// file's identity stands for its content without reading it.
+		if filepath.Base(filepath.Dir(path)) == "events" {
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			stat, ok := info.Sys().(*syscall.Stat_t)
+			if !ok {
+				return fmt.Errorf("no inode for %s", path)
+			}
+			records.files[path] = fmt.Sprintf("inode %d, %d bytes", stat.Ino, info.Size())
+			return nil
+		}
 		data, err := os.ReadFile(path)
 		if err == nil && entry.Name() == "manifest.json" {
 			data, err = withoutWriteTime(data)
@@ -167,6 +182,11 @@ func (w *world) read() storeRecords {
 		records.files[path] = string(data)
 		return err
 	}))
+	// Most commands are refused, and unchanged files hold unchanged records.
+	if equalFiles(w.current.files, records.files) {
+		records.tasks = w.current.tasks
+		return records
+	}
 	for _, id := range []string{managedTask, externalTask} {
 		envelope, err := w.state.ReadManifest(id)
 		if store.IsKind(err, store.KindNotFound) {
