@@ -26,8 +26,9 @@ import (
 const (
 	maxCardFileBytes   = 128 << 10
 	maxFigureBytes     = 512 << 10
+	maxPNGBytes        = 2 << 20 // a screenshot needs more than a drawing
 	maxFigures         = 16
-	maxCardTotalBytes  = 2 << 20
+	maxCardTotalBytes  = 4 << 20
 	snapshotDirName    = "card-snapshots"
 	snapshotCardSuffix = ".md"
 )
@@ -71,6 +72,14 @@ const maxFigureNames = 512
 
 var figureTypes = map[string]string{
 	".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
+}
+
+// figureLimit is the largest figure of this name the page reads.
+func figureLimit(name string) int64 {
+	if strings.EqualFold(filepath.Ext(name), ".png") {
+		return maxPNGBytes
+	}
+	return maxFigureBytes
 }
 
 // loadedCard is what an ask's card is made of, read and not yet rendered.
@@ -130,7 +139,7 @@ func loadCard(snapshotRoot string, it operator.Item) loadedCard {
 		}
 		seen[dest] = true
 		if len(figures) < maxFigures {
-			if data, ferr := readBounded(root, dest, maxFigureBytes); ferr == nil && total+len(data) <= maxCardTotalBytes && looksLike(mime, data) {
+			if data, ferr := readBounded(root, dest, figureLimit(dest)); ferr == nil && total+len(data) <= maxCardTotalBytes && looksLike(mime, data) {
 				total += len(data)
 				fsum := sha256.Sum256(data)
 				_, _ = fmt.Fprintf(h, "%q %x\n", dest, fsum)
@@ -261,7 +270,7 @@ func cardReader(snapshotRoot, artifact string) operator.CardReader {
 		if !info.Mode().IsRegular() {
 			return nil, errors.New("it is not a regular file")
 		}
-		limit := int64(maxFigureBytes)
+		limit := figureLimit(path)
 		if path == artifact {
 			limit = maxCardFileBytes
 		}

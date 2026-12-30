@@ -29,7 +29,7 @@ const maxSpan = 4096
 const (
 	maxHTMLBytes     = 1 << 20 // markup and text, without figures
 	maxTags          = 40000   // opening and closing
-	maxFigureBytes64 = 4 << 20 // figures as written into the page
+	maxFigureBytes64 = 6 << 20 // figures as written into the page
 	maxRenderTime    = 2 * time.Second
 )
 

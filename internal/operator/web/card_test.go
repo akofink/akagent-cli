@@ -280,13 +280,13 @@ func TestSizeCaps(t *testing.T) {
 	}
 
 	figures, md = map[string]string{}, ""
-	for i := 0; i < 5; i++ {
+	for i := 0; i < 10; i++ {
 		name := fmt.Sprintf("f%d.svg", i)
 		figures[name] = strings.Repeat("a", maxFigureBytes-100)
 		md += "![x](" + name + ")\n\n"
 	}
-	if got := drawCard(root, item(f.snapshot("heavy", md, figures))); strings.Count(got.HTML, "<img") != 4 {
-		t.Fatalf("%d figures were loaded, want the 4 that fit in %d bytes", strings.Count(got.HTML, "<img"), maxCardTotalBytes)
+	if got := drawCard(root, item(f.snapshot("heavy", md, figures))); strings.Count(got.HTML, "<img") != 8 {
+		t.Fatalf("%d figures were loaded, want the 8 that fit in %d bytes", strings.Count(got.HTML, "<img"), maxCardTotalBytes)
 	}
 }
 
@@ -368,7 +368,7 @@ func TestPollsDoNotRenderTheCard(t *testing.T) {
 		return real(src, figure)
 	}
 	t.Cleanup(func() { render = real })
-	for i := 0; i < 5; i++ {
+	for i := 0; i < 10; i++ {
 		if got := f.state(id); got.Shown == nil || got.Shown.Digest != c.Digest {
 			t.Fatalf("the poll's digest is not the drawn card's: %+v", got.Shown)
 		}
@@ -610,5 +610,21 @@ func TestSVGFiguresAreBounded(t *testing.T) {
 		if got := svgIsBounded([]byte(tc.svg)); got != tc.want {
 			t.Errorf("%s: bounded = %v, want %v", name, got, tc.want)
 		}
+	}
+}
+
+// A screenshot is larger than a drawing, so a PNG has its own, larger limit.
+func TestPNGFiguresHaveTheLargerLimit(t *testing.T) {
+	root := filepath.Join(t.TempDir(), snapshotDirName)
+	f := &fixture{t: t}
+	png := "\x89PNG\r\n\x1a\n" + strings.Repeat("a", maxFigureBytes*2)
+	dir := filepath.Join(root, "s1")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.write(filepath.Join(dir, "shot.png"), png)
+	f.write(filepath.Join(dir, "card.md"), "![shot](shot.png)\n")
+	if got := drawCard(root, operator.Item{Artifact: filepath.Join(dir, "card.md")}); !strings.Contains(got.HTML, "data:image/png;base64,") {
+		t.Fatalf("a 1 MiB PNG was not drawn: %s", got.HTML[:min(len(got.HTML), 200)])
 	}
 }

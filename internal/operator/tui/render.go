@@ -864,6 +864,9 @@ func (m *Model) detailBody(w int) []string {
 	}
 	if it.Artifact != "" {
 		lines = append(lines, wrapFull("artifact "+it.Artifact, w-1)...)
+		for _, p := range operator.Pictures(it.Artifact) {
+			lines = append(lines, wrapFull("picture "+p.Name+": "+p.Description+" (not drawn here; open operator web or the Herdr panel)", w-1)...)
+		}
 	}
 	if it.Detail != "" {
 		lines = append(lines, "")
