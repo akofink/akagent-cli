@@ -14,6 +14,8 @@ import (
 type Backend interface {
 	Switch() operator.SwitchState
 	List() (operator.ListResult, error)
+	// Outcome says why an ask that left the list can no longer be answered.
+	Outcome(id string) (operator.Outcome, error)
 	Answer(operator.AnswerInput) error
 	// AckFYI acknowledges the displayed notices from sender and reports how many
 	// were closed and how many were left open because they changed.
@@ -66,6 +68,14 @@ func (b ServiceBackend) List() (operator.ListResult, error) {
 		return operator.ListResult{}, err
 	}
 	return svc.List()
+}
+
+func (b ServiceBackend) Outcome(id string) (operator.Outcome, error) {
+	svc, err := b.Open()
+	if err != nil {
+		return "", err
+	}
+	return svc.Outcome(id)
 }
 
 func (b ServiceBackend) Answer(in operator.AnswerInput) error {
@@ -235,6 +245,11 @@ func (s *Session) Refresh() {
 		s.M.SetOffline(errText(err), now)
 		return
 	}
+	if id := s.M.watchedAsk(); id != "" && !listed(res.Items, id) {
+		if out, oerr := s.B.Outcome(id); oerr == nil && out == operator.OutcomeWithdrawn {
+			s.M.withdrawWatched(&res, id)
+		}
+	}
 	s.M.SetData(res, now)
 	s.M.SetListening(s.B.Listening())
 	for _, e := range s.M.PendingDeliveries() {
@@ -317,7 +332,7 @@ func (s *Session) mutate(e Effect) {
 				s.M.Message = "not answered: card unreadable; sender must revise it, or x dismisses"
 				return
 			}
-			s.M.Done("error: " + errText(err))
+			s.refused(e, err)
 			return
 		}
 		s.M.Done(fmt.Sprintf("answered %s", e.Summary), e.ID)
@@ -334,7 +349,7 @@ func (s *Session) mutate(e Effect) {
 		s.M.Done(fmt.Sprintf("acknowledged %d notices", n))
 	case EffDismiss:
 		if err := s.B.Dismiss(e.ID, e.Revision); err != nil {
-			s.M.Done("error: " + errText(err))
+			s.refused(e, err)
 			return
 		}
 		s.M.Done("dismissed (the asker was told)", e.ID)
@@ -355,6 +370,20 @@ func (s *Session) mutate(e Effect) {
 			return
 		}
 		s.M.SetThread(v)
+	}
+}
+
+// refused reports a failed answer or dismiss. When the ask turns out to be
+// withdrawn, the view and any typed answer stay, for the next refresh to mark.
+func (s *Session) refused(e Effect, err error) {
+	message := "error: " + errText(err)
+	if out, oerr := s.B.Outcome(e.ID); oerr != nil || out != operator.OutcomeWithdrawn {
+		s.M.Done(message)
+		return
+	}
+	s.M.Message = message
+	if e.Answer.Text != "" {
+		s.M.Mode, s.M.inputKind, s.M.inputID, s.M.input = ModeInput, "text", e.ID, e.Answer.Text
 	}
 }
 

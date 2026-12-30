@@ -266,22 +266,152 @@ func TestWithdrawnCountHistoryAndAskDisappears(t *testing.T) {
 	if strings.Contains(screen, "Merge PR 123?") {
 		t.Fatalf("a withdrawn ask must leave the queue at the next refresh:\n%s", screen)
 	}
-	mustContain(t, screen, "open 1", "withdrawn 1")
+	mustContain(t, screen, "open 1", "the selected ask was withdrawn by its sender")
+	mustNotContain(t, screen, "withdrawn 1", " wd ", "thr ")
 	checkGolden(t, "withdrawn_count", s)
-	// The thread row flags it; opening it shows the history entry and clears the count.
+	// The inbox has no row for it; the history stays in the threads view.
 	rows, _ := s.M.resolve()
-	last := rows[len(rows)-1]
-	if last.Thread == nil {
-		t.Fatalf("expected a thread row for the withdrawal: %+v", rows)
+	for _, r := range rows {
+		if r.Thread != nil {
+			t.Fatalf("a withdrawal must not add an inbox row: %+v", r)
+		}
 	}
-	s.keys("jj")
+	s.keys("T")
+	mustContain(t, render(s, 80, 24), "1 wd")
 	s.keys("<Enter>")
 	mustContain(t, render(s, 80, 24), "withdrawn by agent:alpha: the PR was closed", "[new]")
 	checkGolden(t, "withdrawn_history", s)
-	s.keys("<Esc>")
-	if strings.Contains(render(s, 80, 24), "withdrawn 1") {
-		t.Fatal("the count must clear once viewed")
+}
+
+func mustNotContain(t *testing.T, screen string, wants ...string) {
+	t.Helper()
+	for _, w := range wants {
+		if strings.Contains(screen, w) {
+			t.Fatalf("screen must not contain %q:\n%s", w, screen)
+		}
 	}
+}
+
+// withdrawFixture has the ask under test first and one other ask after it.
+func withdrawFixture(t *testing.T, env operator.Envelope) (*fixture, string) {
+	f := newFixture(t)
+	a := f.ask(40*time.Minute, "agent:alpha", env)
+	f.ask(10*time.Minute, "agent:beta", operator.Envelope{Type: "confirm", Title: "Enable verbose logs?", Dedupe: "l", Options: opts("y=yes", "n=no")})
+	return f, a
+}
+
+func (f *fixture) withdraw(id string) {
+	f.t.Helper()
+	res, err := f.svc.Withdraw(operator.WithdrawInput{From: "agent:alpha", AskID: id})
+	if err != nil || res.Status != "withdrawn" {
+		f.t.Fatalf("withdraw: %+v %v", res, err)
+	}
+}
+
+func nothingSent(t *testing.T, f *fixture) {
+	t.Helper()
+	for _, to := range []string{"agent:alpha", "agent:beta"} {
+		if msgs, _ := f.st.PendingMessages(to, 10); len(msgs) != 0 {
+			t.Fatalf("nothing may reach %s: %+v", to, msgs)
+		}
+	}
+}
+
+const withdrawnBanner = "WITHDRAWN by its sender"
+
+func TestWithdrawnWhileOpenStaysOnScreen(t *testing.T) {
+	f, a := withdrawFixture(t, operator.Envelope{Type: "confirm", Title: "Merge PR 123?", Blocking: true, Dedupe: "m", Options: opts("y=yes", "n=no")})
+	s := f.session()
+	s.keys("<Enter>")
+	f.withdraw(a)
+	s.Refresh()
+	s.Refresh()
+	screen := render(s, 80, 24)
+	mustContain(t, screen, withdrawnBanner, "Merge PR 123?", "open 1", "blocking 0")
+	mustNotContain(t, screen, "Enable verbose logs?")
+	for _, key := range []string{"1", "n", "x", "d", "<Enter>"} {
+		s.keys(key)
+		if s.M.Mode != ModeDetail {
+			t.Fatalf("%s left the detail view: %v", key, s.M.Mode)
+		}
+		mustContain(t, render(s, 80, 24), "Merge PR 123?", "withdrawn")
+	}
+	nothingSent(t, f)
+	s.keys("<Esc>")
+	screen = render(s, 80, 24)
+	mustContain(t, screen, "Enable verbose logs?")
+	mustNotContain(t, screen, "Merge PR 123?", withdrawnBanner)
+}
+
+func TestWithdrawnWhileTypingKeepsTheText(t *testing.T) {
+	for _, tc := range []struct{ name, open, kind string }{
+		{"answer", "i", "text"},
+		{"note", "n", "note"},
+		{"note from detail", "<Enter>n", "note"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, a := withdrawFixture(t, operator.Envelope{Type: "text", Title: "Release name?", Dedupe: "r"})
+			s := f.session()
+			s.keys(tc.open)
+			s.keys("half typed")
+			f.withdraw(a)
+			s.Refresh()
+			mustContain(t, render(s, 80, 24), withdrawnBanner, "half typed")
+			s.keys(" more<Enter>")
+			if s.M.Mode != ModeInput || s.M.inputKind != tc.kind || s.M.input != "half typed more" {
+				t.Fatalf("typed text lost: mode %v input %q", s.M.Mode, s.M.input)
+			}
+			nothingSent(t, f)
+			s.keys("<Esc><Esc>")
+			mustNotContain(t, render(s, 80, 24), "Release name?", withdrawnBanner)
+		})
+	}
+}
+
+func TestWithdrawnWhileReplyingSaysSoAndKeepsTheDraft(t *testing.T) {
+	f, a := withdrawFixture(t, operator.Envelope{Type: "text", Title: "Release name?", Dedupe: "r"})
+	s := f.session()
+	s.keys("m")
+	s.keys("about that")
+	f.withdraw(a)
+	s.Refresh()
+	mustContain(t, render(s, 80, 24), withdrawnBanner, "about that")
+}
+
+func TestWithdrawnCancelsAPendingDismissConfirm(t *testing.T) {
+	f, a := withdrawFixture(t, operator.Envelope{Type: "confirm", Title: "Merge PR 123?", Blocking: true, Dedupe: "m"})
+	s := f.session()
+	s.keys("x")
+	f.withdraw(a)
+	s.Refresh()
+	if s.M.Mode != ModeList {
+		t.Fatalf("mode = %v", s.M.Mode)
+	}
+	mustContain(t, render(s, 80, 24), "withdrawn by its sender")
+	s.keys("<Enter>")
+	nothingSent(t, f)
+}
+
+func TestAnsweredThenWithdrawnShowsNothing(t *testing.T) {
+	f, a := withdrawFixture(t, operator.Envelope{Type: "confirm", Title: "Merge PR 123?", Dedupe: "m", Options: opts("y=yes", "n=no")})
+	s := f.session()
+	s.keys("1")
+	res, err := f.svc.Withdraw(operator.WithdrawInput{From: "agent:alpha", AskID: a})
+	if err != nil || res.Status != "already_closed" {
+		t.Fatalf("withdraw: %+v %v", res, err)
+	}
+	s.Refresh()
+	mustNotContain(t, render(s, 80, 24), "Merge PR 123?", "withdrawn", "thr ")
+}
+
+func TestReadOnlyViewHidesAWithdrawnAsk(t *testing.T) {
+	f, a := withdrawFixture(t, operator.Envelope{Type: "confirm", Title: "Merge PR 123?", Dedupe: "m"})
+	f.withdraw(a)
+	f.svc.ReadOnly = true
+	s := f.session()
+	screen := render(s, 80, 24)
+	mustContain(t, screen, "Enable verbose logs?", "open 1")
+	mustNotContain(t, screen, "Merge PR 123?", "thr ")
 }
 
 func TestAnswerRacingAWithdrawReportsAlreadyClosed(t *testing.T) {
@@ -460,4 +590,50 @@ func TestKillSwitchDropsListenersDeliveryAndConfirm(t *testing.T) {
 	if msgs, _ := f.st.PendingMessages("task:build-ci", 10); len(msgs) != 0 {
 		t.Fatal("a message was sent while disabled")
 	}
+}
+
+// The sender withdraws and the operator acts before the next refresh.
+func TestWithdrawnBeforeRefreshKeepsTheTypedAnswer(t *testing.T) {
+	for _, open := range []string{"i", "<Enter>i"} {
+		t.Run(open, func(t *testing.T) {
+			f, a := withdrawFixture(t, operator.Envelope{Type: "text", Title: "Release name?", Dedupe: "r"})
+			s := f.session()
+			s.keys(open)
+			s.keys("a long answer")
+			f.withdraw(a)
+			s.keys("<Enter>")
+			if s.M.Mode != ModeInput || s.M.input != "a long answer" {
+				t.Fatalf("typed text lost: mode %v input %q", s.M.Mode, s.M.input)
+			}
+			mustContain(t, render(s, 80, 24), withdrawnBanner, "a long answer")
+			nothingSent(t, f)
+			s.keys("<Esc>")
+		})
+	}
+}
+
+func TestWithdrawnBeforeRefreshStaysOpenInDetail(t *testing.T) {
+	for _, key := range []string{"1", "x"} {
+		t.Run(key, func(t *testing.T) {
+			f, a := withdrawFixture(t, operator.Envelope{Type: "confirm", Title: "Merge PR 123?", Dedupe: "m", Options: opts("y=yes", "n=no")})
+			s := f.session()
+			s.keys("<Enter>")
+			f.withdraw(a)
+			s.keys(key)
+			screen := render(s, 80, 24)
+			mustContain(t, screen, withdrawnBanner, "Merge PR 123?")
+			mustNotContain(t, screen, "Enable verbose logs?")
+			nothingSent(t, f)
+		})
+	}
+}
+
+func TestWithdrawnWhileThePickerIsOpenOverTheDetail(t *testing.T) {
+	f, a := withdrawFixture(t, operator.Envelope{Type: "confirm", Title: "Merge PR 123?", Dedupe: "m"})
+	s := f.session()
+	s.keys("<Enter>M")
+	f.withdraw(a)
+	s.Refresh()
+	s.keys("<Esc>")
+	mustContain(t, render(s, 80, 24), withdrawnBanner, "Merge PR 123?")
 }

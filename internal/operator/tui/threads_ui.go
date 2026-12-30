@@ -12,7 +12,7 @@ func (m *Model) SetSize(w, h int) { m.viewW, m.viewH = max(w, 20), max(h, 6) }
 
 // SetThreads installs the conversation list.
 func (m *Model) SetThreads(tl operator.ThreadList) {
-	m.Threads, m.ThreadUnread, m.ThreadWarn, m.ThreadWithdrawn = tl.Threads, tl.Unread, "", tl.Withdrawn
+	m.Threads, m.ThreadUnread, m.ThreadWarn = tl.Threads, tl.Unread, ""
 	if len(tl.Warnings) > 0 {
 		m.ThreadWarn = tl.Warnings[0]
 	}

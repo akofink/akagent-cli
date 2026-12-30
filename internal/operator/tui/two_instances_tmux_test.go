@@ -40,11 +40,11 @@ func TestTmuxTwoInstancesWithdrawAndAnswer(t *testing.T) {
 		var screen string
 		waitUntil(t, name+" drops the withdrawn ask", func() bool {
 			screen = tm.screen()
-			return !strings.Contains(screen, "Merge PR 123?") && strings.Contains(screen, "withdrawn 1")
+			return !strings.Contains(screen, "Merge PR 123?") && strings.Contains(screen, "open 4")
 		})
 
 		noErrorText(t, name, screen)
-		mustContain(t, screen, "open 4")
+		mustNotContain(t, screen, "thr ", "withdrawn 1")
 	}
 	if !sb.askAcked(ids["merge"]) {
 		t.Fatal("the ask must be closed in the store")
@@ -53,13 +53,12 @@ func TestTmuxTwoInstancesWithdrawAndAnswer(t *testing.T) {
 	for _, m := range sb.inbox("agent:one") {
 		t.Fatalf("agent:one was sent %+v", m)
 	}
-	// Viewing the thread in A clears the count in A, and (shared index) in B at its next refresh.
-	a.keys("T", "Enter")
+	// The history stays in the threads view until it is read there.
+	a.keys("T")
+	a.waitFor("1 wd")
+	a.keys("Enter")
 	a.waitFor("withdrawn by agent:one: the PR was closed")
 	a.keys("Escape", "Escape")
-	waitUntil(t, "withdrawn count clears once viewed", func() bool {
-		return !strings.Contains(a.screen(), "withdrawn 1") && !strings.Contains(b.screen(), "withdrawn 1")
-	})
 
 	// 2. An answer made in A removes the item from B.
 	a.waitFor("Which region?")

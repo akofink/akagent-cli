@@ -567,7 +567,7 @@ func nonEmpty(in []string) []string {
 func (m *Model) titleBarFor(w int) string {
 	open, blocking, fyi, snoozed := m.Counts()
 	// Segments in drop order: when the bar is too wide the least important go
-	// first. The status segments (STALE, withdrawn, updated) are never dropped.
+	// first. The status segments (STALE, updated) are never dropped.
 	type seg struct {
 		text string
 		keep bool
@@ -584,9 +584,6 @@ func (m *Model) titleBarFor(w int) string {
 	}
 	if m.ThreadUnread > 0 {
 		segs = append(segs, seg{fmt.Sprintf("unread %d", m.ThreadUnread), true})
-	}
-	if m.ThreadWithdrawn > 0 {
-		segs = append(segs, seg{fmt.Sprintf("withdrawn %d", m.ThreadWithdrawn), true})
 	}
 	if m.Updated {
 		segs = append(segs, seg{"UPDATED: R restarts", true})
@@ -628,6 +625,8 @@ func (m *Model) titleBarFor(w int) string {
 
 func (m *Model) statusLine() string {
 	switch {
+	case m.withdrawnID != "" && m.heldAsk() == m.withdrawnID:
+		return withdrawnStatus
 	case m.Status == StatusOffline:
 		return "offline: " + clean(m.Reason, 160)
 	case m.Updated:
@@ -723,9 +722,6 @@ func (m *Model) rowLine(r row, selected bool, w int) string {
 	if r.Thread != nil {
 		t := r.Thread
 		badge := fmt.Sprintf("%d new", t.Unread)
-		if t.Unread == 0 {
-			badge = fmt.Sprintf("%d wd", t.Withdrawn)
-		}
 		left := fmt.Sprintf("%s  %-4s %-7s %4s ", mark, "thr", badge, age(m.Now.Sub(t.LastAt)))
 		if w < 60 {
 			return fit(left, 22) + preview(t.Name.Display+": "+t.LastText, max(w-23, 1))
@@ -946,7 +942,7 @@ func (m *Model) helpBody() []string {
  M             picker: [listening] agents first, then recent finished tasks (a
                send to those asks you to confirm). Ctrl-J or a trailing \
                adds a newline
- T             threads view; title "withdrawn N" = asks agents took back
+ T             threads view; "N wd" marks asks agents took back
  R             restart into a newer installed akagent (title: UPDATED)
  PgUp/PgDn g/G scroll a long detail or conversation (j/k when long)
  g (list)      group: flat, by sender, by task

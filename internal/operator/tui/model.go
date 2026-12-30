@@ -227,9 +227,9 @@ type Model struct {
 	confirmKind string
 	pendingSend operator.SendInput
 	sentLog     []sentEntry
-	// ThreadWithdrawn counts withdrawal notes not yet viewed.
-	ThreadWithdrawn int
-	thrNewW         int
+	thrNewW     int
+	// withdrawnID is a withdrawn ask kept on screen while the operator is on it.
+	withdrawnID string
 
 	// Build is the build revision the TUI started with. Updated is set when the
 	// installed binary on disk changed since start; Restart is set when the
@@ -298,7 +298,7 @@ func (m *Model) SetDisabled(reason string, now time.Time) {
 	m.Mode = ModeList
 	m.input, m.draft, m.inputErr, m.msgTo, m.msgReply, m.confirmID = "", "", "", "", "", ""
 	m.discovered, m.live, m.asked, m.sentLog, m.confirmKind = nil, nil, nil, nil, ""
-	m.ThreadWithdrawn = 0
+	m.withdrawnID = ""
 	m.Threads, m.ThreadUnread, m.ThreadWarn, m.thr, m.thrID, m.msgThread, m.msgTask = nil, 0, "", nil, "", "", ""
 }
 
@@ -340,7 +340,7 @@ func (m *Model) hidden(it operator.Item) bool {
 func (m *Model) Visible() []operator.Item {
 	var out []operator.Item
 	for _, it := range m.Items {
-		if !m.hidden(it) {
+		if !m.hidden(it) && !m.gone(it.ID) {
 			out = append(out, it)
 		}
 	}
@@ -350,6 +350,9 @@ func (m *Model) Visible() []operator.Item {
 // Counts returns open, blocking, fyi and snoozed totals for the title bar.
 func (m *Model) Counts() (open, blocking, fyi, snoozed int) {
 	for _, it := range m.Items {
+		if it.ID == m.withdrawnID {
+			continue
+		}
 		if m.hidden(it) {
 			snoozed++
 			continue
@@ -425,7 +428,7 @@ func (m *Model) rows() []row {
 		rows = append(rows, row{Key: "fyi:" + s, Item: bySender[s][0], Fyi: bySender[s]})
 	}
 	for i := range m.Threads {
-		if t := m.Threads[i]; t.Unread > 0 || t.Withdrawn > 0 {
+		if t := m.Threads[i]; t.Unread > 0 {
 			rows = append(rows, row{Key: "th:" + t.ID, Thread: &m.Threads[i]})
 		}
 	}
@@ -778,6 +781,9 @@ func (m *Model) followCursor() {
 
 func (m *Model) enterDetail(r row) {
 	it := r.Item
+	if m.refuseWithdrawn(it.ID) {
+		return
+	}
 	switch {
 	case len(r.Fyi) > 0:
 		m.Message = "press A to acknowledge these notices"
@@ -832,7 +838,7 @@ func (m *Model) choose(it operator.Item, k Key) {
 }
 
 func (m *Model) guardAnswer(it operator.Item) bool {
-	if m.refuse() {
+	if m.refuse() || m.refuseWithdrawn(it.ID) {
 		return true
 	}
 	if it.Secret {
@@ -843,6 +849,9 @@ func (m *Model) guardAnswer(it operator.Item) bool {
 }
 
 func (m *Model) sendChoice(it operator.Item, key string) {
+	if m.refuseWithdrawn(it.ID) {
+		return
+	}
 	in := operator.AnswerInput{ID: it.ID, ExpectedRevision: &it.Revision, Choice: key, Note: m.notes[it.ID]}
 	m.emit(Effect{Kind: EffAnswer, Answer: in, ID: it.ID, Summary: key})
 }
@@ -877,6 +886,9 @@ func max2(a, b int) int {
 }
 
 func (m *Model) startInput(kind, id string) {
+	if m.refuseWithdrawn(id) {
+		return
+	}
 	if kind == "text" {
 		var it operator.Item
 		for _, x := range m.Items {
@@ -925,6 +937,9 @@ func (m *Model) keyInput(k Key) {
 }
 
 func (m *Model) finishInput() {
+	if m.refuseWithdrawn(m.inputID) {
+		return // the prompt stays open so the typed text is not lost
+	}
 	text := strings.TrimSpace(m.input)
 	m.Mode = m.prevMode
 	m.input = ""
@@ -971,6 +986,9 @@ func (m *Model) snooze(r row, have bool) {
 	if !have || r.Header {
 		return
 	}
+	if m.refuseWithdrawn(r.Item.ID) {
+		return
+	}
 	targets := r.Fyi
 	if len(targets) == 0 {
 		targets = []operator.Item{r.Item}
@@ -998,7 +1016,7 @@ func (m *Model) dismiss(r row, have bool) {
 		m.ackSender(r, true)
 		return
 	}
-	if m.refuse() {
+	if m.refuse() || m.refuseWithdrawn(r.Item.ID) {
 		return
 	}
 	if r.Item.Blocking {

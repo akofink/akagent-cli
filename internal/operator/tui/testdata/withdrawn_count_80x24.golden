@@ -1,6 +1,5 @@
- akagent operator @akwin | open 1 | blocking 0 | fyi 0 | withdrawn 1 | 15:00:00
+ akagent operator @akwin | open 1 | blocking 0 | fyi 0 | 15:00:00
 >   norm confirm  10m agent:beta   Enable verbose logs?
-    thr  1 wd      0s agent:alpha  withdrawn by agent:alpha: the PR was closed
 
 
 
@@ -20,5 +19,6 @@
 
 
 
-1 y=yes  2 n=no
+
+the selected ask was withdrawn by its sender
 j/k move  Enter open  d snooze  x dismiss  m message  T threads  ? help

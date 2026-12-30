@@ -129,7 +129,7 @@ akagent operator withdraw ask-agent-one-pr123 --from agent:one --reason "the PR 
 
 `--from` defaults to `task:<AKAGENT_TASK_ID>` as for `ask`.
 
-It sends `wd-<ask-id>` to the operator inbox with `--reply-to <ask-id>` and body `akagent.withdraw/v1 {"ask":"<ask-id>","reason":"..."}` (reason optional, up to 1024 bytes). No reply goes to the agent. At its next refresh the operator side closes the ask as `withdrawn`, records `withdrawn by <name>: <reason>` in the asker's thread history, and acknowledges both messages. A read-only view hides a withdrawn ask without closing it. A withdrawn ask no longer counts toward the cap of five.
+It sends `wd-<ask-id>` to the operator inbox with `--reply-to <ask-id>` and body `akagent.withdraw/v1 {"ask":"<ask-id>","reason":"..."}` (reason optional, up to 1024 bytes). No reply goes to the agent. At its next refresh the operator side closes the ask as `withdrawn`, records `withdrawn by <name>: <reason>` in the asker's thread history, and acknowledges both messages. The interactive inbox list drops the ask without anyone opening it; the threads view (`T`) keeps the history, marked `N wd`. An ask the operator is reading or typing on stays on screen, marked withdrawn and refusing answers, until they leave it. A read-only view hides a withdrawn ask without closing it. A withdrawn ask no longer counts toward the cap of five.
 
 | Result or error | Meaning |
 | --- | --- |
@@ -202,7 +202,7 @@ akagent operator --refresh 10s   # 1s to 5m, default 5s
 akagent operator --once          # force the plain list
 ```
 
-An explicit `--format` or any subcommand uses CLI output. The single-column view fits 80x24 and redraws on resize. The title bar shows the machine, ask counts, snoozed count, `unread N`, `withdrawn N`, and the last refresh. The view reuses a pending-message snapshot while the message directory is unchanged. Normal sends and acknowledgements appear on the next poll; a full scan on the first poll after 30 seconds checks for changes that did not update the directory. Press `r` to force a scan immediately.
+An explicit `--format` or any subcommand uses CLI output. The single-column view fits 80x24 and redraws on resize. The title bar shows the machine, ask counts, snoozed count, `unread N`, and the last refresh. The view reuses a pending-message snapshot while the message directory is unchanged. Normal sends and acknowledgements appear on the next poll; a full scan on the first poll after 30 seconds checks for changes that did not update the directory. Press `r` to force a scan immediately.
 
 | Key | Action |
 | --- | --- |
