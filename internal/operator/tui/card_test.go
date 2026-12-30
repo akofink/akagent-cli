@@ -70,3 +70,23 @@ func TestDismissRefusesARevisionThatIsNotOnScreen(t *testing.T) {
 		t.Fatalf("stale dismiss: %q", s.M.Message)
 	}
 }
+
+// The terminal cannot draw a figure, so the detail view names it and says what it shows.
+func TestDetailNamesTheCardsPictures(t *testing.T) {
+	f := newFixture(t)
+	card := filepath.Join(t.TempDir(), "card.md")
+	if err := os.WriteFile(card, []byte("Look\n\n![The login page](login.png)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(card), "login.png"), []byte("\x89PNG\r\n\x1a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Ask(operator.AskInput{From: "agent:a", Artifact: card, Envelope: operator.Envelope{Type: "confirm", Title: "Ship?"}}); err != nil {
+		t.Fatal(err)
+	}
+	s := f.session()
+	s.keys("<Enter>")
+	if screen := render(s, 160, 40); !strings.Contains(screen, "picture login.png: The login page") {
+		t.Fatalf("the picture is not named:\n%s", screen)
+	}
+}
