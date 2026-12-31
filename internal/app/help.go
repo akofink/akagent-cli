@@ -204,7 +204,7 @@ func rootHelp() helpView {
 		"task cleanup list <task-id>",
 		"task cleanup run <task-id>",
 		"task events <task-id>",
-		"message send --to <recipient> --from <sender> --text <message> --id <message-id> [--reply-to <message-id>] [--artifact <reference>] [--format <toon|json>]",
+		"message send --to <recipient> --from <sender> --text <message> --id <message-id> [--reply-to <message-id>] [--artifact <reference>] [--from-machine <name>] [--format <toon|json>]",
 		"message listen --inbox <recipient> [--limit <1..100>] [--wait <0..5m>] [--format <toon|json>]",
 		"message read <message-id> --inbox <recipient> [--format <toon|json>]",
 		"message ack <message-id> --inbox <recipient> --by <stable-address> [--format <toon|json>]",

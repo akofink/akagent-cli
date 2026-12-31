@@ -102,7 +102,7 @@ akagent worker inspect
 
 These commands record durable facts only.
 They never invoke Git, tmux, a provider, a credential resolver, a deployment executable, or a terminal reader.
-The independent `message` family sends bounded caller-authored messages to stable inbox addresses, reads or listens in finite batches, and records explicit acknowledgements. Message send retries are idempotent by stable message ID; listen/read never imply acknowledgement. Message content is communication data, not authority or task lifecycle history.
+The independent `message` family sends bounded caller-authored messages to stable inbox addresses, reads or listens in finite batches, and records explicit acknowledgements. Message send retries are idempotent by stable message ID; listen/read never imply acknowledgement. Message content is communication data, not authority or task lifecycle history. A send to a [workflow address on another machine](task-cli.md#another-machine) is stored there, over hc.
 Create operations are idempotent for equivalent inputs and return a conflict for different immutable inputs.
 The explicit external creation family validates caller ownership and immutable inputs before mutation.
 Managed creation commands retain managed provenance, including a normal execution created with `--target external`.

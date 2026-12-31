@@ -43,7 +43,7 @@ akagent task external resource archive <task-id> <resource-id> --caller-id <id> 
 akagent task execution <create|observe|finish|handoff|list|inspect|session|evidence|publish|archive|reconcile> ...
 akagent task external execution create <task-id> --execution-id <id> --resource <resource-id> --caller-id <id> --operation-id <id> [--predecessor <execution-id>] [--tool <tool> --session-id <id> [--reference-path <absolute-path>]]
 akagent task external execution archive <task-id> <execution-id> --caller-id <id> --operation-id <id> --expected-revision <revision>
-akagent message send --to <recipient> --from <sender> --text <message> --id <message-id> [--reply-to <message-id>] [--artifact <reference>] [--format <toon|json>]
+akagent message send --to <recipient> --from <sender> --text <message> --id <message-id> [--reply-to <message-id>] [--artifact <reference>] [--from-machine <name>] [--format <toon|json>]
 akagent message listen --inbox <recipient> [--limit <1..100>] [--wait <0..5m>] [--format <toon|json>]
 akagent message read <message-id> --inbox <recipient> [--format <toon|json>]
 akagent message ack <message-id> --inbox <recipient> --by <stable-address> [--format <toon|json>]
@@ -62,6 +62,21 @@ The error names only the removed command family and provides safe migration guid
 - `send` requires stable recipient, sender, and message IDs. Retry with the same ID and authored fields. A change to those fields returns a conflict. Text must be non-empty and at most 16 KiB. Optional artifact references can be up to 2 KiB. Set `--reply-to <message-id>` to link a reply.
 - `listen` returns the oldest pending messages for the exact inbox. The default batch is 20 and the maximum is 100. Check `count`, `total_pending`, and `has_more`. Omit `--wait` or pass `--wait 0` to poll immediately. A positive wait of up to five minutes can return `timed_out: true`. Both an empty inbox and a timeout are successful reads.
 - `read` leaves acknowledgement unchanged. Run `ack` after handling. Retrying it preserves the original acknowledgement.
+
+### Another machine
+
+A recipient of the form `workflow:v1:<64 hex>@<machine>` is delivered on that machine, when `hc` is installed and lists it as connected (`hc machine ls`, by its name there or its host name up to the first dot). `send` runs `akagent message send` on that machine over hc's existing connection, with the text as one argument and no shell. It opens no listener and needs no credential of its own.
+
+The stored message carries the sender as `workflow:v1:<64 hex>@<this machine>`, so the recipient answers by sending to that `from` address, if its own `hc` lists this machine. The mark also keeps the sender a peer: it never equals a bare address the recipient knows, such as its launcher's. A send between machines from any other sender name is refused: it could equal a name the recipient trusts, and a reply to it would not come back. `--from-machine` is how the sending side asks for the mark. A `workflow:v1:` recipient with a malformed `@` part is a usage error.
+
+Nothing is stored on the sending machine. The failure says what happened on the other one:
+
+- `not_connected`: hc cannot reach that machine from here. Nothing was sent.
+- `outdated`: akagent there is too old. Nothing was stored; update it and retry.
+- `unconfirmed`: no receipt came back. Retry with the same ID and content, which does not duplicate a stored message.
+- Any other category is that machine's own refusal.
+
+`read`, `listen` and `ack` use this machine's store only; check a delivered message's state on the machine that holds it.
 
 `send` and `ack` refuse the operator's [reserved names](operator.md#reserved-names).
 

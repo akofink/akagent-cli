@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	messageSendUsage   = "Usage: akagent message send --to <recipient> --from <sender> --text <message> --id <message-id> [--reply-to <message-id>] [--artifact <reference>] [--format <toon|json> (default toon)]. Refused here as reserved for `akagent operator`: --from operator:*, --id ans-*, dis-*, exp-*"
+	messageSendUsage   = "Usage: akagent message send --to <recipient> --from <sender> --text <message> --id <message-id> [--reply-to <message-id>] [--artifact <reference>] [--from-machine <name>] [--format <toon|json> (default toon)]. A workflow:v1: recipient ending @<machine> is delivered on that hc machine; --from-machine marks a workflow sender as being on that one. Refused here as reserved for `akagent operator`: --from operator:*, --id ans-*, dis-*, exp-*"
 	messageListenUsage = "Usage: akagent message listen --inbox <recipient> [--limit <1..100> (default 20)] [--wait <0..5m> (default immediate)] [--format <toon|json> (default toon)]"
 	messageReadUsage   = "Usage: akagent message read <message-id> --inbox <recipient> [--format <toon|json> (default toon)]"
 	messageAckUsage    = "Usage: akagent message ack <message-id> --inbox <recipient> --by <stable-address> [--format <toon|json> (default toon)]. Refused here as reserved for `akagent operator`: --by operator:*"
@@ -94,7 +94,7 @@ func messageUsageError(stdout io.Writer) int {
 }
 
 func messageSend(args []string, stdout io.Writer) int {
-	values, format, ok := parseMessageFlags(args, map[string]bool{"--to": true, "--from": true, "--text": true, "--id": true, "--reply-to": true, "--artifact": true, "--format": true})
+	values, format, ok := parseMessageFlags(args, map[string]bool{"--to": true, "--from": true, "--text": true, "--id": true, "--reply-to": true, "--artifact": true, "--from-machine": true, "--format": true})
 	if !ok || firstArg(args) != "" || values["--to"] == "" || values["--from"] == "" || values["--text"] == "" || values["--id"] == "" {
 		return writeError(stdout, "usage", messageSendUsage, false, "Provide --to, --from, --text, and a retry-stable --id")
 	}
@@ -104,11 +104,29 @@ func messageSend(args []string, stdout io.Writer) int {
 	if isReservedReplyID(values["--id"]) {
 		return writeError(stdout, "refused", "`akagent message send` refuses a message ID reserved for operator replies (ans-, dis-, exp-)", false, reservedSendRecovery)
 	}
+	from := values["--from"]
+	if marked := values["--from-machine"]; marked != "" {
+		if !machineNamePattern.MatchString(marked) {
+			return writeError(stdout, "usage", "Invalid --from-machine name", false, "Use letters, digits, dots, underscores, or hyphens")
+		}
+		if !workflowAddressPattern.MatchString(from) {
+			return writeError(stdout, "refused", unmarkableSender, false, unmarkableSenderRecovery)
+		}
+		from = markedSender(from, marked)
+	}
+	to, machine := splitRemoteRecipient(values["--to"])
+	// Stored here under that whole name, it would never be read.
+	if strings.HasPrefix(to, "workflow:v1:") && strings.Contains(to, "@") && !workflowAddressPattern.MatchString(to) {
+		return writeError(stdout, "usage", "Invalid machine in the recipient address; nothing was stored", false, "Use workflow:v1:<64 hex>@<machine>, with the name from `hc machine ls`")
+	}
+	if machine != "" {
+		return messageSendRemote(stdout, values, to, machine, format)
+	}
 	state, err := openMessageStore()
 	if err != nil {
 		return messageError(stdout, err)
 	}
-	message := store.Message{ID: values["--id"], To: values["--to"], From: values["--from"], Text: values["--text"], ReplyTo: values["--reply-to"], Artifact: values["--artifact"], CreatedAt: time.Now().UTC()}
+	message := store.Message{ID: values["--id"], To: to, From: from, Text: values["--text"], ReplyTo: values["--reply-to"], Artifact: values["--artifact"], CreatedAt: time.Now().UTC()}
 	created, result, err := state.CreateMessage(message)
 	if err != nil {
 		return messageError(stdout, err)
