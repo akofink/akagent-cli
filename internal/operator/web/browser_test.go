@@ -1673,7 +1673,7 @@ func TestBrowserSaysWhySendIsOff(t *testing.T) {
 			t.Fatalf("the page says %q, want %q", got, want)
 		}
 	}
-	hint("Pick an option to send.")
+	hint("Pick an option or add a note to send.")
 	b.press("1", 0)
 	if got := b.eval(`document.getElementById('hint').innerText`); got != "" {
 		t.Fatalf("with Send on, the page still says %q", got)
@@ -2162,4 +2162,24 @@ func TestBrowserNotificationClickOnAClosedCard(t *testing.T) {
 		f.untouchedFrom("agent:two", other)
 		b.showing("Delete branch release-2?")
 	})
+}
+
+func TestBrowserSendsANoteAlone(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask("", approval())
+	b := openPage(t, f)
+	b.showing("Delete the old exports?")
+
+	b.press("1", 0)
+	b.press("1", 0) // a second press takes the pick back
+	b.press("n", 0)
+	b.typeText("ask me tomorrow")
+	b.press("Enter", 4)
+	b.confirms()
+	if got := b.eval(`document.getElementById('confirm-text').textContent`); got != "No option picked · with your note: “ask me tomorrow”" {
+		t.Fatalf("the confirmation says %q", got)
+	}
+	b.eval(`document.activeElement && document.activeElement.blur()`)
+	b.press("y", 0)
+	waitReply(t, f, id, `"note":"ask me tomorrow","no_choice":true`)
 }

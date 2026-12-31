@@ -39,6 +39,10 @@ The route is a destination hint, not proof of identity or authorization.
 
 The answer comes back as `ans-<ask-id>` with `--reply-to <ask-id>`. A dismissal is `dis-<ask-id>`, an expiry is `exp-<ask-id>`. Agents accept a reply only when it is a `--reply-to` reply to their own ask id. These senders and ids are [reserved](#reserved-names).
 
+### A note alone
+
+A `confirm`, `poll` or `multi` ask can be answered with a note and no choice: `akagent operator answer <ask-id> --note "<words>"`. The reply is `{"ask":...,"note":...,"no_choice":true}` and closes the ask. It picks nothing: read the note as free text, never as the recommended option or the default, and as an approval only when its words clearly approve the action. A `multi` with some picks but fewer than its minimum is still refused. An older `akagent` refuses a note alone, sends nothing and leaves the ask open. `text`, `provide` and malformed asks still take `--text`.
+
 ## Commands
 
 ```text
@@ -50,7 +54,7 @@ akagent operator ask [--from <addr>] --type <confirm|poll|multi|text|provide|ack
 akagent operator [--once] [--refresh <1s..5m>] [--format toon|json]
 akagent operator list [--format toon|json]
 akagent operator withdraw <ask-id> [--from <addr>] [--reason <text>] [--format toon|json]
-akagent operator answer <ask-id> (--choice <key> | --choices <k,k> | --text <answer>) [--note <note>] [--expected-revision <revision>]
+akagent operator answer <ask-id> [--choice <key> | --choices <k,k> | --text <answer>] [--note <note>] [--expected-revision <revision>]
 akagent operator dismiss <ask-id> [--note <note>] [--expected-revision <revision>]
 akagent operator send --to <address> --text <message> [--reply-to <id>] [--id <id>] [--thread <id>] [--task <id>]
 akagent operator ack-fyi [--sender <addr>] [--expected-revision <ask-id>=<revision>]...
@@ -95,7 +99,7 @@ Untrusted fields have control, escape, and invisible characters replaced with `?
 
 | Command | Effect |
 | --- | --- |
-| `answer` | Sends `ans-<ask-id>` and acknowledges the ask. The choice must match the ask type and option keys. |
+| `answer` | Sends `ans-<ask-id>` and acknowledges the ask. The choice must match the ask type and option keys, or be left out for [a note alone](#a-note-alone). |
 | `dismiss` | Sends `dis-<ask-id>` with `"dismissed":true` (and `note`) so the agent stops waiting. A `dismissed` reply means no answer will come, not yes or no. Dismissing an `ack` notice only acknowledges it. A retry reports `already_closed`; an expired ask reports `expired`. |
 | `ack-fyi` | Acknowledges fyi notices, optionally from one `--sender`. With `--expected-revision <ask-id>=<revision>` (repeatable) it acknowledges only the named notices, and leaves one revised since then open, listed in `changed`. |
 | `send` | Writes a plain message from the operator to any inbox. |
@@ -212,7 +216,7 @@ An explicit `--format` or any subcommand uses CLI output. The single-column view
 | `Esc`, `h`, Left | Back; cancels a prompt |
 | `1`-`9` or the option key | Answer a `confirm` or `poll`. On a `multi`, toggle a choice; `Enter` submits within `min` and `max` |
 | `i` | One-line prompt for `text`, `provide`, and malformed asks. `Enter` sends, `Esc` cancels |
-| `n` / `N` | Note sent with the next answer to that ask |
+| `n` / `N` | Note sent with the next answer to that ask. On a `confirm`, `poll` or `multi` with nothing picked, `Enter` in the detail sends it [alone](#a-note-alone) |
 | `A` | Acknowledge the fyi notices on screen from the selected sender. One revised since it was drawn stays open |
 | `d` | Snooze a non-blocking ask for 1 hour, in memory only |
 | `x` | Dismiss. A blocking ask asks for a confirm first (`Enter` confirms, any other key cancels) |
@@ -273,7 +277,7 @@ akagent operator web --detach      # starts the page on its own and returns
 | `1`-`9` | Pick an option. On a `multi`, toggle it. Nothing is sent yet |
 | `Enter` | Send the answer. On a notice, mark it read. On a blocking approval, show what will be sent and wait for `y`. On a `text` or `provide` question, go to the text box without sending. With a button or link focused by `Tab`, press that control, until another key moves on from it; the scroll keys (Up, Down, Page Up, Page Down, Home, End) do not. If that control has gone, `Enter` does nothing until another key or a click. A section opened or closed with the mouse does not take `Enter` |
 | `y` / `Esc` | Confirm, or go back. `Enter` never confirms |
-| `n` | Add a note that goes with the answer or the dismissal |
+| `n` | Add a note that goes with the answer or the dismissal. With nothing picked, `Send` sends it [alone](#a-note-alone); picking the picked option again takes the pick back |
 | `i`, then `Cmd-Enter` or `Ctrl-Enter` | Type and send a `text` or `provide` answer, or the answer to a malformed ask |
 | `x`, then `y` | Dismiss without answering |
 | `j` / `k`, Right / Left | Next and previous ask |

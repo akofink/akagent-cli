@@ -22,7 +22,7 @@ const (
 	operatorWithdrawUsage  = "Usage: akagent operator withdraw <ask-id> [--from <sender-address>] [--reason <text>] [--format <toon|json>]"
 	operatorListenersUsage = "Usage: akagent operator listeners [--all] [--format <toon|json>]"
 	operatorListUsage      = "Usage: akagent operator list [--format <toon|json>]"
-	operatorAnswerUsage    = "Usage: akagent operator answer <ask-id> (--choice <key> | --choices <key,key> | --text <answer>) [--note <note>] [--expected-revision <revision>] [--format <toon|json>]"
+	operatorAnswerUsage    = "Usage: akagent operator answer <ask-id> [--choice <key> | --choices <key,key> | --text <answer>] [--note <note>] [--expected-revision <revision>] [--format <toon|json>]"
 	operatorDismissUsage   = "Usage: akagent operator dismiss <ask-id> [--note <note>] [--expected-revision <revision>] [--format <toon|json>]"
 	operatorSendUsage      = "Usage: akagent operator send --to <address> --text <message> [--reply-to <message-id>] [--id <message-id>] [--thread <thread-id> [--task <task-id>]] [--format <toon|json>]"
 	operatorThreadsUsage   = "Usage: akagent operator threads [--format <toon|json>]"
@@ -519,7 +519,7 @@ func expectedRevisionFlag(flags operatorFlags) (*uint64, bool) {
 func operatorAnswer(args []string, stdout io.Writer) int {
 	flags, ok := parseOperatorFlags(args, newSpec(1, []string{"--choice", "--choices", "--text", "--note", "--expected-revision"}, nil, nil))
 	if !ok || len(flags.args) != 1 {
-		return writeError(stdout, "usage", operatorAnswerUsage, false, "Provide an ask id and one of --choice, --choices, or --text")
+		return writeError(stdout, "usage", operatorAnswerUsage, false, "Provide an ask id and one of --choice, --choices, or --text, or --note alone on a choice ask")
 	}
 	if code, refused := operatorAgentGuard(stdout, "answer"); refused {
 		return code

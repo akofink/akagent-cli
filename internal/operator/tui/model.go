@@ -181,6 +181,7 @@ type Model struct {
 	picks     map[string]string
 	toggles   map[string]map[string]bool
 	notes     map[string]string
+	noteRevs  map[string]uint64 // the ask revision each note was written on
 
 	prevMode      Mode
 	inputKind     string // "text" or "note"
@@ -252,7 +253,7 @@ type Model struct {
 
 // New returns a model with a fixed refresh interval.
 func New(machine string, refresh time.Duration) *Model {
-	return &Model{Machine: machine, Refresh: refresh, viewW: 80, viewH: 24, snoozed: map[string]time.Time{}, picks: map[string]string{}, toggles: map[string]map[string]bool{}, notes: map[string]string{}}
+	return &Model{Machine: machine, Refresh: refresh, viewW: 80, viewH: 24, snoozed: map[string]time.Time{}, picks: map[string]string{}, toggles: map[string]map[string]bool{}, notes: map[string]string{}, noteRevs: map[string]uint64{}}
 }
 
 // SetData installs a good listing.
@@ -789,6 +790,8 @@ func (m *Model) enterDetail(r row) {
 		m.Message = "press A to acknowledge these notices"
 	case it.Type == "multi" && !it.Malformed:
 		m.submitMulti(it)
+	case isChoiceType(it) && !it.Malformed && m.picks[it.ID] == "" && m.notes[it.ID] != "":
+		m.sendNote(it)
 	case requiresEnter(it) && isChoiceType(it):
 		key, ok := m.picks[it.ID]
 		if !ok {
@@ -830,6 +833,11 @@ func (m *Model) choose(it operator.Item, k Key) {
 			t[key] = true
 		}
 	case requiresEnter(it):
+		if m.picks[it.ID] == key {
+			delete(m.picks, it.ID)
+			m.Message = "unpicked " + operator.Neutralize(key, 32)
+			return
+		}
 		m.picks[it.ID] = key
 		m.Message = "selected " + operator.Neutralize(key, 32) + "; Enter confirms"
 	default:
@@ -856,6 +864,20 @@ func (m *Model) sendChoice(it operator.Item, key string) {
 	m.emit(Effect{Kind: EffAnswer, Answer: in, ID: it.ID, Summary: key})
 }
 
+// sendNote answers a choice ask with its note alone, for the revision the note
+// was written on.
+func (m *Model) sendNote(it operator.Item) {
+	if m.guardAnswer(it) {
+		return
+	}
+	rev := m.noteRevs[it.ID]
+	if rev != it.Revision {
+		m.Message = "the ask changed since the note was written; press n, reread it, then Enter"
+		return
+	}
+	m.emit(Effect{Kind: EffAnswer, Answer: operator.AnswerInput{ID: it.ID, ExpectedRevision: &rev, Note: m.notes[it.ID]}, ID: it.ID, Summary: "note only"})
+}
+
 func (m *Model) submitMulti(it operator.Item) {
 	if m.guardAnswer(it) {
 		return
@@ -865,6 +887,10 @@ func (m *Model) submitMulti(it operator.Item) {
 		if m.toggles[it.ID][o.Key] {
 			chosen = append(chosen, o.Key)
 		}
+	}
+	if len(chosen) == 0 && m.notes[it.ID] != "" {
+		m.sendNote(it)
+		return
 	}
 	max := it.Envelope.Max
 	if max == 0 {
@@ -906,6 +932,11 @@ func (m *Model) startInput(kind, id string) {
 	m.input = ""
 	if kind == "note" {
 		m.input = m.notes[id]
+		for _, x := range m.Items {
+			if x.ID == id {
+				m.inputRevision = x.Revision
+			}
+		}
 	}
 }
 
@@ -949,7 +980,13 @@ func (m *Model) finishInput() {
 			m.Message = "note cleared"
 		} else {
 			m.notes[m.inputID] = text
+			m.noteRevs[m.inputID] = m.inputRevision
 			m.Message = "note saved; it goes with your answer"
+			for _, x := range m.Items {
+				if x.ID == m.inputID && isChoiceType(x) && !x.Malformed {
+					m.Message = "note saved; it goes with your pick, or Enter sends it alone"
+				}
+			}
 		}
 		return
 	}

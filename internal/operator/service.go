@@ -423,14 +423,17 @@ func (s *Service) List() (ListResult, error) {
 }
 
 type answerBody struct {
-	Ask       string   `json:"ask"`
-	Choice    string   `json:"choice,omitempty"`
-	Choices   []string `json:"choices,omitempty"`
-	Text      string   `json:"text,omitempty"`
-	Note      string   `json:"note,omitempty"`
-	Expired   bool     `json:"expired,omitempty"`
-	Dismissed bool     `json:"dismissed,omitempty"`
-	Default   string   `json:"default,omitempty"`
+	Ask     string   `json:"ask"`
+	Choice  string   `json:"choice,omitempty"`
+	Choices []string `json:"choices,omitempty"`
+	Text    string   `json:"text,omitempty"`
+	Note    string   `json:"note,omitempty"`
+	// NoChoice marks an answer that is a note alone on a choice ask. The note
+	// is free text: it picks no option.
+	NoChoice  bool   `json:"no_choice,omitempty"`
+	Expired   bool   `json:"expired,omitempty"`
+	Dismissed bool   `json:"dismissed,omitempty"`
+	Default   string `json:"default,omitempty"`
 }
 
 func answerText(b answerBody) (string, error) {
@@ -557,6 +560,10 @@ func validateAnswer(it Item, in AnswerInput, body *answerBody) error {
 		body.Text = in.Text
 		return textLimit(in.Text)
 	}
+	if isChoiceAsk(it.Type) && in.Choice == "" && len(in.Choices) == 0 && in.Text == "" && strings.TrimSpace(in.Note) != "" {
+		body.NoChoice = true
+		return nil
+	}
 	keys := map[string]bool{}
 	for _, o := range it.Options {
 		keys[o.Key] = true
@@ -596,6 +603,8 @@ func validateAnswer(it Item, in AnswerInput, body *answerBody) error {
 	}
 	return nil
 }
+
+func isChoiceAsk(kind string) bool { return kind == "confirm" || kind == "poll" || kind == "multi" }
 
 func effectiveMax(it Item) int {
 	if it.Envelope.Max != 0 {

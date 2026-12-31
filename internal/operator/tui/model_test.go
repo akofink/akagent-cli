@@ -683,3 +683,31 @@ func TestOptionKeyAInDetailAnswers(t *testing.T) {
 		t.Fatalf("reply = %+v, %v", m, err)
 	}
 }
+
+func TestNoteAloneAnswersFromTheTerminal(t *testing.T) {
+	f := newFixture(t)
+	approval := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "confirm", Kind: "approval", Blocking: true, Title: "Delete?", Options: opts("y=Yes", "n=No"), Expires: "2099-01-01T00:00:00Z", Dedupe: "a"})
+	s := f.session()
+	s.keys("<Enter>") // open the detail
+	s.keys("yy")      // a second press takes the pick back
+	s.keys("Nask me tomorrow<Enter>") // n picks "n=No" here
+	if _, err := f.answerOf("agent:a", approval); err == nil || !strings.Contains(s.M.Message, "alone") {
+		t.Fatalf("saving a note must not send: %q", s.M.Message)
+	}
+	s.keys("<Enter>")
+	m, err := f.answerOf("agent:a", approval)
+	if err != nil || !strings.Contains(m.Text, `"note":"ask me tomorrow","no_choice":true`) || strings.Contains(m.Text, `"choice"`) {
+		t.Fatalf("reply = %+v, %v (%q)", m, err, s.M.Message)
+	}
+}
+
+func TestNoteAloneOnAMultiFromTheList(t *testing.T) {
+	f := newFixture(t)
+	id := f.ask(time.Hour, "agent:a", operator.Envelope{Type: "multi", Title: "Suites", Options: opts("u=unit", "i=integ"), Dedupe: "m"})
+	s := f.session()
+	s.keys("nnone of these<Enter><Enter><Enter>") // the list Enter opens the detail
+	m, err := f.answerOf("agent:a", id)
+	if err != nil || !strings.Contains(m.Text, `"no_choice":true`) {
+		t.Fatalf("reply = %+v, %v (%q)", m, err, s.M.Message)
+	}
+}

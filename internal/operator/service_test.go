@@ -451,3 +451,36 @@ func TestSendTextIsData(t *testing.T) {
 		t.Fatal("text must be stored verbatim")
 	}
 }
+
+func TestNoteAloneAnswersChoiceAsks(t *testing.T) {
+	f := newFixture(t)
+	options := []Option{{"a", "A"}, {"b", "B"}}
+	for name, env := range map[string]Envelope{
+		"confirm": {Type: "confirm", Title: "c", Options: options, Recommended: []string{"a"}},
+		"poll":    {Type: "poll", Title: "p", Options: options, Default: "a"},
+		"multi":   {Type: "multi", Title: "m", Options: options, Min: 2},
+	} {
+		id := f.ask(t, "agent:one", env).ID
+		if _, err := f.svc.Answer(AnswerInput{ID: id, Note: "  "}); err == nil {
+			t.Fatalf("%s: a blank note answered", name)
+		}
+		if _, err := f.svc.Answer(AnswerInput{ID: id, Note: "neither, wait"}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		reply, err := f.svc.Store.ReadMessage("agent:one", "ans-"+id)
+		if err != nil || reply.Text != AnswerTag+`{"ask":"`+id+`","note":"neither, wait","no_choice":true}` {
+			t.Fatalf("%s: reply = %q, %v", name, reply.Text, err)
+		}
+		if outcome, err := f.svc.Outcome(id); err != nil || outcome == OutcomeOpen {
+			t.Fatalf("%s: outcome = %q, %v", name, outcome, err)
+		}
+	}
+	text := f.ask(t, "agent:one", Envelope{Type: "text", Title: "t"}).ID
+	if _, err := f.svc.Answer(AnswerInput{ID: text, Note: "only a note"}); err == nil {
+		t.Fatal("a text ask still needs text")
+	}
+	partial := f.ask(t, "agent:one", Envelope{Type: "multi", Title: "partial", Options: options, Min: 2}).ID
+	if _, err := f.svc.Answer(AnswerInput{ID: partial, Choices: []string{"a"}, Note: "n"}); err == nil {
+		t.Fatal("a pick below the minimum was accepted")
+	}
+}

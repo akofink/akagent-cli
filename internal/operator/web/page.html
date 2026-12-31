@@ -510,7 +510,8 @@ function render() {
     } else {
       $('confirm-title').textContent = 'This is an approval. You are about to answer:';
       const keys = sent.choices || (sent.choice ? [sent.choice] : []);
-      $('confirm-text').textContent = confirming.card.options.filter(o => keys.includes(o.key)).map(o => o.label).join(', ') + (sent.text || '') + note;
+      const said = confirming.card.options.filter(o => keys.includes(o.key)).map(o => o.label).join(', ') + (sent.text || '');
+      $('confirm-text').textContent = (said || 'No option picked') + note;
     }
   }
   const send = $('send');
@@ -538,7 +539,8 @@ function renderGate() {
     for (const x of over(c)) hints.push(x);
     if (!problem && !c.secret) {
       if (isText(c) && !d.text.trim()) hints.push('Type your answer to send it.');
-      else if (!isText(c) && !isNotice(c) && c.type !== 'multi' && d.picked.size !== 1) hints.push('Pick an option to send.');
+      else if (noteOnly(c)) hints.push('No option picked: your note is sent alone.');
+      else if (!isText(c) && !isNotice(c) && c.type !== 'multi' && d.picked.size !== 1) hints.push('Pick an option or add a note to send.');
     }
   }
   $('hint').textContent = hints.join(' ');
@@ -597,6 +599,12 @@ function renderBanner() {
   $('banner-button').textContent = missed && problem === missed.why && !queue.length ? 'OK  ⏎' : words[problem][1];
 }
 
+// A note alone answers a choice card: nothing is picked and it goes as free text.
+function noteOnly(c) {
+  const d = draft(c.id);
+  return !isText(c) && !isNotice(c) && !c.malformed && !d.picked.size && !!d.note.trim();
+}
+
 function ready() {
   const c = shown;
   if (!c || problem || busy || loading || c.secret) return false;
@@ -604,6 +612,7 @@ function ready() {
   if (s.text || s.note || over(c).length) return false;
   if (isNotice(c)) return true;
   if (isText(c)) return !!d.text.trim();
+  if (noteOnly(c)) return true;
   if (c.type === 'multi') return d.picked.size >= (c.min || 1) && d.picked.size <= (c.max || c.options.length);
   return d.picked.size === 1;
 }
@@ -627,7 +636,8 @@ function pick(i) {
     else if (d.picked.size < max) d.picked.add(o.key);
     else toast(`At most ${max}. Unpick one first.`);
   } else {
-    d.picked = new Set([o.key]);
+    // Picking the picked option again takes it back, so a note can go alone.
+    d.picked = new Set(d.picked.has(o.key) ? [] : [o.key]);
   }
   render();
 }
@@ -646,7 +656,7 @@ function request(action) {
   const picked = c.options.filter(o => d.picked.has(o.key)).map(o => o.key);
   if (isText(c)) body.text = d.text;
   else if (c.type === 'multi') body.choices = picked;
-  else body.choice = picked[0];
+  else body.choice = picked[0]; // absent for a note alone
   return { path: '/api/answer', body };
 }
 
@@ -654,7 +664,7 @@ function said(c, action) {
   if (action === 'dismiss') return 'Dismissed';
   if (isNotice(c)) return 'Marked as read';
   const d = draft(c.id);
-  const what = isText(c) ? d.text : c.options.filter(o => d.picked.has(o.key)).map(o => o.label).join(', ');
+  const what = isText(c) ? d.text : noteOnly(c) ? 'your note' : c.options.filter(o => d.picked.has(o.key)).map(o => o.label).join(', ');
   return `Sent to ${c.from}: ${what.length > 120 ? what.slice(0, 117) + '…' : what}`;
 }
 
