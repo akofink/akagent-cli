@@ -6,7 +6,8 @@ package app
 // the sender's address with this one's name and the recipient can answer the
 // same way; an older build there refuses the flag and stores nothing. The
 // sender stays a peer: a routed message never carries a bare workflow address
-// as its sender, so it cannot match an address the recipient trusts.
+// as its sender, so it cannot match an address the recipient trusts. A reply
+// that cannot travel back this way is collected: see message_collect.go.
 
 import (
 	"context"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/akofink/akagent-cli/internal/derived"
+	"github.com/akofink/akagent-cli/internal/store"
 )
 
 var (
@@ -73,9 +75,10 @@ func markedSender(from, machine string) string {
 	return match[1] + "@" + machine
 }
 
-// connectedMachine is the name hc uses for machine, matched by hc's name first
-// and then by the machine's own host name.
-func connectedMachine(machine string) (string, string) {
+// connectedMachine is the name hc uses for machine and its host name, matched by
+// hc's name first and then by the host name. A non-empty third result says why
+// there is none to use.
+func connectedMachine(machine string) (string, string, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), machineListTimeout)
 	defer cancel()
 	data, err := messageRunner.Run(ctx, "hc", "machine", "ls", "--json")
@@ -87,7 +90,7 @@ func connectedMachine(machine string) (string, string) {
 		} `json:"machines"`
 	}
 	if err != nil || json.Unmarshal(data, &listing) != nil {
-		return "", "hc cannot list machines here"
+		return "", "", "hc cannot list machines here"
 	}
 	var byName, byHost []int
 	for index, entry := range listing.Machines {
@@ -102,18 +105,18 @@ func connectedMachine(machine string) (string, string) {
 	}
 	switch {
 	case len(byName) == 0:
-		return "", "hc has no machine of that name here"
+		return "", "", "hc has no machine of that name here"
 	case len(byName) > 1:
-		return "", "hc has more than one machine of that name here"
+		return "", "", "hc has more than one machine of that name here"
 	}
 	entry := listing.Machines[byName[0]]
 	if entry.State != "connected" {
-		return "", "hc reports it " + entry.State
+		return "", "", "hc reports it " + entry.State
 	}
 	if entry.Name == "" || strings.HasPrefix(entry.Name, "-") {
-		return "", "hc has no usable name for it"
+		return "", "", "hc has no usable name for it"
 	}
-	return entry.Name, ""
+	return entry.Name, entry.Host, ""
 }
 
 // messageSendRemote delivers values to the bare address on machine. The text
@@ -122,8 +125,11 @@ func messageSendRemote(stdout io.Writer, values map[string]string, to, machine, 
 	if !workflowAddressPattern.MatchString(values["--from"]) {
 		return writeError(stdout, "refused", unmarkableSender, false, unmarkableSenderRecovery)
 	}
-	name, reason := connectedMachine(machine)
+	name, _, reason := connectedMachine(machine)
 	if reason != "" {
+		if held, code := holdReply(stdout, values, to, machine, format); held {
+			return code
+		}
 		return writeError(stdout, "not_connected", fmt.Sprintf("Cannot reach machine %s: %s; nothing was sent", machine, reason), false,
 			"Keep the message; retry with the same --id once `hc machine ls` shows that machine connected")
 	}
@@ -131,7 +137,7 @@ func messageSendRemote(stdout io.Writer, values map[string]string, to, machine, 
 	if err != nil {
 		return writeError(stdout, "internal", "Cannot read this machine's host name; nothing was sent", false, "Fix the host name and retry")
 	}
-	args := []string{"exec", "--on", name, "--timeout", remoteSendSeconds, "--", "akagent", "message", "send",
+	args := []string{"exec", "--on", name, "--timeout", remoteSendSeconds, "--env", collectEnv + "=1", "--", "akagent", "message", "send",
 		"--to", to, "--from", values["--from"], "--from-machine", shortHost(own), "--id", values["--id"], "--text", values["--text"], "--format", "json"}
 	for _, flag := range []string{"--reply-to", "--artifact"} {
 		if values[flag] != "" {
@@ -152,11 +158,48 @@ func messageSendRemote(stdout io.Writer, values map[string]string, to, machine, 
 		}
 		return 1
 	}
+	inbox := workflowAddressPattern.FindStringSubmatch(values["--from"])[1]
 	var reply messageSendResult
 	if runErr != nil || json.Unmarshal(data, &reply) != nil || reply.Message.ID != values["--id"] {
+		// It may be stored there and answered, so look for a held answer. A
+		// failure to record that is covered by the retry asked for here.
+		_ = expectReply(inbox, name, replyCollected)
 		return writeError(stdout, "unconfirmed", "No receipt from machine "+machine+"; the message may or may not be stored there", true,
 			"Retry with the same --id and the same content; a stored message is not duplicated")
 	}
 	reply.Message.To = values["--to"]
+	switch {
+	case reply.Reply == "":
+		reply.Reply = replyDirectOnly
+		reply.Notice = "akagent on machine " + machine + " cannot hold a reply: one arrives only if that machine's hc lists this one. Run `akagent update` there"
+	case reply.Reply != replyDirect && reply.Reply != replyCollected:
+		reply.Reply = replyDirectOnly
+	case expectReply(inbox, name, reply.Reply) != nil:
+		reply.Reply = replyDirectOnly
+		reply.Notice = "This machine could not record where to collect a reply; retry the same send"
+	}
 	return writeMessageFormat(stdout, reply, format)
+}
+
+// holdReply stores a reply to a sender this machine cannot reach, when that
+// sender's machine collects held replies. It reports whether it wrote a result.
+func holdReply(stdout io.Writer, values map[string]string, to, machine, format string) (bool, int) {
+	// Opening the store creates it, which a send that fails must not do.
+	if !store.HasCollect() {
+		return false, 0
+	}
+	state, err := openMessageStore()
+	if err != nil || !collectsThere(state, to, machine) {
+		return false, 0
+	}
+	message := store.Message{ID: values["--id"], To: heldInbox(to, machine), From: workflowAddressPattern.FindStringSubmatch(values["--from"])[1],
+		Text: values["--text"], ReplyTo: values["--reply-to"], Artifact: values["--artifact"], CreatedAt: time.Now().UTC()}
+	created, result, err := state.CreateMessage(message)
+	if err != nil {
+		return true, messageError(stdout, err)
+	}
+	view := presentMessage(result)
+	view.To = values["--to"]
+	return true, writeMessageFormat(stdout, messageSendResult{Message: view, Created: created, Held: true,
+		Notice: "Stored here; machine " + machine + " collects it when the recipient next checks its inbox"}, format)
 }

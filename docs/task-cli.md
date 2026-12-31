@@ -67,16 +67,26 @@ The error names only the removed command family and provides safe migration guid
 
 A recipient of the form `workflow:v1:<64 hex>@<machine>` is delivered on that machine, when `hc` is installed and lists it as connected (`hc machine ls`, by its name there or its host name up to the first dot). `send` runs `akagent message send` on that machine over hc's existing connection, with the text as one argument and no shell. It opens no listener and needs no credential of its own.
 
-The stored message carries the sender as `workflow:v1:<64 hex>@<this machine>`, so the recipient answers by sending to that `from` address, if its own `hc` lists this machine. The mark also keeps the sender a peer: it never equals a bare address the recipient knows, such as its launcher's. A send between machines from any other sender name is refused: it could equal a name the recipient trusts, and a reply to it would not come back. `--from-machine` is how the sending side asks for the mark. A `workflow:v1:` recipient with a malformed `@` part is a usage error.
+The stored message carries the sender as `workflow:v1:<64 hex>@<this machine>`, so the recipient answers by sending to that `from` address as it stands. The mark also keeps the sender a peer: it never equals a bare address the recipient knows, such as its launcher's. A send between machines from any other sender name is refused: it could equal a name the recipient trusts, and a reply to it would not come back. `--from-machine` is how the sending side asks for the mark. A `workflow:v1:` recipient with a malformed `@` part is a usage error.
 
-Nothing is stored on the sending machine. The failure says what happened on the other one:
+The receipt says how an answer can come back, in `reply`:
+
+- `direct`: that machine's `hc` lists this one, so the answer is delivered here as above.
+- `collected`: it does not. Its answer is stored there and this machine fetches it (below).
+- `direct-only`: akagent there is too old to hold an answer, or this machine could not record the send. An answer arrives only if that machine's `hc` lists this one.
+
+A reply to a sender this machine cannot reach is held, not refused, when the sender's machine collects: the receipt has `held: true`, and the message is stored here addressed to `<their address>@<their machine>`. The sending machine collects it with `message listen` on the inbox that asked, over its own `hc` connection: it lists that address there, stores each message locally with `from` marked with that machine (so it stays a peer, and wakes its recipient like any other), then acknowledges it there. A message ID already used here for something else gets `@<machine>` added.
+
+Only an inbox that sent to another machine looks there, at most once a minute (every 10 minutes while a direct answer is possible), and only while something is checking that inbox. It stops after the first successful look past 7 days from its last send. A check that cannot wait for another machine sets `AKAGENT_NO_COLLECT=1`. A machine holds a reply only for a sender it heard from in the last 7 days; otherwise the send fails as below. The two machines record this in the `collect` directory of the state root; the message format is unchanged.
+
+A send that fails stores no message on the sending machine. The failure says what happened on the other one:
 
 - `not_connected`: hc cannot reach that machine from here. Nothing was sent.
 - `outdated`: akagent there is too old. Nothing was stored; update it and retry.
 - `unconfirmed`: no receipt came back. Retry with the same ID and content, which does not duplicate a stored message.
 - Any other category is that machine's own refusal.
 
-`read`, `listen` and `ack` use this machine's store only; check a delivered message's state on the machine that holds it.
+`read` and `ack` use this machine's store only, and so does `listen` apart from that collection; check a delivered message's state on the machine that holds it.
 
 `send` and `ack` refuse the operator's [reserved names](operator.md#reserved-names).
 

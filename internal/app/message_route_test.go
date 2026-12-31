@@ -64,7 +64,7 @@ func TestMessageSendToAnotherMachineRunsThereWithSenderMarked(t *testing.T) {
 	if result.code != 0 || !strings.Contains(result.stdout, peerAddress+"@akmac") {
 		t.Fatalf("send = (%d, %q)", result.code, result.stdout)
 	}
-	want := []string{"hc", "exec", "--on", "mac", "--timeout", "8", "--", "akagent", "message", "send",
+	want := []string{"hc", "exec", "--on", "mac", "--timeout", "8", "--env", "AKAGENT_COLLECTS=1", "--", "akagent", "message", "send",
 		"--to", peerAddress, "--from", ownAddress, "--from-machine", "akwin", "--id", "reply-1", "--text", text, "--format", "json", "--reply-to", "asked-1"}
 	if len(runner.calls) != 2 || !slices.Equal(runner.calls[1], want) {
 		t.Fatalf("calls = %q", runner.calls)
@@ -148,7 +148,9 @@ func TestMessageSendFailuresSayWhatWasStored(t *testing.T) {
 					t.Fatalf("output %q lacks %q", result.stdout, want)
 				}
 			}
-			if after := snapshotTree(t, os.Getenv("XDG_STATE_HOME")); !slices.Equal(before, after) {
+			// Without a receipt the message may be there, so its answer is looked for.
+			unconfirmed := slices.Contains(test.want, "category: unconfirmed")
+			if after := snapshotTree(t, os.Getenv("XDG_STATE_HOME")); !unconfirmed && !slices.Equal(before, after) {
 				t.Fatalf("a failed send wrote here:\n%v\n%v", before, after)
 			}
 		})

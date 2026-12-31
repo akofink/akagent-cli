@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"io"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,6 +51,11 @@ type messageView struct {
 type messageSendResult struct {
 	Message messageView `json:"message"`
 	Created bool        `json:"created"`
+	// Reply says how an answer to a message for another machine can come back.
+	Reply string `json:"reply,omitempty"`
+	// Held reports a reply stored here for its recipient's machine to collect.
+	Held   bool   `json:"held,omitempty"`
+	Notice string `json:"notice,omitempty"`
 }
 
 type messageDetailResult struct {
@@ -131,7 +137,11 @@ func messageSend(args []string, stdout io.Writer) int {
 	if err != nil {
 		return messageError(stdout, err)
 	}
-	return writeMessageFormat(stdout, messageSendResult{Message: presentMessage(result), Created: created}, format)
+	sent := messageSendResult{Message: presentMessage(result), Created: created}
+	if marked := values["--from-machine"]; marked != "" && os.Getenv(collectEnv) == "1" {
+		sent.Reply = noteSender(state, workflowAddressPattern.FindStringSubmatch(from)[1], marked)
+	}
+	return writeMessageFormat(stdout, sent, format)
 }
 
 const (
@@ -172,8 +182,12 @@ func messageListen(args []string, stdout io.Writer) int {
 	var messages []store.Message
 	totalPending := 0
 	var lastStamp store.MessagesStamp
-	var lastScan time.Time
+	var lastScan, lastCollect time.Time
 	for {
+		if time.Since(lastCollect) >= messageListenRescan {
+			lastCollect = time.Now()
+			collectReplies(state, values["--inbox"])
+		}
 		// Stat before scanning so a change during the scan is seen next tick.
 		stamp := state.MessagesStamp()
 		if lastScan.IsZero() || stamp != lastStamp || time.Since(lastScan) >= messageListenRescan {
