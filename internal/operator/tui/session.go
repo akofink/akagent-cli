@@ -20,7 +20,7 @@ type Backend interface {
 	// AckFYI acknowledges the displayed notices from sender and reports how many
 	// were closed and how many were left open because they changed.
 	AckFYI(sender string, displayed map[string]uint64) (acked, changed int, err error)
-	Dismiss(id string, revision uint64) error
+	Dismiss(id, note string, revision uint64) error
 	Send(operator.SendInput) (operator.SendResult, error)
 	// Threads lists conversations (ingesting new incoming messages first).
 	Threads() (operator.ThreadList, error)
@@ -96,12 +96,12 @@ func (b ServiceBackend) AckFYI(sender string, displayed map[string]uint64) (int,
 	return res.Acked, len(res.Changed), err
 }
 
-func (b ServiceBackend) Dismiss(id string, revision uint64) error {
+func (b ServiceBackend) Dismiss(id, note string, revision uint64) error {
 	svc, err := b.Open()
 	if err != nil {
 		return err
 	}
-	_, err = svc.DismissRevision(id, "", &revision)
+	_, err = svc.DismissRevision(id, note, &revision)
 	return err
 }
 
@@ -342,13 +342,16 @@ func (s *Session) mutate(e Effect) {
 			s.M.Done("error: " + errText(err))
 			return
 		}
+		message := fmt.Sprintf("acknowledged %d notices", n)
 		if changed > 0 {
-			s.M.Done(fmt.Sprintf("acknowledged %d notices; %d changed and left open, review them", n, changed))
-			return
+			message += fmt.Sprintf("; %d changed and left open, review them", changed)
 		}
-		s.M.Done(fmt.Sprintf("acknowledged %d notices", n))
+		if e.Noted > 0 {
+			message += fmt.Sprintf("; %d with a note left open", e.Noted)
+		}
+		s.M.Done(message)
 	case EffDismiss:
-		if err := s.B.Dismiss(e.ID, e.Revision); err != nil {
+		if err := s.B.Dismiss(e.ID, e.Note, e.Revision); err != nil {
 			s.refused(e, err)
 			return
 		}

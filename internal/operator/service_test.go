@@ -475,10 +475,6 @@ func TestNoteAloneAnswersChoiceAsks(t *testing.T) {
 			t.Fatalf("%s: outcome = %q, %v", name, outcome, err)
 		}
 	}
-	text := f.ask(t, "agent:one", Envelope{Type: "text", Title: "t"}).ID
-	if _, err := f.svc.Answer(AnswerInput{ID: text, Note: "only a note"}); err == nil {
-		t.Fatal("a text ask still needs text")
-	}
 	partial := f.ask(t, "agent:one", Envelope{Type: "multi", Title: "partial", Options: options, Min: 2}).ID
 	if _, err := f.svc.Answer(AnswerInput{ID: partial, Choices: []string{"a"}, Note: "n"}); err == nil {
 		t.Fatal("a pick below the minimum was accepted")

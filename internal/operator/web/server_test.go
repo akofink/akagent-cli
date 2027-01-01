@@ -751,6 +751,27 @@ func TestGotItIsRefusedWhenTheNoticeIsNotAsDrawn(t *testing.T) {
 	}
 }
 
+// A notice takes a note as its answer, through the same checks as any answer.
+func TestANoteAnswersANotice(t *testing.T) {
+	f := newFixture(t)
+	card := f.snapshot("s1", "Disk is fine\n", nil)
+	id := f.ask(card, operator.Envelope{Type: "ack", Title: "Disk"})
+	c := f.card(id)
+	note := func(r *request) { r.Choice, r.Note = "", "check again tomorrow" }
+	f.write(card, "Disk is failing\n")
+	if got := f.answer(c, note); got.OK {
+		t.Fatalf("answered a card that changed: %+v", got)
+	}
+	f.untouched(id)
+	f.write(card, "Disk is fine\n")
+	if got := f.answer(c, note); !got.OK {
+		t.Fatalf("answer: %+v", got)
+	}
+	if text := f.reply(id); !strings.Contains(text, `"note":"check again tomorrow","no_choice":true`) {
+		t.Fatalf("reply = %q", text)
+	}
+}
+
 func TestSimultaneousAnswersDeliverOnce(t *testing.T) {
 	f := newFixture(t)
 	id := f.ask("", poll("go?"))

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -335,5 +336,17 @@ func TestNestedSubcommandsHaveHelp(t *testing.T) {
 			}
 			return true
 		})
+	}
+}
+
+func TestHelpFlagAsTextValueIsNotHelp(t *testing.T) {
+	for _, flag := range []string{"--comment", "--note", "--text"} {
+		var out bytes.Buffer
+		if _, handled := helpCommand([]string{"operator", "answer", "ask-a-1", flag, "-h"}, &out); handled {
+			t.Fatalf("%s -h was answered with help", flag)
+		}
+		if _, handled := helpCommand([]string{"operator", "answer", flag, "x", "--help"}, &out); !handled {
+			t.Fatalf("help after %s was ignored", flag)
+		}
 	}
 }

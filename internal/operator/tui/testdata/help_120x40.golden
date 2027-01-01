@@ -3,7 +3,7 @@ Operator inbox keys
  j/k, Up/Down  move          Enter  open detail   Esc  back
  1-9 or key    answer confirm/poll with one key (blocking approvals:
                pick, then Enter confirms); multi: digits toggle, Enter
- i / n         type an answer (text, provide) / add a note to the answer
+ i / n         type an answer (text, provide) / note on any ask or notice
  A             acknowledge fyi notices from the selected sender
  d             snooze a non-blocking ask 1h (local, no answer sent)
  x             dismiss an ask: the asker gets a dismissed reply (a

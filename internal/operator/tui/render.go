@@ -200,6 +200,9 @@ func Render(m *Model, w, h int) []string {
 	case m.Mode == ModeConfirm:
 		body = m.underlay(w, avail)
 		footer = []string{"dismiss BLOCKING ask? an agent is waiting; it gets a dismissed reply", "Enter confirm dismiss  any other key cancels"}
+		if m.notes[m.confirmID] != "" {
+			footer[0] = "dismiss BLOCKING ask? an agent is waiting; it gets a dismissal and your note"
+		}
 	case m.Mode == ModeInput:
 		body = m.underlay(w, avail)
 		footer = []string{m.inputLine(w), "Enter send  Esc cancel"}
@@ -800,6 +803,9 @@ func (m *Model) contextLine() string {
 		if len(r.Fyi) > 0 {
 			return "A acknowledges all notices from " + clean(m.nameOf(r.Item.From), 40)
 		}
+		if isFYI(r.Item) && m.notes[r.Item.ID] != "" {
+			return "Enter in the detail sends your note; x dismisses with it"
+		}
 		return m.choiceHint(r.Item)
 	}
 	return ""
@@ -817,9 +823,12 @@ func (m *Model) detailBody(w int) []string {
 		}
 		lines := wrapFull(head, w-1)
 		lines = append(lines, "")
-		for _, f := range r.Fyi {
+		for n, f := range r.Fyi {
 			for i, l := range wrapFull(f.Title, w-4) {
 				prefix := "  - "
+				if m.notePick && n < 9 {
+					prefix = fmt.Sprintf("  %d ", n+1)
+				}
 				if i > 0 {
 					prefix = "    "
 				}
@@ -878,8 +887,12 @@ func (m *Model) detailBody(w int) []string {
 		lines = append(lines, wrapFull("REFUSED: this ask is flagged secret. "+operator.SecretGuidance, w-1)...)
 	case isChoiceType(it):
 		lines = append(lines, m.optionLines(it, w)...)
+	case isFYI(it) && m.notes[it.ID] != "":
+		lines = append(lines, wrapFull("No answer needed. Enter sends your note; x dismisses with it; A leaves it open.", w-1)...)
 	case it.Type == "ack":
 		lines = append(lines, "No answer needed. A acknowledges it.")
+	case m.notes[it.ID] != "":
+		lines = append(lines, wrapFull("Open response. Press i to type an answer; Enter sends your note alone.", w-1)...)
 	default:
 		lines = append(lines, "Open response. Press i (or Enter) to type an answer.")
 	}
@@ -935,7 +948,7 @@ func (m *Model) helpBody() []string {
  j/k, Up/Down  move          Enter  open detail   Esc  back
  1-9 or key    answer confirm/poll with one key (blocking approvals:
                pick, then Enter confirms); multi: digits toggle, Enter
- i / n         type an answer (text, provide) / add a note to the answer
+ i / n         type an answer (text, provide) / note on any ask or notice
  A             acknowledge fyi notices from the selected sender
  d             snooze a non-blocking ask 1h (local, no answer sent)
  x             dismiss an ask: the asker gets a dismissed reply (a

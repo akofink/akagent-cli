@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,8 +23,8 @@ const (
 	operatorWithdrawUsage  = "Usage: akagent operator withdraw <ask-id> [--from <sender-address>] [--reason <text>] [--format <toon|json>]"
 	operatorListenersUsage = "Usage: akagent operator listeners [--all] [--format <toon|json>]"
 	operatorListUsage      = "Usage: akagent operator list [--format <toon|json>]"
-	operatorAnswerUsage    = "Usage: akagent operator answer <ask-id> [--choice <key> | --choices <key,key> | --text <answer>] [--note <note>] [--expected-revision <revision>] [--format <toon|json>]"
-	operatorDismissUsage   = "Usage: akagent operator dismiss <ask-id> [--note <note>] [--expected-revision <revision>] [--format <toon|json>]"
+	operatorAnswerUsage    = "Usage: akagent operator answer <ask-id> [--choice <key> | --choices <key,key> | --text <answer>] [--note <note>] [--comment <json {\"quote\":\"..\",\"text\":\"..\"}>]... [--expected-revision <revision>] [--format <toon|json>]"
+	operatorDismissUsage   = "Usage: akagent operator dismiss <ask-id> [--note <note>] [--comment <json {\"quote\":\"..\",\"text\":\"..\"}>]... [--expected-revision <revision>] [--format <toon|json>]"
 	operatorSendUsage      = "Usage: akagent operator send --to <address> --text <message> [--reply-to <message-id>] [--id <message-id>] [--thread <thread-id> [--task <task-id>]] [--format <toon|json>]"
 	operatorThreadsUsage   = "Usage: akagent operator threads [--format <toon|json>]"
 	operatorThreadUsage    = "Usage: akagent operator thread <thread-id|name> [--limit <1..500>] [--format <toon|json>]"
@@ -185,7 +186,10 @@ type operatorAskJSONRow struct {
 // operatorListJSONView is operatorListView with JSON rows.
 type operatorListJSONView struct {
 	operatorListView
-	Asks []operatorAskJSONRow `json:"asks"`
+	// AnswerComments tells a client that answer and dismiss take --comment and
+	// that a note or comments alone answer any ask.
+	AnswerComments bool                 `json:"answer_comments"`
+	Asks           []operatorAskJSONRow `json:"asks"`
 }
 
 type operatorAnswerView struct {
@@ -442,7 +446,7 @@ func operatorList(args []string, stdout io.Writer) int {
 
 // presentOperatorListJSON relies on view.Asks being in res.Items order.
 func presentOperatorListJSON(view operatorListView, res operator.ListResult) operatorListJSONView {
-	out := operatorListJSONView{operatorListView: view, Asks: []operatorAskJSONRow{}}
+	out := operatorListJSONView{operatorListView: view, AnswerComments: true, Asks: []operatorAskJSONRow{}}
 	for i, it := range res.Items {
 		choices := []operator.Option{}
 		for _, o := range it.Options {
@@ -503,6 +507,27 @@ func operatorAgentGuard(stdout io.Writer, what string) (int, bool) {
 	return 0, false
 }
 
+// commentFlags parses the repeatable --comment flag. The service checks that
+// the quote and the text are not empty, and their sizes.
+func commentFlags(flags operatorFlags) ([]operator.Comment, bool) {
+	var out []operator.Comment
+	for _, raw := range flags.values["--comment"] {
+		var fields map[string]string
+		if err := json.Unmarshal([]byte(raw), &fields); err != nil || fields == nil {
+			return nil, false
+		}
+		for key := range fields {
+			if key != "quote" && key != "text" {
+				return nil, false
+			}
+		}
+		out = append(out, operator.Comment{Quote: fields["quote"], Text: fields["text"]})
+	}
+	return out, true
+}
+
+const commentHelp = `Write each --comment as a JSON object with only the strings "quote" and "text", for example --comment '{"quote":"rollout on Friday","text":"wait until Monday"}'`
+
 // expectedRevisionFlag parses the optional --expected-revision flag.
 func expectedRevisionFlag(flags operatorFlags) (*uint64, bool) {
 	raw := flags.one("--expected-revision")
@@ -517,14 +542,18 @@ func expectedRevisionFlag(flags operatorFlags) (*uint64, bool) {
 }
 
 func operatorAnswer(args []string, stdout io.Writer) int {
-	flags, ok := parseOperatorFlags(args, newSpec(1, []string{"--choice", "--choices", "--text", "--note", "--expected-revision"}, nil, nil))
+	flags, ok := parseOperatorFlags(args, newSpec(1, []string{"--choice", "--choices", "--text", "--note", "--expected-revision"}, []string{"--comment"}, nil))
 	if !ok || len(flags.args) != 1 {
-		return writeError(stdout, "usage", operatorAnswerUsage, false, "Provide an ask id and one of --choice, --choices, or --text, or --note alone on a choice ask")
+		return writeError(stdout, "usage", operatorAnswerUsage, false, "Provide an ask id and one of --choice, --choices, or --text, or --note and --comment alone on any ask")
 	}
 	if code, refused := operatorAgentGuard(stdout, "answer"); refused {
 		return code
 	}
 	in := operator.AnswerInput{ID: flags.args[0], Choice: flags.one("--choice"), Text: flags.one("--text"), Note: flags.one("--note")}
+	var parsed bool
+	if in.Comments, parsed = commentFlags(flags); !parsed {
+		return writeError(stdout, "usage", operatorAnswerUsage, false, commentHelp)
+	}
 	expected, valid := expectedRevisionFlag(flags)
 	if !valid {
 		return writeError(stdout, "usage", operatorAnswerUsage, false, "Use a non-negative integer for --expected-revision")
@@ -554,9 +583,13 @@ type operatorDismissView struct {
 }
 
 func operatorDismiss(args []string, stdout io.Writer) int {
-	flags, ok := parseOperatorFlags(args, newSpec(1, []string{"--note", "--expected-revision"}, nil, nil))
+	flags, ok := parseOperatorFlags(args, newSpec(1, []string{"--note", "--expected-revision"}, []string{"--comment"}, nil))
 	if !ok || len(flags.args) != 1 {
-		return writeError(stdout, "usage", operatorDismissUsage, false, "Provide an ask id; --note and --expected-revision are optional")
+		return writeError(stdout, "usage", operatorDismissUsage, false, "Provide an ask id; --note, --comment, and --expected-revision are optional")
+	}
+	comments, parsed := commentFlags(flags)
+	if !parsed {
+		return writeError(stdout, "usage", operatorDismissUsage, false, commentHelp)
 	}
 	expected, valid := expectedRevisionFlag(flags)
 	if !valid {
@@ -569,7 +602,7 @@ func operatorDismiss(args []string, stdout io.Writer) int {
 	if err != nil {
 		return operatorError(stdout, err)
 	}
-	res, err := svc.DismissRevision(flags.args[0], flags.one("--note"), expected)
+	res, err := svc.DismissRevision(flags.args[0], flags.one("--note"), expected, comments...)
 	if err != nil {
 		return operatorError(stdout, err)
 	}

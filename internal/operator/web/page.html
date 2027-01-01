@@ -230,7 +230,7 @@ function stale(c) {
   const d = draft(c.id);
   return {
     text: isText(c) && d.held.text.has(d.text.trim()),
-    note: !isNotice(c) && d.held.note.has(d.note.trim()),
+    note: d.held.note.has(d.note.trim()),
   };
 }
 
@@ -494,9 +494,9 @@ function render() {
   if (focusedOption >= 0) $('options').children[focusedOption]?.focus();
   $('text').hidden = !isText(c) || c.secret;
   $('text').readOnly = $('note').readOnly = locked();
-  // A note goes with an answer or with a dismissal that tells the agent.
-  $('note').hidden = !(d.noteOpen || d.note) || isNotice(c);
-  $('note-button').hidden = isNotice(c) || !$('note').hidden;
+  // A note goes with an answer or a dismissal, on every card.
+  $('note').hidden = !(d.noteOpen || d.note);
+  $('note-button').hidden = !$('note').hidden;
   renderStale();
   $('confirm').hidden = !confirming;
   $('actions').hidden = !!confirming;
@@ -511,13 +511,9 @@ function render() {
       $('confirm-title').textContent = 'This is an approval. You are about to answer:';
       const keys = sent.choices || (sent.choice ? [sent.choice] : []);
       const said = confirming.card.options.filter(o => keys.includes(o.key)).map(o => o.label).join(', ') + (sent.text || '');
-      $('confirm-text').textContent = (said || 'No option picked') + note;
+      $('confirm-text').textContent = (said || (isText(confirming.card) ? 'No typed answer' : 'No option picked')) + note;
     }
   }
-  const send = $('send');
-  send.hidden = c.secret;
-  send.textContent = isNotice(c) ? 'Got it' : (c.kind === 'approval' && c.blocking) ? 'Review and confirm' : 'Send';
-  const k = document.createElement('kbd'); k.textContent = isText(c) || c.malformed ? '⌘⏎' : '⏎'; send.append(k);
   $('dismiss').hidden = isNotice(c) && !problem;
   renderGate();
 }
@@ -526,7 +522,12 @@ function render() {
 // all that typing changes.
 function renderGate() {
   const c = shown, d = draft(c.id);
-  $('send').disabled = !ready();
+  // A typed note turns "Got it" on a notice into sending the note.
+  const send = $('send');
+  send.hidden = c.secret;
+  send.textContent = isNotice(c) ? (d.note.trim() ? 'Send note' : 'Got it') : (c.kind === 'approval' && c.blocking) ? 'Review and confirm' : 'Send';
+  const k = document.createElement('kbd'); k.textContent = isText(c) || c.malformed ? '⌘⏎' : '⏎'; send.append(k);
+  send.disabled = !ready();
   $('dismiss').disabled = !dismissible();
   renderStale();
   const hints = [];
@@ -538,8 +539,9 @@ function renderGate() {
   else if (!confirming) {
     for (const x of over(c)) hints.push(x);
     if (!problem && !c.secret) {
-      if (isText(c) && !d.text.trim()) hints.push('Type your answer to send it.');
-      else if (noteOnly(c)) hints.push('No option picked: your note is sent alone.');
+      if (noteOnly(c)) {
+        if (!isNotice(c)) hints.push(isText(c) ? 'No answer typed: your note is sent alone.' : 'No option picked: your note is sent alone.');
+      } else if (isText(c) && !d.text.trim()) hints.push('Type your answer to send it. A note alone can be sent too.');
       else if (!isText(c) && !isNotice(c) && c.type !== 'multi' && d.picked.size !== 1) hints.push('Pick an option or add a note to send.');
     }
   }
@@ -559,7 +561,7 @@ function over(c) {
     out.push(`Your ${what} is ${n(size)} bytes and the limit is ${n(limit)}. Shorten it by ${n(size - limit)} ${size - limit === 1 ? 'byte' : 'bytes'} to ${to}.`);
   };
   if (isText(c) && !c.secret && !problem) say('answer', bytes(d.text), limits.text, 'send');
-  if (!isNotice(c) && (!problem || fileProblem(problem))) say('note', bytes(d.note.trim()), limits.note, problem ? 'dismiss' : c.secret ? 'dismiss' : 'send or dismiss');
+  if (!problem || fileProblem(problem)) say('note', bytes(d.note.trim()), limits.note, problem ? 'dismiss' : c.secret ? 'dismiss' : 'send or dismiss');
   return out;
 }
 
@@ -599,10 +601,11 @@ function renderBanner() {
   $('banner-button').textContent = missed && problem === missed.why && !queue.length ? 'OK  ⏎' : words[problem][1];
 }
 
-// A note alone answers a choice card: nothing is picked and it goes as free text.
+// A note alone answers any card: nothing is picked or typed and it goes as free
+// text.
 function noteOnly(c) {
   const d = draft(c.id);
-  return !isText(c) && !isNotice(c) && !c.malformed && !d.picked.size && !!d.note.trim();
+  return !d.picked.size && !(isText(c) && d.text.trim()) && !!d.note.trim();
 }
 
 function ready() {
@@ -610,9 +613,8 @@ function ready() {
   if (!c || problem || busy || loading || c.secret) return false;
   const d = draft(c.id), s = stale(c);
   if (s.text || s.note || over(c).length) return false;
-  if (isNotice(c)) return true;
+  if (isNotice(c) || noteOnly(c)) return true;
   if (isText(c)) return !!d.text.trim();
-  if (noteOnly(c)) return true;
   if (c.type === 'multi') return d.picked.size >= (c.min || 1) && d.picked.size <= (c.max || c.options.length);
   return d.picked.size === 1;
 }
@@ -623,7 +625,7 @@ const fileProblem = (p) => p === 'card_changed' || p === 'card_unreadable' || p 
 
 function dismissible() {
   if (!shown || busy || loading || (problem && !fileProblem(problem))) return false;
-  return isNotice(shown) || (!stale(shown).note && bytes(draft(shown.id).note.trim()) <= limits.note);
+  return !stale(shown).note && bytes(draft(shown.id).note.trim()) <= limits.note;
 }
 
 function pick(i) {
@@ -650,11 +652,12 @@ function step(by) {
 
 function request(action) {
   const c = shown, d = draft(c.id);
-  if (action === 'dismiss') return { path: '/api/dismiss', body: { id: c.id, revision: c.revision, note: isNotice(c) ? '' : d.note.trim() } };
-  if (isNotice(c)) return { path: '/api/dismiss', body: { id: c.id, revision: c.revision, digest: c.digest } };
+  if (action === 'dismiss') return { path: '/api/dismiss', body: { id: c.id, revision: c.revision, note: d.note.trim() } };
+  // A notice with no note is marked read and the agent is told nothing.
+  if (isNotice(c) && !d.note.trim()) return { path: '/api/dismiss', body: { id: c.id, revision: c.revision, digest: c.digest } };
   const body = { id: c.id, revision: c.revision, digest: c.digest, note: d.note.trim() };
   const picked = c.options.filter(o => d.picked.has(o.key)).map(o => o.key);
-  if (isText(c)) body.text = d.text;
+  if (isText(c)) { if (d.text.trim()) body.text = d.text; } // absent for a note alone
   else if (c.type === 'multi') body.choices = picked;
   else body.choice = picked[0]; // absent for a note alone
   return { path: '/api/answer', body };
@@ -662,9 +665,9 @@ function request(action) {
 
 function said(c, action) {
   if (action === 'dismiss') return 'Dismissed';
-  if (isNotice(c)) return 'Marked as read';
   const d = draft(c.id);
-  const what = isText(c) ? d.text : noteOnly(c) ? 'your note' : c.options.filter(o => d.picked.has(o.key)).map(o => o.label).join(', ');
+  if (isNotice(c) && !d.note.trim()) return 'Marked as read';
+  const what = noteOnly(c) ? 'your note' : isText(c) ? d.text : c.options.filter(o => d.picked.has(o.key)).map(o => o.label).join(', ');
   return `Sent to ${c.from}: ${what.length > 120 ? what.slice(0, 117) + '…' : what}`;
 }
 

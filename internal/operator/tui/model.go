@@ -127,10 +127,14 @@ type Effect struct {
 	// Displayed maps the notices on screen to their revisions when an ack of
 	// all notices from one sender was requested.
 	Displayed map[string]uint64
-	Sender    string
-	ID        string
-	Summary   string
-	Send      operator.SendInput
+	// Noted counts the notices that ack leaves open for their saved note.
+	Noted int
+	// Note goes with a dismissal.
+	Note    string
+	Sender  string
+	ID      string
+	Summary string
+	Send    operator.SendInput
 }
 
 // sentEntry is a message the operator sent this session and where it stands.
@@ -182,6 +186,8 @@ type Model struct {
 	toggles   map[string]map[string]bool
 	notes     map[string]string
 	noteRevs  map[string]uint64 // the ask revision each note was written on
+	// notePick is set while the next digit picks which notice to note.
+	notePick bool
 
 	prevMode      Mode
 	inputKind     string // "text" or "note"
@@ -266,15 +272,20 @@ func (m *Model) SetData(res operator.ListResult, now time.Time) {
 	}
 	for _, it := range res.Items {
 		if revision, ok := old[it.ID]; ok && revision != it.Revision {
+			changed := "ask changed; review its latest revision"
+			if m.notes[it.ID] != "" {
+				changed = "ask changed; your note was cleared; review its latest revision"
+				delete(m.notes, it.ID)
+				m.followNotice(it)
+			}
 			delete(m.picks, it.ID)
 			delete(m.toggles, it.ID)
-			delete(m.notes, it.ID)
 			delete(m.snoozed, it.ID)
 			if m.Mode == ModeConfirm && m.confirmKind == "" && m.confirmID == it.ID {
 				m.Mode = m.prevMode
 				m.confirmID = ""
 			}
-			m.Message = "ask changed; review its latest revision"
+			m.Message = changed
 		}
 	}
 	m.Items = res.Items
@@ -321,6 +332,7 @@ func (m *Model) pruneLocal() {
 	for id := range m.notes {
 		if !live[id] {
 			delete(m.notes, id)
+			m.Message = "an ask with your saved note is no longer open; the note was not sent"
 		}
 	}
 	for id := range m.snoozed {
@@ -331,6 +343,26 @@ func (m *Model) pruneLocal() {
 }
 
 func isFYI(it operator.Item) bool { return !it.Malformed && it.Type == "ack" }
+
+// followNotice keeps the cursor and the detail on a notice that moved between
+// the collapsed notices and a row of its own, as its note was saved or cleared.
+func (m *Model) followNotice(it operator.Item) {
+	if !isFYI(it) {
+		return
+	}
+	group := "fyi:" + it.From
+	from, to := group, it.ID
+	if m.notes[it.ID] == "" {
+		from, to = it.ID, group
+	}
+	if m.selKey == from {
+		m.selKey = to
+	}
+	if m.detailKey == from {
+		m.detailKey = to
+		m.resetScroll()
+	}
+}
 
 func (m *Model) hidden(it operator.Item) bool {
 	until, ok := m.snoozed[it.ID]
@@ -372,7 +404,8 @@ func (m *Model) Counts() (open, blocking, fyi, snoozed int) {
 func (m *Model) rows() []row {
 	var asks, fyis []operator.Item
 	for _, it := range m.Visible() {
-		if isFYI(it) {
+		// A notice with a saved note has a row of its own until it is sent.
+		if isFYI(it) && m.notes[it.ID] == "" {
 			fyis = append(fyis, it)
 		} else {
 			asks = append(asks, it)
@@ -648,9 +681,26 @@ func (m *Model) keyList(k Key) {
 			m.Message = "i answers text and provide asks"
 		}
 	case k.Rune == 'n' || k.Rune == 'N':
-		if have && !row.Header && len(row.Fyi) == 0 {
-			m.startInput("note", row.Item.ID)
+		if have && !row.Header {
+			m.note(row)
 		}
+	}
+}
+
+// note opens the note prompt for the row. Of several collapsed notices the
+// operator picks one by its number in the detail.
+func (m *Model) note(r row) {
+	switch {
+	case len(r.Fyi) == 0:
+		m.startInput("note", r.Item.ID)
+	case len(r.Fyi) == 1:
+		m.startInput("note", r.Fyi[0].ID)
+	default:
+		if m.Mode != ModeDetail {
+			m.openDetail(r)
+		}
+		m.notePick = true
+		m.Message = fmt.Sprintf("press 1-%d to pick the notice to note", min(len(r.Fyi), 9))
 	}
 }
 
@@ -676,7 +726,7 @@ func (m *Model) openDetail(r row) {
 	if r.Header {
 		return
 	}
-	m.detailKey, m.Mode = r.Key, ModeDetail
+	m.detailKey, m.Mode, m.notePick = r.Key, ModeDetail, false
 	m.resetScroll()
 }
 
@@ -723,6 +773,12 @@ func (m *Model) keyDetail(k Key) {
 		}
 	}
 	it := r.Item
+	picking := m.notePick
+	m.notePick = false
+	if n := int(k.Rune - '1'); picking && k.Special == "" && n >= 0 && n < min(len(r.Fyi), 9) {
+		m.startInput("note", r.Fyi[n].ID)
+		return
+	}
 	if len(r.Fyi) == 0 && isChoiceType(it) {
 		if idx := optionIndex(it, k); idx != -1 {
 			m.choose(it, k)
@@ -758,9 +814,7 @@ func (m *Model) keyDetail(k Key) {
 			m.startInput("text", it.ID)
 		}
 	case k.Rune == 'n' || k.Rune == 'N':
-		if len(r.Fyi) == 0 {
-			m.startInput("note", it.ID)
-		}
+		m.note(r)
 	case k.Rune == 'A':
 		m.ackSender(r, true)
 	case k.Rune == 'd':
@@ -791,6 +845,8 @@ func (m *Model) enterDetail(r row) {
 	case it.Type == "multi" && !it.Malformed:
 		m.submitMulti(it)
 	case isChoiceType(it) && !it.Malformed && m.picks[it.ID] == "" && m.notes[it.ID] != "":
+		m.sendNote(it)
+	case (isTextType(it) || it.Type == "ack") && m.notes[it.ID] != "":
 		m.sendNote(it)
 	case requiresEnter(it) && isChoiceType(it):
 		key, ok := m.picks[it.ID]
@@ -864,8 +920,8 @@ func (m *Model) sendChoice(it operator.Item, key string) {
 	m.emit(Effect{Kind: EffAnswer, Answer: in, ID: it.ID, Summary: key})
 }
 
-// sendNote answers a choice ask with its note alone, for the revision the note
-// was written on.
+// sendNote answers an ask with its note alone, for the revision the note was
+// written on.
 func (m *Model) sendNote(it operator.Item) {
 	if m.guardAnswer(it) {
 		return
@@ -975,18 +1031,26 @@ func (m *Model) finishInput() {
 	m.Mode = m.prevMode
 	m.input = ""
 	if m.inputKind == "note" {
+		it, found := m.itemByID(m.inputID)
 		if text == "" {
 			delete(m.notes, m.inputID)
 			m.Message = "note cleared"
 		} else {
 			m.notes[m.inputID] = text
 			m.noteRevs[m.inputID] = m.inputRevision
-			m.Message = "note saved; it goes with your answer"
-			for _, x := range m.Items {
-				if x.ID == m.inputID && isChoiceType(x) && !x.Malformed {
-					m.Message = "note saved; it goes with your pick, or Enter sends it alone"
-				}
+			switch {
+			case !found:
+				m.Message = "note saved; it goes with your answer"
+			case isFYI(it):
+				m.Message = "note saved; Enter in the detail sends it, x dismisses with it"
+			case isChoiceType(it) && !it.Malformed:
+				m.Message = "note saved; it goes with your pick, or Enter sends it alone"
+			default:
+				m.Message = "note saved; goes with your answer, or Enter in the detail sends it"
 			}
+		}
+		if found {
+			m.followNotice(it)
 		}
 		return
 	}
@@ -1006,17 +1070,26 @@ func (m *Model) ackSender(r row, have bool) {
 	}
 	sender := r.Item.From
 	displayed := map[string]uint64{}
+	noted := 0
 	for _, it := range m.Visible() {
 		if isFYI(it) && it.From == sender {
+			// A bulk acknowledgement would drop a saved note.
+			if m.notes[it.ID] != "" {
+				noted++
+				continue
+			}
 			displayed[it.ID] = it.Revision
 		}
 	}
 	n := len(displayed)
 	if n == 0 {
 		m.Message = "no notices from " + operator.Neutralize(sender, 40)
+		if noted > 0 {
+			m.Message = "left open: a notice with a note is sent with Enter or x"
+		}
 		return
 	}
-	m.emit(Effect{Kind: EffAckFYI, Sender: sender, Displayed: displayed, Summary: fmt.Sprintf("%d notices", n)})
+	m.emit(Effect{Kind: EffAckFYI, Sender: sender, Displayed: displayed, Noted: noted, Summary: fmt.Sprintf("%d notices", n)})
 }
 
 func (m *Model) snooze(r row, have bool) {
@@ -1056,12 +1129,16 @@ func (m *Model) dismiss(r row, have bool) {
 	if m.refuse() || m.refuseWithdrawn(r.Item.ID) {
 		return
 	}
+	if m.notes[r.Item.ID] != "" && m.noteRevs[r.Item.ID] != r.Item.Revision {
+		m.Message = "the ask changed since the note was written; press n, reread it, then x"
+		return
+	}
 	if r.Item.Blocking {
 		// An agent is waiting on this ask: one extra Enter confirms.
 		m.prevMode, m.Mode, m.confirmID, m.confirmRevision = m.Mode, ModeConfirm, r.Item.ID, r.Item.Revision
 		return
 	}
-	m.emit(Effect{Kind: EffDismiss, ID: r.Item.ID, Revision: r.Item.Revision})
+	m.emit(Effect{Kind: EffDismiss, ID: r.Item.ID, Revision: r.Item.Revision, Note: m.notes[r.Item.ID]})
 }
 
 func (m *Model) keyConfirm(k Key) {
@@ -1080,7 +1157,7 @@ func (m *Model) keyConfirm(k Key) {
 	m.confirmID = ""
 	m.Mode = m.prevMode
 	if k.Special == KeyEnter {
-		m.emit(Effect{Kind: EffDismiss, ID: id, Revision: m.confirmRevision})
+		m.emit(Effect{Kind: EffDismiss, ID: id, Revision: m.confirmRevision, Note: m.notes[id]})
 		return
 	}
 	m.Message = "dismiss cancelled"

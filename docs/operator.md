@@ -41,7 +41,28 @@ The answer comes back as `ans-<ask-id>` with `--reply-to <ask-id>`. A dismissal 
 
 ### A note alone
 
-A `confirm`, `poll` or `multi` ask can be answered with a note and no choice: `akagent operator answer <ask-id> --note "<words>"`. The reply is `{"ask":...,"note":...,"no_choice":true}` and closes the ask. It picks nothing: read the note as free text, never as the recommended option or the default, and as an approval only when its words clearly approve the action. A `multi` with some picks but fewer than its minimum is still refused. An older `akagent` refuses a note alone, sends nothing and leaves the ask open. `text`, `provide` and malformed asks still take `--text`.
+Any ask can be answered with a note or [comments](#comments) and no choice or text: `akagent operator answer <ask-id> --note "<words>"`. This covers `confirm`, `poll`, `multi`, `text`, `provide`, malformed and `ack` asks. The reply is `{"ask":...,"note":...,"no_choice":true}` and closes the ask. It picks nothing: read the note as free text, never as the recommended option or the default, and as an approval only when its words clearly approve the action. A `multi` with some picks but fewer than its minimum is still refused. An `ack` notice takes only a note or comments: an answer with neither, or with a choice or text, is refused. An older `akagent` may refuse a note alone, sends nothing and leaves the ask open.
+
+### Comments
+
+Every card takes an optional note and comments on quoted passages, whether or not it asks for a response. `answer` and `dismiss` take `--comment '{"quote":"<passage>","text":"<words>"}'`, repeatable. The JSON object has only these two strings, both required. The reply body (`akagent.answer/v1`) gains `comments`, and its `note` is the typed note followed by each comment, so a reader of `note` alone sees everything:
+
+```json
+{"ask":"ask-agent-one-pr123-merge","choice":"y","note":"go\n\n> rollout on Friday\nComment: morning only","comments":[{"quote":"rollout on Friday","text":"morning only"}]}
+```
+
+Each quote line is prefixed `> `, then `Comment: <text>` follows; the parts are separated by a blank line. The typed note, quotes and texts are trimmed of surrounding space when there are comments. Without comments `note` is exactly what was typed.
+
+| Limit | Value |
+| --- | --- |
+| Typed note | 1,024 bytes |
+| Comments per reply | 20 |
+| One quote | 2,048 bytes |
+| One comment text | 1,024 bytes |
+| All quotes and texts together | 5,120 bytes |
+| Encoded reply with comments | 16,384 bytes |
+
+Over a limit the command is refused with the size and the limit; nothing is cut. `operator list --format json` has top-level `"answer_comments": true` when the installed akagent takes comments and a note alone on any ask. The terminal view and the browser page take notes but not inline comments.
 
 ## Commands
 
@@ -54,8 +75,8 @@ akagent operator ask [--from <addr>] --type <confirm|poll|multi|text|provide|ack
 akagent operator [--once] [--refresh <1s..5m>] [--format toon|json]
 akagent operator list [--format toon|json]
 akagent operator withdraw <ask-id> [--from <addr>] [--reason <text>] [--format toon|json]
-akagent operator answer <ask-id> [--choice <key> | --choices <k,k> | --text <answer>] [--note <note>] [--expected-revision <revision>]
-akagent operator dismiss <ask-id> [--note <note>] [--expected-revision <revision>]
+akagent operator answer <ask-id> [--choice <key> | --choices <k,k> | --text <answer>] [--note <note>] [--comment <json>]... [--expected-revision <revision>]
+akagent operator dismiss <ask-id> [--note <note>] [--comment <json>]... [--expected-revision <revision>]
 akagent operator send --to <address> --text <message> [--reply-to <id>] [--id <id>] [--thread <id>] [--task <id>]
 akagent operator ack-fyi [--sender <addr>] [--expected-revision <ask-id>=<revision>]...
 akagent operator web [--no-open | --detach] [--card <ask-id>] [--idle <1m..24h>]
@@ -74,7 +95,7 @@ The operator address is `operator:<short hostname>`, for example `operator:akwin
 | `multi` | 1 to 9 options with optional `min` and `max` |
 | `text` | Free text |
 | `provide` | A value or instruction |
-| `ack` | Non-blocking notice that needs no answer |
+| `ack` | Non-blocking notice that needs no answer; it takes an optional note or comments |
 
 - Limits: title up to 200 characters, detail up to 1 KB, whole envelope under 8 KB, `--text` of an answer up to 4 KB, notes up to 1 KB. `recommended` and `default` name option keys. The sender applies a default after expiry.
 - Ask ids are `ask-<sender>-<dedupe-key-or-uuid>`, with sender characters outside `A-Za-z0-9._+-` replaced by `-`.
@@ -100,8 +121,8 @@ Untrusted fields have control, escape, and invisible characters replaced with `?
 | Command | Effect |
 | --- | --- |
 | `answer` | Sends `ans-<ask-id>` and acknowledges the ask. The choice must match the ask type and option keys, or be left out for [a note alone](#a-note-alone). |
-| `dismiss` | Sends `dis-<ask-id>` with `"dismissed":true` (and `note`) so the agent stops waiting. A `dismissed` reply means no answer will come, not yes or no. Dismissing an `ack` notice only acknowledges it. A retry reports `already_closed`; an expired ask reports `expired`. |
-| `ack-fyi` | Acknowledges fyi notices, optionally from one `--sender`. With `--expected-revision <ask-id>=<revision>` (repeatable) it acknowledges only the named notices, and leaves one revised since then open, listed in `changed`. |
+| `dismiss` | Sends `dis-<ask-id>` with `"dismissed":true` (and `note` and `comments`) so the agent stops waiting. A `dismissed` reply means no answer will come, not yes or no. Dismissing an `ack` notice with no note or comments only acknowledges it. A retry reports `already_closed`; an expired ask reports `expired`. |
+| `ack-fyi` | Acknowledges fyi notices without a reply, optionally from one `--sender`. With `--expected-revision <ask-id>=<revision>` (repeatable) it acknowledges only the named notices, and leaves one revised since then open, listed in `changed`. |
 | `send` | Writes a plain message from the operator to any inbox. |
 
 Each `operator list --format json` row also has `choices`, a list of `{"key", "label"}` objects (empty when the ask has no options), and `created_at`, an RFC3339 UTC time. Read options from `choices`: a label may contain a comma, so the comma-joined `options` field cannot be split reliably. A `multi` row also has `min` and `max` when the ask set them; an absent `max` means every option may be chosen.
@@ -212,14 +233,14 @@ An explicit `--format` or any subcommand uses CLI output. The single-column view
 | --- | --- |
 | `j` / `k`, Down / Up | Move the selection. In a long detail they scroll instead |
 | `PgUp` / `PgDn` (or `b` / Space), `g` / `G`, Home / End | Scroll a page, or jump to top or bottom (in the list `g` cycles grouping) |
-| `Enter` | Open the detail. In detail: confirm a picked blocking approval, submit a `multi`, or open the text prompt |
+| `Enter` | Open the detail. In detail: confirm a picked blocking approval, submit a `multi`, open the text prompt, or send a saved note [alone](#a-note-alone) |
 | `Esc`, `h`, Left | Back; cancels a prompt |
 | `1`-`9` or the option key | Answer a `confirm` or `poll`. On a `multi`, toggle a choice; `Enter` submits within `min` and `max` |
 | `i` | One-line prompt for `text`, `provide`, and malformed asks. `Enter` sends, `Esc` cancels |
-| `n` / `N` | Note sent with the next answer to that ask. On a `confirm`, `poll` or `multi` with nothing picked, `Enter` in the detail sends it [alone](#a-note-alone) |
-| `A` | Acknowledge the fyi notices on screen from the selected sender. One revised since it was drawn stays open |
+| `n` / `N` | Note on any ask, notices included, sent with the next answer or dismissal. With nothing picked or typed, `Enter` in the detail sends it [alone](#a-note-alone). Of several notices from one sender, press the number of the one to note |
+| `A` | Acknowledge the fyi notices on screen from the selected sender. One revised since it was drawn, or with a saved note, stays open |
 | `d` | Snooze a non-blocking ask for 1 hour, in memory only |
-| `x` | Dismiss. A blocking ask asks for a confirm first (`Enter` confirms, any other key cancels) |
+| `x` | Dismiss, with the saved note if there is one. A blocking ask asks for a confirm first (`Enter` confirms, any other key cancels) |
 | `m` | Reply to the selected ask's sender, or in the open thread. With nothing selected, opens the recipient picker |
 | `M` | Message anyone through the recipient picker |
 | `T` | Toggle the threads view. `Enter` opens a conversation, `m` replies, `Esc` goes back |
@@ -233,6 +254,7 @@ Rules behind the keys:
 
 - Only blocking asks of kind `approval` need `Enter`: a key picks, `Enter` confirms, and nothing is preselected. Every other `confirm` and `poll` answers on the key press.
 - A blocking ask cannot be snoozed. A snoozed ask stays open and reappears after an hour or on restart.
+- A saved note is kept in the view until it is sent. A notice with one has a row of its own. A note written on an earlier revision is not sent, and quitting the view discards unsent notes.
 - fyi notices collapse to one row per sender at the bottom. An ask expiring within 10 minutes carries an `[exp 7m]` badge; the detail shows the absolute expiry and the sender's default.
 - A `provide` or other ask flagged `secret` is refused with credential-path guidance and nothing is sent.
 - When dispatched-agent markers are present the view is read-only: every answering, messaging, and dismissing key is refused, it never ingests, acknowledges, marks read, or sends, and a `read-only` line shows under the title bar.
@@ -275,9 +297,9 @@ akagent operator web --detach      # starts the page on its own and returns
 | Key | Action |
 | --- | --- |
 | `1`-`9` | Pick an option. On a `multi`, toggle it. Nothing is sent yet |
-| `Enter` | Send the answer. On a notice, mark it read. On a blocking approval, show what will be sent and wait for `y`. On a `text` or `provide` question, go to the text box without sending. With a button or link focused by `Tab`, press that control, until another key moves on from it; the scroll keys (Up, Down, Page Up, Page Down, Home, End) do not. If that control has gone, `Enter` does nothing until another key or a click. A section opened or closed with the mouse does not take `Enter` |
+| `Enter` | Send the answer. On a notice, mark it read, or send its note if one is typed. On a blocking approval, show what will be sent and wait for `y`. On a `text` or `provide` question, go to the text box without sending. With a button or link focused by `Tab`, press that control, until another key moves on from it; the scroll keys (Up, Down, Page Up, Page Down, Home, End) do not. If that control has gone, `Enter` does nothing until another key or a click. A section opened or closed with the mouse does not take `Enter` |
 | `y` / `Esc` | Confirm, or go back. `Enter` never confirms |
-| `n` | Add a note that goes with the answer or the dismissal. With nothing picked, `Send` sends it [alone](#a-note-alone); picking the picked option again takes the pick back |
+| `n` | Add a note that goes with the answer or the dismissal, on every card. With nothing picked or typed, `Send` sends it [alone](#a-note-alone); picking the picked option again takes the pick back |
 | `i`, then `Cmd-Enter` or `Ctrl-Enter` | Type and send a `text` or `provide` answer, or the answer to a malformed ask |
 | `x`, then `y` | Dismiss without answering |
 | `j` / `k`, Right / Left | Next and previous ask |

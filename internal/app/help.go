@@ -93,7 +93,7 @@ var commandTable = []commandUsage{
 	{path: "operator withdraw", usage: operatorWithdrawUsage, examples: []string{"akagent operator withdraw ask-agent-one-pr123-merge --from agent:one --reason \"the blocker is gone\""}},
 	{path: "operator listeners", usage: operatorListenersUsage, examples: []string{"akagent operator listeners --format json"}},
 	{path: "operator list", usage: operatorListUsage, examples: []string{"akagent operator list --format json"}},
-	{path: "operator answer", usage: operatorAnswerUsage, examples: []string{"akagent operator answer ask-agent-one-pr123-merge --choice y --note \"go\""}},
+	{path: "operator answer", usage: operatorAnswerUsage, examples: []string{"akagent operator answer ask-agent-one-pr123-merge --choice y --note \"go\"", `akagent operator answer ask-agent-one-pr123-merge --comment '{"quote":"rollout on Friday","text":"wait until Monday"}'`}},
 	{path: "operator dismiss", usage: operatorDismissUsage, examples: []string{"akagent operator dismiss ask-agent-one-pr123-merge --note \"no longer needed\""}},
 	{path: "operator web", usage: operatorWebUsage, examples: []string{"akagent operator web", "akagent operator web --no-open --idle 2h", "akagent operator web --card ask-agent-one-pr123-merge"}},
 	{path: "operator send", usage: operatorSendUsage, examples: []string{"akagent operator send --to <address from `akagent operator listeners`> --text \"hello\"", "akagent operator send --to task:my-task --text \"please pause and report status\"", "akagent operator send --to task:my-task --thread t-1 --text \"continue the thread\""}},
@@ -234,7 +234,16 @@ func helpCommand(args []string, stdout io.Writer) (int, bool) {
 	if end := slices.Index(args, "--"); end >= 0 {
 		args = args[:end]
 	}
-	words := slices.DeleteFunc(slices.Clone(args), isHelpFlag)
+	var words []string
+	for i := 0; i < len(args); i++ {
+		switch {
+		case textFlags[args[i]] && i+1 < len(args):
+			words = append(words, args[i], args[i+1])
+			i++
+		case !isHelpFlag(args[i]):
+			words = append(words, args[i])
+		}
+	}
 	if len(words) == len(args) {
 		return 0, false
 	}
@@ -273,6 +282,10 @@ func isRemoved(words []string) bool {
 	line := strings.Join(words, " ") + " "
 	return slices.ContainsFunc(removedCommands, func(removed string) bool { return strings.HasPrefix(line, removed+" ") })
 }
+
+// textFlags take free text, so the word after one is its value even when it
+// reads as -h or --help. A client takes the help it would get for a sent reply.
+var textFlags = map[string]bool{"--comment": true, "--detail": true, "--note": true, "--reason": true, "--text": true, "--title": true}
 
 func isHelpFlag(arg string) bool { return arg == "--help" || arg == "-h" }
 

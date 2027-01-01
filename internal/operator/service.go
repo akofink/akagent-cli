@@ -428,8 +428,10 @@ type answerBody struct {
 	Choices []string `json:"choices,omitempty"`
 	Text    string   `json:"text,omitempty"`
 	Note    string   `json:"note,omitempty"`
-	// NoChoice marks an answer that is a note alone on a choice ask. The note
-	// is free text: it picks no option.
+	// Comments are on passages of the card. Note renders them too.
+	Comments []Comment `json:"comments,omitempty"`
+	// NoChoice marks an answer that is a note or comments alone, with no choice
+	// and no text. It is free text: it picks no option.
 	NoChoice  bool   `json:"no_choice,omitempty"`
 	Expired   bool   `json:"expired,omitempty"`
 	Dismissed bool   `json:"dismissed,omitempty"`
@@ -441,7 +443,12 @@ func answerText(b answerBody) (string, error) {
 	if err != nil {
 		return "", &Error{Category: "internal", Message: "Failed to encode the answer", Recovery: "Retry the command"}
 	}
-	return AnswerTag + string(data), nil
+	text := AnswerTag + string(data)
+	// Without comments the store's own limit reports an oversize reply.
+	if len(b.Comments) > 0 && len(text) > MaxSendTextBytes {
+		return "", usageErr(fmt.Sprintf("The reply with its comments is %d bytes encoded; the limit is %d", len(text), MaxSendTextBytes), "Shorten or remove a comment")
+	}
+	return text, nil
 }
 
 // reap sends the expired reply when anyone could be waiting, then acks the ask.
@@ -475,6 +482,7 @@ type AnswerInput struct {
 	Choices          []string
 	Text             string
 	Note             string
+	Comments         []Comment
 	// ReadCard, when set, is how the card check reads the card and its figures,
 	// for a view that may not read every path. The check itself always runs.
 	ReadCard CardReader
@@ -522,10 +530,10 @@ func (s *Service) Answer(in AnswerInput) (AnswerResult, error) {
 		return AnswerResult{}, secretErr()
 	}
 	body := answerBody{Ask: m.ID}
-	if len(in.Note) > MaxNoteBytes {
-		return AnswerResult{}, usageErr("--note is limited to 1024 bytes", "Shorten the note")
+	body.Note, body.Comments, err = replyNote(in.Note, in.Comments)
+	if err != nil {
+		return AnswerResult{}, err
 	}
-	body.Note = in.Note
 	if err := validateAnswer(it, in, &body); err != nil {
 		return AnswerResult{}, err
 	}
@@ -553,16 +561,17 @@ func (s *Service) Answer(in AnswerInput) (AnswerResult, error) {
 }
 
 func validateAnswer(it Item, in AnswerInput, body *answerBody) error {
+	// A note or comments alone answers any ask.
+	if in.Choice == "" && len(in.Choices) == 0 && in.Text == "" && strings.TrimSpace(body.Note) != "" {
+		body.NoChoice = true
+		return nil
+	}
 	if it.Malformed {
 		if in.Choice != "" || len(in.Choices) > 0 || in.Text == "" {
 			return usageErr("This ask has a malformed envelope; answer it with --text only", "Use --text <answer>")
 		}
 		body.Text = in.Text
 		return textLimit(in.Text)
-	}
-	if isChoiceAsk(it.Type) && in.Choice == "" && len(in.Choices) == 0 && in.Text == "" && strings.TrimSpace(in.Note) != "" {
-		body.NoChoice = true
-		return nil
 	}
 	keys := map[string]bool{}
 	for _, o := range it.Options {
@@ -599,12 +608,10 @@ func validateAnswer(it Item, in AnswerInput, body *answerBody) error {
 		body.Text = in.Text
 		return textLimit(in.Text)
 	default:
-		return usageErr("An ack ask takes no answer", "Use `akagent operator ack-fyi`")
+		return usageErr("An ack ask takes no choice or text", "Send a --note or --comment alone, or use `akagent operator ack-fyi`")
 	}
 	return nil
 }
-
-func isChoiceAsk(kind string) bool { return kind == "confirm" || kind == "poll" || kind == "multi" }
 
 func effectiveMax(it Item) int {
 	if it.Envelope.Max != 0 {
@@ -689,7 +696,8 @@ func (s *Service) AckFYIRevisions(sender string, displayed map[string]uint64) (A
 }
 
 // DismissResult reports a dismissed ask. Replied is false for an ack-type
-// notice, which expects no reply, so only the ack is recorded.
+// notice dismissed with no note or comments, which expects no reply, so only
+// the ack is recorded.
 type DismissResult struct {
 	ID       string `json:"id"`
 	ReplyID  string `json:"reply_id,omitempty"`
@@ -702,8 +710,9 @@ type DismissResult struct {
 // dis-<ask-id> reply with reply-to <ask-id> carries
 // akagent.answer/v1 {"ask":...,"dismissed":true}, then the ask is
 // acknowledged. A blocking ask may be dismissed too; interactive callers must
-// confirm first because an agent is waiting. An ack-type notice gets no reply.
-// Callers enforce the operator-only guard.
+// confirm first because an agent is waiting. An ack-type notice gets a reply
+// only when there is a note or a comment. Callers enforce the operator-only
+// guard.
 func (s *Service) Dismiss(id, note string) (DismissResult, error) {
 	return s.DismissRevision(id, note, nil)
 }
@@ -711,7 +720,7 @@ func (s *Service) Dismiss(id, note string) (DismissResult, error) {
 // DismissRevision is Dismiss, refused when expected is set and the ask is at
 // another revision. The card file is not checked: closing an ask whose card
 // changed or is gone must stay possible.
-func (s *Service) DismissRevision(id, note string, expected *uint64) (DismissResult, error) {
+func (s *Service) DismissRevision(id, note string, expected *uint64, comments ...Comment) (DismissResult, error) {
 	m, err := s.Store.ReadMessage(s.Address, id)
 	if err != nil {
 		return DismissResult{}, err
@@ -734,12 +743,13 @@ func (s *Service) DismissRevision(id, note string, expected *uint64) (DismissRes
 		}
 		return DismissResult{}, &Error{Category: "expired", Message: "That ask expired and was closed with an expired reply to the asker", Recovery: "Run `akagent operator list` for open asks"}
 	}
-	if len(note) > MaxNoteBytes {
-		return DismissResult{}, usageErr("--note is limited to 1024 bytes", "Shorten the note")
+	note, comments, err = replyNote(note, comments)
+	if err != nil {
+		return DismissResult{}, err
 	}
 	res := DismissResult{ID: id, To: m.From, Blocking: it.Blocking}
-	if it.Malformed || it.Type != "ack" {
-		text, terr := answerText(answerBody{Ask: id, Note: note, Dismissed: true})
+	if it.Malformed || it.Type != "ack" || strings.TrimSpace(note) != "" {
+		text, terr := answerText(answerBody{Ask: id, Note: note, Comments: comments, Dismissed: true})
 		if terr != nil {
 			return DismissResult{}, terr
 		}

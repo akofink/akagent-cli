@@ -1359,7 +1359,7 @@ func TestBrowserAFigureCannotFreezeThePage(t *testing.T) {
 
 // A notice has no note box, so it sends no note, even one typed while the ask
 // was still a question.
-func TestBrowserANoteDoesNotRideOnANotice(t *testing.T) {
+func TestBrowserAHeldNoteDoesNotRideOnANotice(t *testing.T) {
 	f := newFixture(t)
 	card := f.snapshot("s1", "March is done.\n", nil)
 	id := f.ask(card, poll("Delete the March exports?"))
@@ -1384,10 +1384,18 @@ func TestBrowserANoteDoesNotRideOnANotice(t *testing.T) {
     return real(path, init);
   };
 })()`)
+	// The words were typed for the question, so they are held on the notice too.
+	b.press("x", 0)
+	time.Sleep(500 * time.Millisecond)
+	if got := b.eval(`!!window.dismissal`); got != "false" {
+		t.Fatal("a held note was dismissed with, or dropped")
+	}
+	b.mouseClick("#stale-clear", 1)
+	time.Sleep(450 * time.Millisecond)
 	b.press("x", 0)
 	b.waitFor("the dismissal to be sent", `!!window.dismissal`)
 	if got := b.eval(`window.dismissal.note`); got != "" {
-		t.Fatalf("a note with no box on screen was sent: %q", got)
+		t.Fatalf("a cleared note was sent: %q", got)
 	}
 }
 
@@ -2182,4 +2190,34 @@ func TestBrowserSendsANoteAlone(t *testing.T) {
 	b.eval(`document.activeElement && document.activeElement.blur()`)
 	b.press("y", 0)
 	waitReply(t, f, id, `"note":"ask me tomorrow","no_choice":true`)
+}
+
+func TestBrowserSendsANoteOnANoticeAndOnATextQuestion(t *testing.T) {
+	f := newFixture(t)
+	first := operator.Envelope{Type: "ack", Title: "Battery is low", Urgency: "now"}
+	note := f.ask("", first)
+	name := f.ask("", operator.Envelope{Type: "text", Title: "What name?"})
+	b := openPage(t, f)
+	b.showing("Battery is low")
+	button := func(want string) {
+		t.Helper()
+		if got := b.eval(`document.getElementById('send').firstChild.textContent`); got != want {
+			t.Fatalf("the button says %q, want %q", got, want)
+		}
+	}
+	button("Got it")
+	b.press("n", 0)
+	b.typeText("charge it tonight")
+	button("Send note")
+	b.press("Enter", 4)
+	waitReply(t, f, note, `"note":"charge it tonight","no_choice":true`)
+
+	b.showing("What name?")
+	b.press("n", 0)
+	b.typeText("ask me later")
+	b.press("Enter", 4)
+	waitReply(t, f, name, `"note":"ask me later","no_choice":true`)
+	if got := f.reply(name); strings.Contains(got, `"text"`) {
+		t.Fatalf("a note alone carried a typed answer: %s", got)
+	}
 }
