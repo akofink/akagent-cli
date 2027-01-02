@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -669,7 +671,24 @@ type Recipient struct {
 	StaleBy string
 	// Asked is when a task:<id> address last wrote to the operator, within AskedWindow.
 	Asked time.Time
+	// Machine and Holder are set for a permanent mailbox (Source mailbox): its
+	// Tag is the mailbox state and AlsoRegistered lists the rows it stands for.
+	Machine string
+	Holder  *MailboxHolder
+	// Hidden marks a row the send list leaves out: a second row for an agent
+	// already listed, a request record, or a finished task nobody reads.
+	Hidden bool
 }
+
+// Recipient sources.
+const (
+	SourceListener       = "listener"
+	SourceTaskConvention = "task-convention"
+	SourceMailbox        = "mailbox"
+)
+
+// requestTitle marks a task that records an operator request, not an agent.
+const requestTitle = "Request:"
 
 // Tags for a recipient.
 const (
@@ -740,7 +759,8 @@ func (s *Service) Recipients(f *ListenerFinder) ([]Recipient, DiscoveryReport) {
 		if liveTasks[sg.Task] {
 			continue
 		}
-		r := Recipient{Addr: sg.Addr, Name: sg.Title, Tag: TagNoListener, Why: "task address convention; no registered receiver", Source: "task-convention", Task: sg.Task, Status: sg.Status, Tier: sg.Tier, At: sg.At}
+		r := Recipient{Addr: sg.Addr, Name: sg.Title, Tag: TagNoListener, Why: "task address convention; no registered receiver", Source: "task-convention", Task: sg.Task, Status: sg.Status, Tier: sg.Tier, At: sg.At,
+			Hidden: strings.HasPrefix(sg.Title, requestTitle)}
 		if at, ok := askers[sg.Addr]; ok {
 			r.Tag, r.Asked, r.Why = TagAsked, at, "wrote to the operator recently; it reads its answer from this inbox"
 			delete(askers, sg.Addr)
@@ -759,7 +779,102 @@ func (s *Service) Recipients(f *ListenerFinder) ([]Recipient, DiscoveryReport) {
 		}
 		conv = append(conv, Recipient{Addr: addr, Name: NewNamer(s.Store).Resolve(addr, "", "").Display, Tag: TagAsked, Why: "wrote to the operator recently; it reads its answer from this inbox", Source: "task-convention", Task: strings.TrimPrefix(addr, "task:"), Asked: askers[addr], At: askers[addr]})
 	}
-	return append(out, conv...), rep
+	out = append(out, conv...)
+	s.markDuplicates(f, ls, out)
+	return append(s.foldMailboxes(s.machineRows(f), ls, out), out...), rep
+}
+
+// markDuplicates hides the task:<id> rows that add nothing: the task's agent is
+// already listed under the inbox it reads, or the task ended and nobody wrote
+// from it lately.
+func (s *Service) markDuplicates(f *ListenerFinder, ls []Listener, rows []Recipient) {
+	live, sessions := map[string]bool{}, map[string]bool{}
+	for _, l := range ls {
+		if l.Listening {
+			live[l.Addr] = true
+			sessions[l.Session] = l.Session != ""
+			for _, a := range l.AlsoRegistered {
+				live[a] = true
+			}
+		}
+	}
+	for _, r := range rows {
+		if r.Source == SourceListener {
+			for _, a := range r.AlsoRegistered {
+				live[a] = true
+			}
+		}
+	}
+	own, _ := hostname()
+	for i := range rows {
+		r := &rows[i]
+		if r.Source != SourceTaskConvention {
+			continue
+		}
+		if r.Tag != TagAsked && r.Tier == TierFinished {
+			r.Hidden = true
+		}
+		ids, err := s.Store.ExecutionIDs(r.Task)
+		if err != nil {
+			continue
+		}
+		if len(ids) > 8 {
+			ids = ids[len(ids)-8:]
+		}
+		for _, id := range ids {
+			if live[AddressOf(firstNonEmpty(f.Host, own), r.Task, id)] {
+				r.Hidden = true
+			}
+			if ex, err := s.Store.ReadExecution(r.Task, id); err == nil {
+				for _, ref := range ex.SessionReferences {
+					if sessions[ref.SessionID] {
+						r.Hidden = true
+					}
+				}
+			}
+		}
+	}
+}
+
+// foldMailboxes hides the rows of the agent that holds each of this machine's
+// mailboxes, so that agent has one row, and records them on the mailbox row.
+func (s *Service) foldMailboxes(mailboxes []Recipient, ls []Listener, rows []Recipient) []Recipient {
+	own, _ := hostname()
+	for i := range mailboxes {
+		box := &mailboxes[i]
+		if box.Holder == nil || !strings.EqualFold(box.Machine, shortHost(own)) {
+			continue
+		}
+		same := map[string]bool{box.Holder.Address: true}
+		if task := box.Holder.Task; task != "" {
+			same["task:"+task] = true
+			for _, l := range ls {
+				if l.TaskID == task {
+					same[l.Addr] = true
+				}
+			}
+		}
+		// A row that stands for one of these addresses stands for all of its own.
+		for _, r := range rows {
+			group := append([]string{r.Addr}, r.AlsoRegistered...)
+			if slices.ContainsFunc(group, func(a string) bool { return same[a] }) {
+				for _, a := range group {
+					same[a] = true
+				}
+			}
+		}
+		for j := range rows {
+			if same[rows[j].Addr] {
+				rows[j].Hidden = true
+			}
+		}
+		delete(same, box.Addr)
+		for a := range same {
+			box.AlsoRegistered = append(box.AlsoRegistered, a)
+		}
+		sort.Strings(box.AlsoRegistered)
+	}
+	return mailboxes
 }
 
 // RecipientIndex returns every fresh receiver keyed by address, for tagging an
@@ -796,6 +911,20 @@ const (
 // receiver reads it) means consumed; otherwise queued. The consumed marker is
 // optional adapter data; its absence never fails the lookup.
 func (s *Service) Delivery(f *ListenerFinder, id, to string) (DeliveryState, error) {
+	own, _ := hostname()
+	if bare, _, remote := splitRemote(to, own); remote {
+		o, exists, err := s.readOutgoing(id)
+		if err != nil || !exists {
+			return DeliveryState{}, errors.Join(err, errors.New("no message for another machine has that id"))
+		}
+		at := o.ClosedAt
+		if at.IsZero() {
+			at = o.CreatedAt
+		}
+		return DeliveryState{State: o.State, At: at}, nil
+	} else if m := workflowRemote.FindStringSubmatch(bare); m != nil {
+		to = m[1]
+	}
 	m, err := s.Store.ReadMessage(to, id)
 	if err != nil {
 		return DeliveryState{}, err

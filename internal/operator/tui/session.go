@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/akofink/akagent-cli/internal/operator"
@@ -132,8 +133,8 @@ func (b ServiceBackend) Thread(id string, markRead bool) (operator.ThreadView, e
 }
 
 func toRecipient(r operator.Recipient) Recipient {
-	out := Recipient{Addr: r.Addr, Name: r.Name, NameSource: r.NameSource, Tag: r.Tag, CLI: r.CLI, Where: r.Where, At: r.At, Wake: r.Wake, WakeHeld: r.WakeHeld, Why: r.Why, Session: r.Session, AlsoRegistered: r.AlsoRegistered, Asked: r.Asked, Stale: r.Stale, StaleBy: r.StaleBy}
-	if r.Source == "task-convention" {
+	out := Recipient{Mailbox: r.Source == operator.SourceMailbox, Machine: r.Machine, Hidden: r.Hidden, Addr: r.Addr, Name: r.Name, NameSource: r.NameSource, Tag: r.Tag, CLI: r.CLI, Where: r.Where, At: r.At, Wake: r.Wake, WakeHeld: r.WakeHeld, Why: r.Why, Session: r.Session, AlsoRegistered: r.AlsoRegistered, Asked: r.Asked, Stale: r.Stale, StaleBy: r.StaleBy}
+	if r.Source == operator.SourceTaskConvention {
 		out.Badge = r.Status
 		out.Finished = r.Tier == operator.TierFinished
 		out.Label = r.Addr
@@ -178,6 +179,39 @@ func (b ServiceBackend) Listening() []Recipient {
 		out = append(out, Recipient{Addr: l.Addr, Name: l.Name, NameSource: l.NameSource, Tag: TagListening, CLI: l.CLI, Where: l.Where, At: l.UpdatedAt, Wake: l.Wake, WakeHeld: l.WakeHeld(), Session: l.Session})
 	}
 	return out
+}
+
+var background atomic.Bool
+
+// Background sends the messages that waited for a machine and refreshes the
+// other machines' mailboxes, without holding up the view. A view that only
+// reads, as in an agent's environment, does neither.
+func (b ServiceBackend) Background() {
+	if !background.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer background.Store(false)
+		svc, err := b.Open()
+		if err != nil || svc.ReadOnly {
+			return
+		}
+		_, _ = svc.Flush()
+		f := b.Finder
+		if f == nil {
+			f = operator.NewListenerFinder()
+		}
+		svc.RefreshMailboxes(f, false)
+	}()
+}
+
+// Cancel withdraws a message that still waits for its machine.
+func (b ServiceBackend) Cancel(id string) (operator.Outgoing, error) {
+	svc, err := b.Open()
+	if err != nil {
+		return operator.Outgoing{}, err
+	}
+	return svc.CancelWaiting(id)
 }
 
 // Delivery reads the state of a sent message from the store.
@@ -251,6 +285,9 @@ func (s *Session) Refresh() {
 		}
 	}
 	s.M.SetData(res, now)
+	if b, ok := s.B.(interface{ Background() }); ok {
+		b.Background()
+	}
 	s.M.SetListening(s.B.Listening())
 	for _, e := range s.M.PendingDeliveries() {
 		if st, derr := s.B.Delivery(e.ID, e.To); derr == nil {
@@ -356,6 +393,24 @@ func (s *Session) mutate(e Effect) {
 			return
 		}
 		s.M.Done("dismissed (the asker was told)", e.ID)
+	case EffCancel:
+		b, ok := s.B.(interface {
+			Cancel(string) (operator.Outgoing, error)
+		})
+		if !ok {
+			return
+		}
+		o, err := b.Cancel(e.ID)
+		if err != nil {
+			s.M.Done("error: " + errText(err))
+			return
+		}
+		s.M.SetDelivery(e.ID, operator.DeliveryState{State: o.State, At: o.ClosedAt})
+		message := "cancelled; it is not sent"
+		if o.Attempts > 0 {
+			message = "cancelled; an earlier attempt may have reached " + o.Machine
+		}
+		s.M.Done(message)
 	case EffDiscover:
 		s.M.AddRecipients(s.B.Recipients())
 	case EffSend:

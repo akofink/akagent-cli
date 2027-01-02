@@ -23,6 +23,8 @@ type ThreadMessage struct {
 	Text    string
 	Task    string
 	ReplyTo string
+	// State is set for a message written for another machine.
+	State string
 	// Sys is set for a note the operator side wrote, such as "withdrawn".
 	Sys string
 }
@@ -190,6 +192,11 @@ func visible(r Record, now time.Time) bool { return now.Sub(r.At) <= MaxIndexAge
 func (s *Service) summaries(st *State) []ThreadSummary {
 	now := s.now()
 	namer := NewNamer(s.Store)
+	finder := s.Finder
+	if finder == nil {
+		finder = &ListenerFinder{}
+	}
+	namer.Mailboxes = s.mailboxNames(finder)
 	type acc struct {
 		sum    ThreadSummary
 		hint   string
@@ -360,6 +367,11 @@ func (s *Service) Thread(ref string, limit int, markRead bool) (ThreadView, erro
 			msg.From, msg.To = r.Peer, s.Address
 		} else {
 			msg.From, msg.To = s.Address, r.Peer
+			if IsRemoteAddress(r.Peer) {
+				if o, ok, _ := s.readOutgoing(r.ID); ok {
+					msg.State = o.State
+				}
+			}
 		}
 		view.Messages = append(view.Messages, msg)
 	}

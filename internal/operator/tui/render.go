@@ -222,7 +222,11 @@ func Render(m *Model, w, h int) []string {
 	case m.Mode == ModeThread:
 		all := m.conversationLines(w)
 		body = m.scrolled(all, avail)
-		footer = []string{m.scrollContext(all, avail, m.threadContext()), "Esc back  j/k PgUp/PgDn scroll  g/G top/bottom  m reply  ? help  q quit"}
+		keys := "Esc back  j/k PgUp/PgDn scroll  g/G top/bottom  m reply  ? help  q quit"
+		if m.waitingMessage() != "" {
+			keys = "Esc back  j/k scroll  m reply  C cancel waiting  ? help  q quit"
+		}
+		footer = []string{m.scrollContext(all, avail, m.threadContext()), keys}
 	case m.Mode == ModeThreads:
 		body = m.threadsBody(w, avail)
 		footer = []string{m.threadsContext(), "j/k move  Enter open  m reply  M new  Esc back  r refresh  ? help"}
@@ -380,6 +384,12 @@ func (m *Model) composeBody(w, avail int) []string {
 // listenerLines says whether anything is listening on addr, and when the
 // agent may not see a message at once.
 func (m *Model) listenerLines(addr string, w int) []string {
+	if box, ok := m.mailbox(addr); ok {
+		return wrapFull("["+box.Tag+"] "+mailboxMeans(box), w-1)
+	}
+	if operator.IsRemoteAddress(addr) {
+		return wrapFull("[remote] sent over hc, or waits here while that machine is unreachable", w-1)
+	}
 	l, ok := m.live[addr]
 	if at, asked := m.askedAt(addr); !ok && asked {
 		return wrapFull("["+TagAsked+"] no registered receiver, but it asked "+age(m.Now.Sub(at))+" ago and should read its inbox", w-1)
@@ -405,21 +415,25 @@ func (m *Model) listenerLines(addr string, w int) []string {
 }
 
 func (m *Model) pickNote() string {
-	_, finished, other, stale := m.pickerRows()
+	_, hidden := m.pickerRows()
 	var parts []string
-	if finished > 0 {
-		parts = append(parts, fmt.Sprintf("+%d older finished tasks hidden", finished))
-	} else if other > 0 {
-		parts = append(parts, fmt.Sprintf("+%d no-listener recipients hidden", other))
+	if hidden.finished > 0 {
+		parts = append(parts, fmt.Sprintf("+%d finished tasks", hidden.finished))
 	}
-	if stale > 0 {
-		parts = append(parts, fmt.Sprintf("+%d stale registrations hidden", stale))
+	if hidden.same > 0 {
+		parts = append(parts, fmt.Sprintf("+%d duplicates", hidden.same))
+	}
+	if hidden.other > 0 {
+		parts = append(parts, fmt.Sprintf("+%d no-listener", hidden.other))
+	}
+	if hidden.stale > 0 {
+		parts = append(parts, fmt.Sprintf("+%d stale", hidden.stale))
 	}
 	switch {
 	case m.pickAll:
 		return "Showing all recipients  (A show recent)"
 	case len(parts) > 0:
-		return strings.Join(parts, ", ") + "  (A show all)"
+		return strings.Join(parts, ", ") + " hidden  (A show all)"
 	default:
 		return clean(m.Message, 300)
 	}
@@ -430,6 +444,13 @@ func (m *Model) pickDetail(c Recipient, w, avail int) []string {
 		return nil
 	}
 	detail := append([]string{""}, wrap("address "+c.Addr, w, 7)...)
+	if c.Mailbox {
+		detail = append(detail, preview(c.Tag+": "+mailboxMeans(c), w-1))
+		if stale := m.mailboxAge(c); stale != "" {
+			detail = append(detail, preview("state "+stale, w-1))
+		}
+		return detail
+	}
 	if c.Tag == TagAsked {
 		return append(detail, preview("asked "+age(m.Now.Sub(c.Asked))+" ago: no registered receiver, but it reads its answer from this inbox", w-1))
 	}
@@ -478,7 +499,7 @@ func (m *Model) pickWindow(rows []Recipient, cur, w, avail int) (top, room int) 
 
 // pickBody draws the recipient picker, scrolled to keep the cursor visible.
 func (m *Model) pickBody(w, avail int) []string {
-	cands, _, _, _ := m.pickerRows()
+	cands, _ := m.pickerRows()
 	cur := min(max(m.pickCur, 0), len(cands)-1)
 	filter := ""
 	if m.pickEditing || m.pickFilter != "" {
@@ -517,6 +538,11 @@ func (m *Model) pickBody(w, avail int) []string {
 			rest = append(rest, c.Badge)
 		}
 		switch {
+		case c.Mailbox:
+			rest = append(rest, mailboxMeans(c))
+			if stale := m.mailboxAge(c); stale != "" {
+				rest = append(rest, "("+stale+")")
+			}
 		case (c.Tag == TagListening || c.Tag == TagStale) && !c.At.IsZero():
 			rest = append(rest, "seen "+age(m.Now.Sub(c.At)))
 		case c.Tag == TagAsked && !c.Asked.IsZero():
@@ -555,6 +581,35 @@ func (m *Model) pickBody(w, avail int) []string {
 		lines = append(lines, strings.Join(hints, "  "))
 	}
 	return append(lines, m.pickDetail(cands[cur], w, avail)...)
+}
+
+// mailboxMeans says what a message to a mailbox in its state does.
+func mailboxMeans(c Recipient) string {
+	switch c.Tag {
+	case operator.StateAwake:
+		return "a message reaches it"
+	case operator.StateAsleep:
+		return "a message starts it"
+	case operator.StateOff:
+		return "waking is off: a message waits"
+	}
+	return "a message waits here"
+}
+
+// mailboxAge says how old a mailbox's state is when that matters: a watcher
+// rewrites it every few minutes, and another machine is asked every minute.
+func (m *Model) mailboxAge(c Recipient) string {
+	if c.At.IsZero() {
+		return ""
+	}
+	limit := 15 * time.Minute
+	if operator.IsRemoteAddress(c.Addr) {
+		limit = 5 * time.Minute
+	}
+	if since := m.Now.Sub(c.At); since > limit {
+		return "as of " + age(since) + " ago"
+	}
+	return ""
 }
 
 func nonEmpty(in []string) []string {
@@ -671,12 +726,23 @@ func (m *Model) deliveryLine() string {
 	}
 	line := "sent to " + clean(e.Name, 40) + ": " + e.State
 	switch e.State {
+	case operator.SendSent:
+		line = "sent to " + clean(e.Name, 40)
+		if e.Note != "" {
+			line += "; " + e.Note
+		}
+	case operator.SendWaiting:
+		line = "waiting for " + clean(e.Name, 40) + ": sent when it is reachable (T, open, C cancels)"
+	case operator.SendGaveUp, operator.SendCancelled, operator.SendRefused:
+		line = "not sent to " + clean(e.Name, 40) + ": " + e.State
 	case operator.StateConsumed:
 		line += " (the receiver read it " + age(m.Now.Sub(e.StateAt)) + " ago)"
 	case operator.StateHandled:
 		line += " (acknowledged " + age(m.Now.Sub(e.StateAt)) + " ago)"
 	default:
-		if !e.Live {
+		if e.Note != "" {
+			line += "; " + e.Note
+		} else if !e.Live {
 			line += "; nobody is listening, it will not be read"
 		} else if e.Held {
 			line += "; agent may not see this until its next turn"

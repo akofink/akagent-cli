@@ -3,7 +3,6 @@ Message which recipient?
 
 > 1 [listening]   Release notes writer     seen 20s hc t31 (dev / inbox) Claud…
   2 [listening]   Codex 01a1bcda           seen 3m Codex
-  3 [no listener] Release checklist        finished 5m
   t type an address...
 
 address
@@ -20,5 +19,6 @@ workflow:v1:3333333333333333333333333333333333333333333333333333333333333333
 
 
 
-+1 older finished tasks hidden  (A show all)
+
++2 finished tasks, +2 no-listener hidden  (A show all)
 j/k PgUp/PgDn move  Enter/1-9 select  / filter  t address  Esc

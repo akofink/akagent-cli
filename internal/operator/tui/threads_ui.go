@@ -53,6 +53,9 @@ func (m *Model) unreadThreads() int {
 // nameOf returns the readable name of an address, falling back to a short
 // stable form derived from the address text.
 func (m *Model) nameOf(addr string) string {
+	if box, ok := m.mailbox(addr); ok {
+		return box.Name
+	}
 	live, isLive := m.live[addr]
 	if isLive && live.Name != "" && (live.NameSource == operator.SourceHCName || live.NameSource == operator.SourceTask) {
 		return live.Name
@@ -236,6 +239,12 @@ func (m *Model) conversationLines(w int) []string {
 		if msg.Dir == "in" && i >= newFrom {
 			head += "  [new]"
 		}
+		switch msg.State {
+		case operator.SendWaiting:
+			head += "  [waiting for its machine]"
+		case operator.SendGaveUp, operator.SendCancelled, operator.SendRefused:
+			head += "  [not sent: " + msg.State + "]"
+		}
 		lines = append(lines, wrapFull(head, w-1)...)
 		lines = append(lines, indentLines(wrapFull(msg.Text, w-3), "  ")...)
 	}
@@ -348,6 +357,10 @@ func (m *Model) keyThread(k Key) {
 		}
 	case k.Rune == 'M':
 		m.message(row{}, false, true)
+	case k.Rune == 'C':
+		if id := m.waitingMessage(); id != "" && !m.refuse() {
+			m.emit(Effect{Kind: EffCancel, ID: id})
+		}
 	case k.Rune == 'q':
 		m.quit()
 	case k.Rune == 'r':
@@ -355,6 +368,20 @@ func (m *Model) keyThread(k Key) {
 	case k.Rune == '?':
 		m.prevMode, m.Mode = ModeThread, ModeHelp
 	}
+}
+
+// waitingMessage is the newest message of the open thread that still waits for
+// its machine.
+func (m *Model) waitingMessage() string {
+	if m.thr == nil || m.thr.Summary.ID != m.thrID {
+		return ""
+	}
+	for i := len(m.thr.Messages) - 1; i >= 0; i-- {
+		if m.thr.Messages[i].State == operator.SendWaiting {
+			return m.thr.Messages[i].ID
+		}
+	}
+	return ""
 }
 
 func (m *Model) toggleThreads() {
@@ -418,6 +445,8 @@ func (m *Model) startThreadTo(addr string) {
 // sourceNote explains where a displayed name came from.
 func sourceNote(source string) string {
 	switch source {
+	case operator.SourceMailbox:
+		return "name: permanent mailbox"
 	case operator.SourceHCName:
 		return "name: hc terminal name (as herdr-app shows it)"
 	case operator.SourceTask:

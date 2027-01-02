@@ -654,15 +654,17 @@ func TestPickerHidesStaleUntilShowAllAndKeepsTypedAddressTagged(t *testing.T) {
 	}
 	s := f.session()
 	s.keys("M")
-	rows, _, _, hidden := s.M.pickerRows()
+	rows, counts := s.M.pickerRows()
+	hidden := counts.stale
 	if len(rows) != 2 || hidden != 1 || rows[0].Addr != live {
 		t.Fatalf("default rows = %+v hidden %d", rows, hidden)
 	}
-	if note := s.M.pickNote(); !strings.Contains(note, "+1 stale registrations hidden") || !strings.Contains(note, "A show all") {
+	if note := s.M.pickNote(); !strings.Contains(note, "+1 stale hidden") || !strings.Contains(note, "A show all") {
 		t.Fatalf("note = %q", note)
 	}
 	s.keys("A")
-	rows, _, _, hidden = s.M.pickerRows()
+	rows, counts = s.M.pickerRows()
+	hidden = counts.stale
 	if len(rows) != 3 || hidden != 0 || rows[1].Tag != TagStale {
 		t.Fatalf("show-all rows = %+v hidden %d", rows, hidden)
 	}

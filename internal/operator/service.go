@@ -27,6 +27,9 @@ type Service struct {
 	Switch func() SwitchState
 	// Finder, when set, lets thread names use a live agent's hc terminal name.
 	Finder *ListenerFinder
+	// HC runs hc for the messages and mailboxes of other machines; nil runs the
+	// real one.
+	HC Runner
 	// AskChanged, when set, is called after an ask was stored, revised, closed or
 	// asked to be withdrawn, and after a retry of one that is still open.
 	// blocking reports whether the ask is or was blocking. It only says that the
@@ -795,6 +798,10 @@ type SendResult struct {
 	ReplyTo string `json:"reply_to,omitempty"`
 	Created bool   `json:"created"`
 	Thread  string `json:"thread,omitempty"`
+	// State is set for another machine's inbox: sent there, or waiting here.
+	// Notice says why it waits.
+	State  string `json:"state,omitempty"`
+	Notice string `json:"notice,omitempty"`
 	// Warning is set when the message was delivered but could not be recorded in
 	// the thread index.
 	Warning string `json:"warning,omitempty"`
@@ -840,15 +847,34 @@ func (s *Service) Send(in SendInput) (SendResult, error) {
 		}
 		wire = enc
 	}
-	created, _, err := s.Store.CreateMessage(store.Message{ID: id, To: in.To, From: s.Address, Text: wire, ReplyTo: in.ReplyTo, CreatedAt: s.now()})
-	if err != nil {
-		var storeErr *store.Error
-		if errors.As(err, &storeErr) && storeErr.Kind == store.KindConflict {
-			return SendResult{}, &Error{Category: "conflict", Message: "That message id was already used with different content", Recovery: "Omit --id for a new message, or reuse the exact same content to retry"}
+	res := SendResult{ID: id, To: in.To, From: s.Address, ReplyTo: in.ReplyTo, Thread: in.Thread}
+	own, _ := hostname()
+	if bare, machine, remote := splitRemote(in.To, own); remote {
+		// The other machine wraps the thread envelope itself.
+		out, created, err := s.sendRemote(in, id, bare, machine)
+		if err != nil {
+			return SendResult{}, err
 		}
-		return SendResult{}, err
+		res.Created, res.State, res.Notice = created, out.State, out.Reason
+		if out.State == SendRefused {
+			return SendResult{}, &Error{Category: "refused", Message: out.Reason, Recovery: "Send it as a new message once that is fixed"}
+		}
+	} else {
+		// This machine's own name is not part of the inbox address.
+		to := in.To
+		if m := workflowRemote.FindStringSubmatch(to); m != nil {
+			to = m[1]
+		}
+		created, _, err := s.Store.CreateMessage(store.Message{ID: id, To: to, From: s.Address, Text: wire, ReplyTo: in.ReplyTo, CreatedAt: s.now()})
+		if err != nil {
+			var storeErr *store.Error
+			if errors.As(err, &storeErr) && storeErr.Kind == store.KindConflict {
+				return SendResult{}, &Error{Category: "conflict", Message: "That message id was already used with different content", Recovery: "Omit --id for a new message, or reuse the exact same content to retry"}
+			}
+			return SendResult{}, err
+		}
+		res.Created = created
 	}
-	res := SendResult{ID: id, To: in.To, From: s.Address, ReplyTo: in.ReplyTo, Created: created, Thread: in.Thread}
 	// Record the sent message in its thread: the given thread, the thread of
 	// the message it replies to, else a thread keyed by the recipient address.
 	ix := s.index()

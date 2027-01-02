@@ -65,6 +65,8 @@ const (
 	EffDismiss
 	EffRefresh
 	EffQuit
+	// EffCancel withdraws the message ID that still waits for its machine.
+	EffCancel
 	EffSend
 	EffDiscover
 	EffThreadOpen // load a conversation and clear its unread marker
@@ -102,6 +104,12 @@ type Recipient struct {
 	StaleBy string
 	// Asked is when a task:<id> address last wrote to the operator.
 	Asked time.Time
+	// Mailbox is a permanent mailbox on Machine; Tag is its state.
+	Mailbox bool
+	Machine string
+	// Hidden is a second row for a listed agent, a request record, or a
+	// finished task nobody reads. Show-all lists it.
+	Hidden bool
 }
 
 // Recipient tags.
@@ -147,6 +155,8 @@ type sentEntry struct {
 	At      time.Time
 	State   string
 	StateAt time.Time
+	// Note says what a mailbox that is not awake does with the message.
+	Note string
 }
 
 type row struct {
@@ -1223,11 +1233,24 @@ func (m *Model) askedAt(addr string) (time.Time, bool) {
 // reachable is true when a message to addr is expected to be read: a live
 // receiver is registered, or a task address wrote to the operator recently.
 func (m *Model) reachable(addr string) bool {
+	if _, ok := m.mailbox(addr); ok || operator.IsRemoteAddress(addr) {
+		return true
+	}
 	if m.isListening(addr) {
 		return true
 	}
 	_, ok := m.askedAt(addr)
 	return ok
+}
+
+// mailbox returns the discovered permanent mailbox at addr.
+func (m *Model) mailbox(addr string) (Recipient, bool) {
+	for _, d := range m.discovered {
+		if d.Mailbox && d.Addr == addr {
+			return d, true
+		}
+	}
+	return Recipient{}, false
 }
 
 // SetListening installs the live receivers seen on this poll.
@@ -1274,6 +1297,9 @@ func (m *Model) AddRecipients(list []Recipient) {
 
 // tagged returns r with its tag resolved against the live receivers.
 func (m *Model) tagged(r Recipient) Recipient {
+	if r.Mailbox {
+		return r
+	}
 	if l, ok := m.live[r.Addr]; ok {
 		if r.CLI == "" {
 			r.CLI, r.Where, r.Wake, r.WakeHeld, r.Session = l.CLI, l.Where, l.Wake, l.WakeHeld, l.Session
@@ -1306,10 +1332,19 @@ func (m *Model) tagged(r Recipient) Recipient {
 func (m *Model) Candidates() []Recipient {
 	var out []Recipient
 	seen := map[string]bool{}
+	folded := map[string]bool{}
+	for _, d := range m.discovered {
+		if d.Mailbox {
+			for _, addr := range d.AlsoRegistered {
+				folded[addr] = true
+			}
+		}
+	}
 	add := func(r Recipient) {
 		if r.Addr == "" || seen[r.Addr] || !operator.ValidAddress(r.Addr) {
 			return
 		}
+		r.Hidden = r.Hidden || folded[r.Addr]
 		seen[r.Addr] = true
 		out = append(out, m.tagged(r))
 	}
@@ -1357,9 +1392,17 @@ func (m *Model) Candidates() []Recipient {
 	// Listening agents first, then everything nobody is listening on. The sort
 	// is stable, so each group keeps its discovery order.
 	sort.SliceStable(out, func(i, j int) bool {
-		return tagRank(out[i].Tag) < tagRank(out[j].Tag)
+		return rank(out[i]) < rank(out[j])
 	})
 	return append(out, Recipient{Label: "type an address"})
+}
+
+// rank puts the mailboxes first, in discovery order.
+func rank(r Recipient) int {
+	if r.Mailbox {
+		return -1
+	}
+	return tagRank(r.Tag)
 }
 
 // tagRank orders the picker: listening, then recently asked, then the rest.
@@ -1376,36 +1419,39 @@ func tagRank(tag string) int {
 }
 
 // pickerRows applies the display settings to the ranked candidates.
-func (m *Model) pickerRows() (rows []Recipient, hiddenFinished, hiddenOther, hiddenStale int) {
+func (m *Model) pickerRows() (rows []Recipient, hidden hiddenRows) {
 	query := strings.ToLower(m.pickFilter)
-	recent := 0
 	for _, r := range m.Candidates() {
 		if r.Addr == "" {
 			rows = append(rows, r)
 			continue
 		}
 		if r.Stale && !m.pickAll {
-			hiddenStale++
+			hidden.stale++
 			continue
 		}
-		if !m.pickAll && r.Tag != TagListening && r.Tag != TagAsked && !r.Stale {
+		if !m.pickAll && !r.Mailbox && !r.Stale {
 			switch {
-			case !r.Finished:
-				hiddenOther++
+			case r.Finished && r.Tag != TagListening && r.Tag != TagAsked:
+				hidden.finished++
 				continue
-			case recent >= 3 || r.At.IsZero() || m.Now.Sub(r.At) > 30*time.Minute:
-				hiddenFinished++
+			case r.Hidden:
+				hidden.same++
 				continue
-			default:
-				recent++
+			case r.Tag != TagListening && r.Tag != TagAsked:
+				hidden.other++
+				continue
 			}
 		}
 		if query == "" || pickerMatches(r, query) {
 			rows = append(rows, r)
 		}
 	}
-	return rows, hiddenFinished, hiddenOther, hiddenStale
+	return rows, hidden
 }
+
+// hiddenRows counts what the picker leaves out until show-all.
+type hiddenRows struct{ finished, same, other, stale int }
 
 func pickerMatches(r Recipient, query string) bool {
 	name := r.Name
@@ -1421,7 +1467,7 @@ func pickerMatches(r Recipient, query string) bool {
 }
 
 func (m *Model) keyPick(k Key) {
-	cands, _, _, _ := m.pickerRows()
+	cands, _ := m.pickerRows()
 	last := len(cands) - 1
 	m.pickCur = min(max(m.pickCur, 0), last)
 	choose := func(i int) {
@@ -1577,6 +1623,20 @@ func (m *Model) SentResult(res operator.SendResult, thread string, now time.Time
 	m.SentIn(res.To, thread)
 	l, live := m.live[res.To]
 	e := sentEntry{ID: res.ID, To: res.To, Name: m.nameOf(res.To), Live: live, Held: live && l.WakeHeld, At: now, State: operator.StateQueued, StateAt: now}
+	if res.State != "" {
+		e.State = res.State
+	}
+	if box, ok := m.mailbox(res.To); ok {
+		e.Live, e.Held = true, false
+		switch box.Tag {
+		case operator.StateAsleep:
+			e.Note = "it is asleep; this starts one"
+		case operator.StateOff:
+			e.Note = "its watcher is off; it waits in the mailbox"
+		}
+	} else if operator.IsRemoteAddress(res.To) {
+		e.Live = true
+	}
 	// The delivery line in the header carries the state from here on, so no
 	// separate (and soon stale) confirmation is kept in the footer.
 	m.Message = ""
@@ -1590,7 +1650,9 @@ func (m *Model) SentResult(res operator.SendResult, thread string, now time.Time
 func (m *Model) PendingDeliveries() []sentEntry {
 	var out []sentEntry
 	for _, e := range m.sentLog {
-		if e.State != operator.StateHandled {
+		switch e.State {
+		case operator.StateHandled, operator.SendSent, operator.SendGaveUp, operator.SendCancelled, operator.SendRefused:
+		default:
 			out = append(out, e)
 		}
 	}

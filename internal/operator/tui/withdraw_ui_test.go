@@ -47,8 +47,8 @@ func TestPickerTagsAndRankingGolden(t *testing.T) {
 		t.Fatalf("tags = %s", got)
 	}
 	screen := render(s, 80, 24)
-	mustContain(t, screen, "[listening]", "Release notes writer", "Claude Code", "hc t31 (dev / inbox)", "seen 20s", "Release checklist", "finished 5m", "also registered", f.recips[0].AlsoRegistered[0], "+1 older finished tasks hidden")
-	if strings.Contains(screen, "Build pipeline worker") {
+	mustContain(t, screen, "[listening]", "Release notes writer", "Claude Code", "hc t31 (dev / inbox)", "seen 20s", "also registered", f.recips[0].AlsoRegistered[0], "+2 finished tasks, +2 no-listener hidden")
+	if strings.Contains(screen, "Build pipeline worker") || strings.Contains(screen, "Release checklist") {
 		t.Fatalf("default picker listed an inactive address:\n%s", screen)
 	}
 	checkGolden(t, "picker_listening_tags", s)
@@ -56,7 +56,7 @@ func TestPickerTagsAndRankingGolden(t *testing.T) {
 	checkGolden(t, "picker_show_all", s)
 	s.keys("/INBOX")
 	checkGolden(t, "picker_filter", s)
-	rows, _, _, _ := s.M.pickerRows()
+	rows, _ := s.M.pickerRows()
 	if len(rows) != 2 || rows[0].Addr != f.recips[0].Addr {
 		t.Fatalf("filter rows = %+v", rows)
 	}
@@ -70,7 +70,7 @@ func TestPickerTagsAndRankingGolden(t *testing.T) {
 	checkGolden(t, "picker_no_listener_selected", s)
 }
 
-func TestPickerRecentFinishedAndPaging(t *testing.T) {
+func TestPickerHidesFinishedAndPages(t *testing.T) {
 	f := newFixture(t)
 	for i := range 45 {
 		f.listenAs(fmt.Sprintf("agent:%02d", i), fmt.Sprintf("Worker %02d", i), "Codex", "", "ready", false, time.Duration(i)*time.Second)
@@ -80,9 +80,9 @@ func TestPickerRecentFinishedAndPaging(t *testing.T) {
 	}
 	s := f.session()
 	s.keys("M")
-	rows, hidden, _, _ := s.M.pickerRows()
-	if len(rows) != 49 || hidden != 2 || rows[45].Addr != "task:0" || rows[47].Addr != "task:2" {
-		t.Fatalf("default count = %d, hidden = %d", len(rows), hidden)
+	rows, hidden := s.M.pickerRows()
+	if len(rows) != 46 || hidden.finished != 5 {
+		t.Fatalf("default count = %d, hidden = %+v", len(rows), hidden)
 	}
 	s.keys("<PgDn>")
 	cur := s.M.pickCur

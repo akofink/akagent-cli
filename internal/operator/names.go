@@ -94,6 +94,8 @@ const maxTitleDisplay = 48
 type Namer struct {
 	Store *store.Store
 	cache map[string]string // task id -> title, "" when unknown
+	// Mailboxes maps a permanent mailbox address to its label.
+	Mailboxes map[string]string
 }
 
 // NewNamer returns a namer reading from s (which may be nil).
@@ -125,6 +127,13 @@ func oneLine(s string) string {
 	}, s)
 }
 
+func (n *Namer) mailbox(addr string) string {
+	if n == nil {
+		return ""
+	}
+	return n.Mailboxes[addr]
+}
+
 // FallbackName derives a short stable label from the address text alone. An
 // address whose last segment is a long opaque value, such as
 // workflow:v1:<64 hex characters> or a UUID, becomes "agent <first 8 characters>".
@@ -149,6 +158,10 @@ var opaqueSegment = regexp.MustCompile(`^[0-9A-Fa-f][0-9A-Fa-f-]{15,}$`)
 func (n *Namer) Resolve(addr, senderName, claimedTask string) Name {
 	out := Name{Raw: addr, Display: FallbackName(addr), Source: SourceFallback}
 	out.Full = out.Display
+	if label := n.mailbox(addr); label != "" {
+		out.Display, out.Full, out.Source = label, label, SourceMailbox
+		return out
+	}
 	if id, ok := strings.CutPrefix(addr, "task:"); ok && id != "" {
 		out.TaskID = id
 		if t := n.title(id); t != "" {

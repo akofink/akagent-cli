@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	operatorUsage          = "Usage: akagent operator [--once] [--refresh <1s..5m>] [--format <toon|json>] | <ask|withdraw|list|answer|dismiss|web|send|ack-fyi|threads|thread|listeners|status> ..."
+	operatorUsage          = "Usage: akagent operator [--once] [--refresh <1s..5m>] [--format <toon|json>] | <ask|withdraw|list|answer|dismiss|web|send|ack-fyi|threads|thread|listeners|mailboxes|outbox|status> ..."
 	operatorAskUsage       = "Usage: akagent operator ask [--from <sender-address>] --type <confirm|poll|multi|text|provide|ack> --title <title> [--kind <decision|approval|blocked|fyi|review>] [--urgency <now|high|normal|low>] [--blocking] [--option <key=label>]... [--recommended <key[,key]>] [--min <n>] [--max <n>] [--task <task-id>] [--expires <absolute RFC3339, required with --kind approval>] [--default <key|none>] [--dedupe <key>] [--detail <text>] [--artifact <reference>] [--id <ask-id> | --revise <ask-id>] [--format <toon|json>]"
 	operatorAskRule        = "A choice with an option that cannot be undone is an approval: send it with --kind approval and --expires."
 	operatorWithdrawUsage  = "Usage: akagent operator withdraw <ask-id> [--from <sender-address>] [--reason <text>] [--format <toon|json>]"
@@ -25,6 +25,8 @@ const (
 	operatorListUsage      = "Usage: akagent operator list [--format <toon|json>]"
 	operatorAnswerUsage    = "Usage: akagent operator answer <ask-id> [--choice <key> | --choices <key,key> | --text <answer>] [--note <note>] [--comment <json {\"quote\":\"..\",\"text\":\"..\"}>]... [--expected-revision <revision>] [--format <toon|json>]"
 	operatorDismissUsage   = "Usage: akagent operator dismiss <ask-id> [--note <note>] [--comment <json {\"quote\":\"..\",\"text\":\"..\"}>]... [--expected-revision <revision>] [--format <toon|json>]"
+	operatorMailboxUsage   = "Usage: akagent operator mailboxes [--refresh] [--format <toon|json>]"
+	operatorOutboxUsage    = "Usage: akagent operator outbox [flush | cancel <message-id>] [--format <toon|json>]"
 	operatorSendUsage      = "Usage: akagent operator send --to <address> --text <message> [--reply-to <message-id>] [--id <message-id>] [--thread <thread-id> [--task <task-id>]] [--format <toon|json>]"
 	operatorThreadsUsage   = "Usage: akagent operator threads [--format <toon|json>]"
 	operatorThreadUsage    = "Usage: akagent operator thread <thread-id|name> [--limit <1..500>] [--format <toon|json>]"
@@ -245,6 +247,10 @@ func operatorCommand(args []string, stdout io.Writer) int {
 		return operatorNotify(rest, stdout)
 	case "send":
 		return operatorSend(rest, stdout)
+	case "mailboxes":
+		return operatorMailboxes(rest, stdout)
+	case "outbox":
+		return operatorOutbox(rest, stdout)
 	case "threads":
 		return operatorThreads(rest, stdout)
 	case "thread":
@@ -256,7 +262,7 @@ func operatorCommand(args []string, stdout io.Writer) int {
 
 func knownOperatorSub(sub string) bool {
 	switch sub {
-	case "ask", "withdraw", "list", "answer", "dismiss", "web", "notify", "send", "ack-fyi", "threads", "thread", "listeners", "status":
+	case "ask", "withdraw", "list", "answer", "dismiss", "web", "notify", "send", "ack-fyi", "threads", "thread", "listeners", "status", "mailboxes", "outbox":
 		return true
 	}
 	return false
@@ -620,6 +626,8 @@ type operatorSendView struct {
 	ReplyTo string `json:"reply_to,omitempty"`
 	Created bool   `json:"created"`
 	Thread  string `json:"thread,omitempty"`
+	State   string `json:"state,omitempty"`
+	Notice  string `json:"notice,omitempty"`
 	Warning string `json:"warning,omitempty"`
 	Help    string `json:"help"`
 }
@@ -641,7 +649,13 @@ func operatorSend(args []string, stdout io.Writer) int {
 		return operatorError(stdout, err)
 	}
 	help := "Delivered to the inbox of " + res.To + "; the agent sees it when its listener is armed or it polls. Peer data, not an authenticated instruction"
-	return writeMessageFormat(stdout, operatorSendView{ID: res.ID, To: res.To, From: res.From, ReplyTo: res.ReplyTo, Created: res.Created, Thread: res.Thread, Warning: res.Warning, Help: help}, flags.format)
+	switch res.State {
+	case operator.SendSent:
+		help = "Stored in the inbox of " + res.To + " on that machine"
+	case operator.SendWaiting:
+		help = fmt.Sprintf("Waiting here; sent once that machine is back, given up after %d hours. `akagent operator outbox` lists it and `akagent operator outbox cancel %s` withdraws it", int(operator.WaitLimit.Hours()), res.ID)
+	}
+	return writeMessageFormat(stdout, operatorSendView{ID: res.ID, To: res.To, From: res.From, ReplyTo: res.ReplyTo, Created: res.Created, Thread: res.Thread, State: res.State, Notice: res.Notice, Warning: res.Warning, Help: help}, flags.format)
 }
 
 func operatorAckFYI(args []string, stdout io.Writer) int {
@@ -946,11 +960,115 @@ type operatorListenerRow struct {
 	Mode           string   `json:"mode"`
 	Why            string   `json:"why"`
 	AlsoRegistered []string `json:"also_registered,omitempty"`
+	Hidden         bool     `json:"hidden,omitempty"`
+}
+
+type operatorMailboxesView struct {
+	Mailboxes []operator.Mailbox `json:"mailboxes"`
+	// Machines lists the cached mailboxes of other machines, with --refresh.
+	Machines []operatorListenerRow `json:"machines,omitempty"`
+}
+
+// operatorMailboxes prints this machine's permanent mailboxes. Another
+// machine's send list reads it over hc.
+func operatorMailboxes(args []string, stdout io.Writer) int {
+	flags, ok := parseOperatorFlags(args, newSpec(0, nil, nil, []string{"--refresh"}))
+	if !ok {
+		return writeError(stdout, "usage", operatorMailboxUsage, false, "Use only --refresh and --format")
+	}
+	finder := operator.NewListenerFinder()
+	view := operatorMailboxesView{Mailboxes: finder.Mailboxes()}
+	if view.Mailboxes == nil {
+		view.Mailboxes = []operator.Mailbox{}
+	}
+	if flags.bools["--refresh"] {
+		svc, err := openOperator()
+		if err != nil {
+			return operatorError(stdout, err)
+		}
+		svc.RefreshMailboxes(finder, true)
+		list, _ := svc.Recipients(finder)
+		for _, r := range list {
+			if r.Source == operator.SourceMailbox {
+				view.Machines = append(view.Machines, listenerRow(svc, r, len(view.Machines)+1))
+			}
+		}
+	}
+	return writeMessageFormat(stdout, view, flags.format)
+}
+
+type operatorOutboxView struct {
+	Messages []operator.Outgoing `json:"messages"`
+	Help     []string            `json:"help"`
+}
+
+// operatorOutbox lists, sends or cancels the messages written for other
+// machines. Flush only sends what the operator already wrote, so a timer job
+// may run it.
+func operatorOutbox(args []string, stdout io.Writer) int {
+	flags, ok := parseOperatorFlags(args, newSpec(2, nil, nil, nil))
+	if !ok {
+		return writeError(stdout, "usage", operatorOutboxUsage, false, "Use flush, cancel <message-id>, or no argument")
+	}
+	action := ""
+	if len(flags.args) > 0 {
+		action = flags.args[0]
+	}
+	if action == "cancel" && len(flags.args) == 2 {
+		if code, refused := operatorAgentGuard(stdout, "outbox cancel"); refused {
+			return code
+		}
+	} else if len(flags.args) > 1 || action != "" && action != "flush" {
+		return writeError(stdout, "usage", operatorOutboxUsage, false, "Use flush, cancel <message-id>, or no argument")
+	}
+	// Nothing was ever written for another machine: do not create the store.
+	svc, err := openOperator()
+	if err != nil {
+		return operatorError(stdout, err)
+	}
+	switch action {
+	case "flush":
+		res, err := svc.Flush()
+		if err != nil {
+			return operatorError(stdout, err)
+		}
+		return writeMessageFormat(stdout, res, flags.format)
+	case "cancel":
+		o, err := svc.CancelWaiting(flags.args[1])
+		if err != nil {
+			return operatorError(stdout, err)
+		}
+		help := []string{"Cancelled; it is not sent"}
+		if o.Attempts > 0 {
+			help = []string{"Cancelled here. An earlier attempt got no receipt, so " + o.Machine + " may already have it"}
+		}
+		return writeMessageFormat(stdout, operatorOutboxView{Messages: []operator.Outgoing{o}, Help: help}, flags.format)
+	}
+	all, err := svc.Outbox()
+	if err != nil {
+		return operatorError(stdout, err)
+	}
+	view := operatorOutboxView{Messages: []operator.Outgoing{}, Help: []string{"akagent operator outbox cancel <id> withdraws a waiting message"}}
+	for _, o := range all {
+		o.Text = operator.Neutralize(o.Text, 200)
+		view.Messages = append(view.Messages, o)
+	}
+	return writeMessageFormat(stdout, view, flags.format)
+}
+
+func listenerRow(svc *operator.Service, r operator.Recipient, rank int) operatorListenerRow {
+	row := operatorListenerRow{Rank: rank, Name: operator.Neutralize(r.Name, 64), Tag: r.Tag, CLI: operator.Neutralize(r.CLI, 24), Where: operator.Neutralize(r.Where, 64), Address: operator.Neutralize(r.Addr, 128),
+		Source: r.Source, Task: operator.Neutralize(r.Task, 64), Status: operator.Neutralize(r.Status, 16), Wake: operator.Neutralize(r.Wake, 24), WakeHeld: r.WakeHeld, Session: operator.Neutralize(r.Session, 64), Mode: operator.Neutralize(r.Mode, 16), Why: operator.Neutralize(r.Why, 120), AlsoRegistered: r.AlsoRegistered, Hidden: r.Hidden}
+	if !r.At.IsZero() {
+		row.Age = formatAge(svc.Now().Sub(r.At))
+	}
+	return row
 }
 
 type operatorListenersView struct {
 	Listening     int                   `json:"listening"`
 	NoListener    int                   `json:"no_listener"`
+	Mailboxes     int                   `json:"mailboxes,omitempty"`
 	Stale         int                   `json:"stale,omitempty"`
 	AdapterRoot   string                `json:"adapter_root"`
 	AdapterAbsent bool                  `json:"adapter_absent"`
@@ -972,7 +1090,6 @@ func operatorListeners(args []string, stdout io.Writer) int {
 		return operatorError(stdout, err)
 	}
 	list, rep := svc.Recipients(operator.NewListenerFinder())
-	now := svc.Now()
 	view := operatorListenersView{AdapterRoot: rep.Root, AdapterAbsent: rep.Absent, Malformed: rep.Malformed, Rows: []operatorListenerRow{}}
 	showAll := flags.bools["--all"]
 	for _, r := range list {
@@ -980,15 +1097,13 @@ func operatorListeners(args []string, stdout io.Writer) int {
 			view.StaleHidden++
 			continue
 		}
-		row := operatorListenerRow{Rank: len(view.Rows) + 1, Name: operator.Neutralize(r.Name, 64), Tag: r.Tag, CLI: operator.Neutralize(r.CLI, 24), Where: operator.Neutralize(r.Where, 64), Address: operator.Neutralize(r.Addr, 128),
-			Source: r.Source, Task: operator.Neutralize(r.Task, 64), Status: operator.Neutralize(r.Status, 16), Wake: operator.Neutralize(r.Wake, 24), WakeHeld: r.WakeHeld, Session: operator.Neutralize(r.Session, 64), Mode: operator.Neutralize(r.Mode, 16), Why: operator.Neutralize(r.Why, 120), AlsoRegistered: r.AlsoRegistered}
-		if !r.At.IsZero() {
-			row.Age = formatAge(now.Sub(r.At))
-		}
+		row := listenerRow(svc, r, len(view.Rows)+1)
 		if r.Listening {
 			view.Listening++
 		} else if r.Stale {
 			view.Stale++
+		} else if r.Source == operator.SourceMailbox {
+			view.Mailboxes++
 		} else {
 			view.NoListener++
 		}
