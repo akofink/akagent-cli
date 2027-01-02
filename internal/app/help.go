@@ -99,6 +99,7 @@ var commandTable = []commandUsage{
 	{path: "operator send", usage: operatorSendUsage, examples: []string{"akagent operator send --to <address from `akagent operator listeners`> --text \"hello\"", "akagent operator send --to task:my-task --text \"please pause and report status\"", "akagent operator send --to task:my-task --thread t-1 --text \"continue the thread\""}},
 	{path: "operator mailboxes", usage: operatorMailboxUsage, examples: []string{"akagent operator mailboxes --format json", "akagent operator mailboxes --refresh"}},
 	{path: "operator outbox", usage: operatorOutboxUsage, examples: []string{"akagent operator outbox", "akagent operator outbox cancel op-01ABC", "akagent operator outbox flush"}},
+	{path: "operator replies", usage: operatorRepliesUsage, examples: []string{"akagent operator replies --ids op-01ABC --format json"}},
 	{path: "operator ack-fyi", usage: operatorAckUsage, examples: []string{"akagent operator ack-fyi --sender agent:one"}},
 	{path: "operator threads", usage: operatorThreadsUsage, examples: []string{"akagent operator threads --format json"}},
 	{path: "operator thread", usage: operatorThreadUsage, examples: []string{"akagent operator thread \"Build pipeline\" --limit 20"}},

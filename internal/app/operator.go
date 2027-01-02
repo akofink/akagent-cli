@@ -251,6 +251,8 @@ func operatorCommand(args []string, stdout io.Writer) int {
 		return operatorMailboxes(rest, stdout)
 	case "outbox":
 		return operatorOutbox(rest, stdout)
+	case "replies":
+		return operatorReplies(rest, stdout)
 	case "threads":
 		return operatorThreads(rest, stdout)
 	case "thread":
@@ -262,7 +264,7 @@ func operatorCommand(args []string, stdout io.Writer) int {
 
 func knownOperatorSub(sub string) bool {
 	switch sub {
-	case "ask", "withdraw", "list", "answer", "dismiss", "web", "notify", "send", "ack-fyi", "threads", "thread", "listeners", "status", "mailboxes", "outbox":
+	case "ask", "withdraw", "list", "answer", "dismiss", "web", "notify", "send", "ack-fyi", "threads", "thread", "listeners", "status", "mailboxes", "outbox", "replies":
 		return true
 	}
 	return false
@@ -1005,6 +1007,30 @@ type operatorOutboxView struct {
 // operatorOutbox lists, sends or cancels the messages written for other
 // machines. Flush only sends what the operator already wrote, so a timer job
 // may run it.
+const operatorRepliesUsage = "Usage: akagent operator replies --ids <message-id>[,<message-id>...] [--format <toon|json>]"
+
+type operatorRepliesView struct {
+	Replies []operator.Reply `json:"replies"`
+}
+
+// operatorReplies lists the answers this machine holds to messages another
+// machine sent here. It reads only.
+func operatorReplies(args []string, stdout io.Writer) int {
+	flags, ok := parseOperatorFlags(args, newSpec(0, []string{"--ids"}, nil, nil))
+	if !ok || flags.one("--ids") == "" {
+		return writeError(stdout, "usage", operatorRepliesUsage, false, "Give the ids of the messages sent to this machine")
+	}
+	svc, err := openOperator()
+	if err != nil {
+		return operatorError(stdout, err)
+	}
+	replies, err := svc.Replies(strings.Split(flags.one("--ids"), ","))
+	if err != nil {
+		return operatorError(stdout, err)
+	}
+	return writeMessageFormat(stdout, operatorRepliesView{replies}, flags.format)
+}
+
 func operatorOutbox(args []string, stdout io.Writer) int {
 	flags, ok := parseOperatorFlags(args, newSpec(2, nil, nil, nil))
 	if !ok {

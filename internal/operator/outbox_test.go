@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/akofink/akagent-cli/internal/store"
 )
 
 // fakeHC answers `machine ls` from machines and `exec` from remote, recording
@@ -115,7 +117,7 @@ func TestUnreachableMessageWaitsAndIsSentOnceWithTheSameID(t *testing.T) {
 		t.Fatalf("flush = %+v, %v", res, err)
 	}
 	f.now = f.now.Add(time.Minute)
-	if res, err := f.svc.Flush(); err != nil || res.Sent != 0 || len(h.execs) != 2 {
+	if res, err := f.svc.Flush(); err != nil || res.Sent != 0 || len(h.execs) != 3 || !slices.Contains(h.execs[2], "replies") {
 		t.Fatalf("a sent message was sent again: %+v, %v, execs %d", res, err, len(h.execs))
 	}
 	if arg(h.execs[0], "--id") != "op-2" || arg(h.execs[1], "--id") != "op-2" || arg(h.execs[1], "--thread") != "t-1" || arg(h.execs[1], "--text") != "later" {
@@ -263,5 +265,61 @@ func TestHolderOfAMailboxHasNoSecondRow(t *testing.T) {
 	}
 	if !slices.Equal(shown, []string{remoteBox}) || !slices.Contains(list[0].AlsoRegistered, session) {
 		t.Fatalf("shown = %q, mailbox row %+v", shown, list[0])
+	}
+}
+
+func TestAnswersComeBackUnderTheAddressWrittenTo(t *testing.T) {
+	f, h := outboxFixture(t)
+	sent, err := f.svc.Send(SendInput{To: remoteBox + "@akmac", ID: "op-question", Text: "are you there?"})
+	if err != nil || sent.State != SendSent {
+		t.Fatalf("send = %+v %v", sent, err)
+	}
+	session := "workflow:v1:" + strings.Repeat("5", 64)
+	answer := []Reply{
+		{ID: "answer-1", From: session, ReplyTo: "op-question", Text: "yes", CreatedAt: f.now},
+		// Neither an unrelated message nor anything that acts here comes in.
+		{ID: "stray-1", From: session, ReplyTo: "op-other", Text: "not yours", CreatedAt: f.now},
+		{ID: "ask-1", From: session, ReplyTo: "op-question", Text: "no", CreatedAt: f.now},
+		{ID: "answer-2", From: session, ReplyTo: "op-question", Text: AskTag + "{}", CreatedAt: f.now},
+	}
+	h.remote = func(args []string) (string, error) {
+		if arg(args, "--ids") != "op-question" {
+			t.Fatalf("asked %v", args)
+		}
+		data, err := json.Marshal(map[string]any{"replies": answer})
+		return string(data), err
+	}
+	f.now = f.now.Add(time.Minute)
+	res, err := f.svc.Flush()
+	if err != nil || res.Replies != 1 {
+		t.Fatalf("flush = %+v %v", res, err)
+	}
+	threads, err := f.svc.Threads()
+	if err != nil || len(threads.Threads) != 1 || threads.Threads[0].Peer != remoteBox+"@akmac" || threads.Threads[0].Unread != 1 || threads.Threads[0].LastText != "yes" {
+		t.Fatalf("threads = %+v %v", threads.Threads, err)
+	}
+	// Asked again later, the same answer is not stored twice.
+	f.now = f.now.Add(time.Minute)
+	if res, err := f.svc.Flush(); err != nil || res.Replies != 0 {
+		t.Fatalf("again = %+v %v", res, err)
+	}
+	// After the window nothing is asked.
+	asked := len(h.execs)
+	f.now = f.now.Add(replyWindow + time.Hour)
+	if _, err := f.svc.Flush(); err != nil || len(h.execs) != asked {
+		t.Fatalf("asked after the window: %v %v", len(h.execs)-asked, err)
+	}
+}
+
+func TestRepliesListsOnlyAnswersToTheGivenIDs(t *testing.T) {
+	f := newFixture(t)
+	for id, replyTo := range map[string]string{"a1": "op-x", "a2": "op-y", "a3": ""} {
+		if _, _, err := f.svc.Store.CreateMessage(store.Message{ID: id, To: f.svc.Address, From: "agent:a", Text: "t", ReplyTo: replyTo, CreatedAt: f.now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := f.svc.Replies([]string{"op-x"})
+	if err != nil || len(got) != 1 || got[0].ID != "a1" {
+		t.Fatalf("replies = %+v %v", got, err)
 	}
 }

@@ -219,10 +219,13 @@ type FlushResult struct {
 	Sent    int `json:"sent"`
 	GaveUp  int `json:"gave_up"`
 	Refused int `json:"refused"`
+	// Replies is how many answers from other machines were new.
+	Replies int `json:"replies"`
 }
 
 // Flush sends the waiting messages whose machine is back and gives up on those
-// past their limit. The operator is told of each that ends.
+// past their limit. The operator is told of each that ends. It then copies the
+// answers to what was sent.
 func (s *Service) Flush() (FlushResult, error) {
 	var res FlushResult
 	all, err := s.Outbox()
@@ -278,6 +281,15 @@ func (s *Service) Flush() (FlushResult, error) {
 		}
 		if ended {
 			s.tellOutcome(o)
+		}
+	}
+	for _, o := range all {
+		if o.State == SendSent {
+			if !listed {
+				list, _ = s.machines()
+			}
+			res.Replies = s.fetchReplies(all, list)
+			break
 		}
 	}
 	return res, nil
