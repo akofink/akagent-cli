@@ -1,11 +1,8 @@
  akagent operator @akwin | open 2 | blocking 1 | fyi 0 | 15:00:00
-Replying to Release owner about: What should the release be called?
-address workflow:v1:3333333333333333333333333333333333333333333333333333333333333333
-[listening] Claude Code, hc t7 (dev / ops)
-this note does not answer the ask; the ask stays open until you answer it
-0 of 16384 bytes; sent as plain text
-draft:
-  _
+To: Release owner
+It is running and gets your message.
+About: What should the release be called?
+This does not answer it; it stays open.
 
 
 
@@ -36,5 +33,8 @@ draft:
 
 
 
-message> _
-Enter send  Ctrl-J or trailing \ newline  Esc cancel
+│ _
+│
+│
+
+Enter send  Shift+Enter new line  Esc keep draft  Ctrl-O details

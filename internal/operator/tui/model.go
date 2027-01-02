@@ -199,6 +199,16 @@ type Model struct {
 	// notePick is set while the next digit picks which notice to note.
 	notePick bool
 
+	// The open field's cursor, its first drawn row, the drafts kept and which
+	// of them changed, the copied text and the history scroll.
+	ed         editor
+	fieldTop   int
+	drafts     map[string]string
+	dirty      map[string]bool
+	clipboard  string
+	histScroll int
+	details    bool
+
 	prevMode      Mode
 	inputKind     string // "text" or "note"
 	inputID       string
@@ -320,6 +330,7 @@ func (m *Model) SetDisabled(reason string, now time.Time) {
 	m.Mode = ModeList
 	m.input, m.draft, m.inputErr, m.msgTo, m.msgReply, m.confirmID = "", "", "", "", "", ""
 	m.discovered, m.live, m.asked, m.sentLog, m.confirmKind = nil, nil, nil, nil, ""
+	m.drafts, m.dirty, m.clipboard, m.ed = nil, nil, "", editor{}
 	m.withdrawnID = ""
 	m.Threads, m.ThreadUnread, m.ThreadWarn, m.thr, m.thrID, m.msgThread, m.msgTask = nil, 0, "", nil, "", "", ""
 }
@@ -597,13 +608,14 @@ func isTextType(it operator.Item) bool {
 
 // HandleKey applies one key press.
 func (m *Model) HandleKey(k Key) {
-	if k.Special == KeyCtrlC {
+	if k.Special == KeyCtrlC && (!m.Editing() || m.ed.selected() == "") {
+		m.keepDraft()
 		m.Quit = true
 		m.emit(Effect{Kind: EffQuit})
 		return
 	}
 	m.Message = ""
-	if k.Special == KeyCtrlJ && !(m.Mode == ModeInput && m.inputKind == "message") {
+	if k.Special == KeyCtrlJ && (m.Mode != ModeInput || m.inputKind == "address") {
 		k = Named(KeyEnter)
 	}
 	if m.Status == StatusDisabled {
@@ -995,6 +1007,7 @@ func (m *Model) startInput(kind, id string) {
 	}
 	m.prevMode, m.Mode = m.Mode, ModeInput
 	m.inputKind, m.inputID = kind, id
+	m.ed, m.fieldTop, m.details, m.inputErr = editor{}, 0, false, ""
 	m.input = ""
 	if kind == "note" {
 		m.input = m.notes[id]
@@ -1004,32 +1017,8 @@ func (m *Model) startInput(kind, id string) {
 			}
 		}
 	}
-}
-
-func (m *Model) keyInput(k Key) {
-	if m.inputKind == "message" || m.inputKind == "address" {
-		m.keyCompose(k)
-		return
-	}
-	switch {
-	case k.Special == KeyEsc:
-		m.Mode = m.prevMode
-		m.input = ""
-		m.Message = "cancelled"
-	case k.Special == KeyEnter:
-		m.finishInput()
-	case k.Special == KeyBackspace:
-		if r := []rune(m.input); len(r) > 0 {
-			m.input = string(r[:len(r)-1])
-		}
-	case k.Special == "" && k.Rune >= 0x20 && k.Rune != 0x7f:
-		limit := operator.MaxAnswerTextByte
-		if m.inputKind == "note" {
-			limit = operator.MaxNoteBytes
-		}
-		if len(m.input)+len(string(k.Rune)) <= limit {
-			m.input += string(k.Rune)
-		}
+	if draft := m.drafts[kind+":"+id]; draft != "" {
+		m.input = draft
 	}
 }
 
@@ -1040,6 +1029,7 @@ func (m *Model) finishInput() {
 	text := strings.TrimSpace(m.input)
 	m.Mode = m.prevMode
 	m.input = ""
+	m.setDraft(m.inputKind+":"+m.inputID, "")
 	if m.inputKind == "note" {
 		it, found := m.itemByID(m.inputID)
 		if text == "" {
@@ -1269,7 +1259,8 @@ func (m *Model) beginMessage(to, replyTo string) {
 		m.pickBack = m.Mode
 	}
 	m.prevMode, m.Mode = m.pickBack, ModeInput
-	m.inputKind, m.input, m.inputErr = "message", "", ""
+	m.inputKind, m.input, m.inputErr = "message", m.drafts["message:"+to], ""
+	m.ed, m.fieldTop, m.histScroll, m.details = editor{}, 0, 0, false
 	m.msgTo, m.msgReply = to, replyTo
 	m.msgThread, m.msgTask, m.picked = "", "", false
 }
@@ -1474,6 +1465,7 @@ func (m *Model) keyPick(k Key) {
 		if i == last {
 			m.prevMode, m.Mode = m.pickBack, ModeInput
 			m.inputKind, m.input, m.inputErr = "address", "", ""
+			m.ed, m.fieldTop, m.details = editor{}, 0, false
 			return
 		}
 		m.startThreadTo(cands[i].Addr)
@@ -1523,56 +1515,14 @@ func (m *Model) keyPick(k Key) {
 		m.pickEditing = true
 	case k.Rune == 'A':
 		m.pickAll, m.pickCur = !m.pickAll, 0
+	case k.Rune == 'i' || k.Special == "ctrl-o":
+		m.details = !m.details
 	case k.Special == "" && k.Rune >= '1' && k.Rune <= '9':
 		n := int(k.Rune - '1')
 		if n < room && top+n < last {
 			choose(top + n)
 		}
 	}
-}
-
-func (m *Model) keyCompose(k Key) {
-	switch {
-	case k.Special == KeyEsc:
-		if m.inputKind == "address" {
-			m.Mode, m.input, m.inputErr = ModePick, "", ""
-			return
-		}
-		m.Mode = m.prevMode
-		m.input, m.inputErr = "", ""
-		m.Message = "cancelled"
-	case k.Special == KeyCtrlJ:
-		if m.inputKind == "message" {
-			m.appendInput('\n', MaxMessageBytes)
-		}
-	case k.Special == KeyEnter:
-		if m.inputKind == "message" && strings.HasSuffix(m.input, "\\") {
-			m.input = strings.TrimSuffix(m.input, "\\")
-			m.appendInput('\n', MaxMessageBytes)
-			return
-		}
-		m.finishCompose()
-	case k.Special == KeyBackspace:
-		if r := []rune(m.input); len(r) > 0 {
-			m.input = string(r[:len(r)-1])
-		}
-		m.inputErr = ""
-	case k.Special == "" && k.Rune >= 0x20 && k.Rune != 0x7f:
-		limit := MaxMessageBytes
-		if m.inputKind == "address" {
-			limit = 128
-		}
-		m.appendInput(k.Rune, limit)
-	}
-}
-
-func (m *Model) appendInput(r rune, limit int) {
-	if len(m.input)+len(string(r)) > limit {
-		m.inputErr = fmt.Sprintf("limit of %d bytes reached", limit)
-		return
-	}
-	m.input += string(r)
-	m.inputErr = ""
 }
 
 func (m *Model) finishCompose() {
@@ -1586,6 +1536,7 @@ func (m *Model) finishCompose() {
 		return
 	}
 	text := strings.TrimSpace(m.input)
+	m.setDraft("message:"+m.msgTo, m.input)
 	if text == "" {
 		m.inputErr = "type a message first, or Esc to cancel"
 		return
@@ -1620,6 +1571,7 @@ func (m *Model) Sent(to string) { m.SentIn(to, "") }
 // SentResult records a delivered message: the confirmation line, and an entry
 // whose delivery state the next refreshes keep up to date from the store.
 func (m *Model) SentResult(res operator.SendResult, thread string, now time.Time) {
+	m.setDraft("message:"+res.To, "")
 	m.SentIn(res.To, thread)
 	l, live := m.live[res.To]
 	e := sentEntry{ID: res.ID, To: res.To, Name: m.nameOf(res.To), Live: live, Held: live && l.WakeHeld, At: now, State: operator.StateQueued, StateAt: now}

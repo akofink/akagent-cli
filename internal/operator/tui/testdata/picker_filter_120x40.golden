@@ -1,7 +1,7 @@
  akagent operator @akwin | open 1 | blocking 1 | fyi 0 | 15:00:00
-Message which recipient?
+Send a message to
 Filter: INBOX
-> 1 [listening]   Release notes writer               seen 20s hc t31 (dev / inbox) Claude Code
+> 1 Release notes writer               running
   t type an address...
 
 address workflow:v1:1111111111111111111111111111111111111111111111111111111111111111

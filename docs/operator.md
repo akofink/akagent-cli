@@ -250,9 +250,9 @@ An explicit `--format` or any subcommand uses CLI output. The single-column view
 | `j` / `k`, Down / Up | Move the selection. In a long detail they scroll instead |
 | `PgUp` / `PgDn` (or `b` / Space), `g` / `G`, Home / End | Scroll a page, or jump to top or bottom (in the list `g` cycles grouping) |
 | `Enter` | Open the detail. In detail: confirm a picked blocking approval, submit a `multi`, open the text prompt, or send a saved note [alone](#a-note-alone) |
-| `Esc`, `h`, Left | Back; cancels a prompt |
+| `Esc`, `h`, Left | Back; in a field, `Esc` leaves it and keeps the draft |
 | `1`-`9` or the option key | Answer a `confirm` or `poll`. On a `multi`, toggle a choice; `Enter` submits within `min` and `max` |
-| `i` | One-line prompt for `text`, `provide`, and malformed asks. `Enter` sends, `Esc` cancels |
+| `i` | Field for `text`, `provide`, and malformed asks; see [Writing](#writing). In the recipient picker and a conversation, shows or hides details |
 | `n` / `N` | Note on any ask, notices included, sent with the next answer or dismissal. With nothing picked or typed, `Enter` in the detail sends it [alone](#a-note-alone). Of several notices from one sender, press the number of the one to note |
 | `A` | Acknowledge the fyi notices on screen from the selected sender. One revised since it was drawn, or with a saved note, stays open |
 | `d` | Snooze a non-blocking ask for 1 hour, in memory only |
@@ -274,19 +274,37 @@ Rules behind the keys:
 - fyi notices collapse to one row per sender at the bottom. An ask expiring within 10 minutes carries an `[exp 7m]` badge; the detail shows the absolute expiry and the sender's default.
 - A `provide` or other ask flagged `secret` is refused with credential-path guidance and nothing is sent.
 - When dispatched-agent markers are present the view is read-only: every answering, messaging, and dismissing key is refused, it never ingests, acknowledges, marks read, or sends, and a `read-only` line shows under the title bar.
-- Text wraps at the pane width and never splits a double-width character. The detail, conversations, and the compose draft show in full, with `[lines a-b of n]` in the footer when they overflow. List rows are one-line previews ending with `…`. A conversation opens at its newest message and follows new ones until you scroll up; `G` follows again.
+- Text wraps at the pane width and never splits a double-width character. The detail and conversations show in full, with `[lines a-b of n]` in the footer when they overflow. List rows are one-line previews ending with `…`. A conversation opens at its newest message and follows new ones until you scroll up; `G` follows again.
 
 ### Threads and messaging
 
-The main list shows open asks first, then threads with unread messages (`thr`, `N new`). `T` lists every conversation, newest activity first. Opening one clears its unread marker and flags new messages `[new]`. A reply goes out in an `akagent.msg/v1` envelope with the thread id and, when the last message came from the other side, `--reply-to` of that message. A note sent with `m` on an ask stays plain text with `reply-to` set to the ask, and the ask stays open; the compose screen says so.
+The main list shows open asks first, then threads with unread messages (`thr`, `N new`). `T` lists every conversation, newest activity first. Opening one clears its unread marker and flags new messages `[new]`. A reply goes out in an `akagent.msg/v1` envelope with the thread id and, when the last message came from the other side, `--reply-to` of that message. A note sent with `m` on an ask stays plain text with `reply-to` set to the ask, and the ask stays open; the compose screen says so. Addresses, thread ids and name sources show only with `i`.
 
-With nothing selected, or with `M`, the picker lists the mailboxes first, then listening agents and `asked` entries. No-listener entries, finished tasks, request records and second rows for a listed agent are hidden until `A`. Receivers on the same host running the same CLI process share one row; older addresses appear as `also_registered`. Receivers on the same hc terminal and host share one row too: after `/bg` a Claude session runs as a fork that keeps its `HC_TERMINAL_ID`, while the old attached client still registers an inbox nobody reads. The adapter records `hc_terminal`, `session_kind` and `fork_source_session` in each receiver file (all optional). A receiver matches its terminal by `hc_terminal` first, then by foreground pid, so the fork gets the terminal's name and `where`. The row kept is the newest registration by the record's `updated_at`; a receiver whose `session` is another's `fork_source_session` on that terminal is always the stale one, even if its record looks newer. Stale rows are hidden, counted in the footer as `+N stale hidden  (A show all)`, listed in the survivor's detail and `also_registered`, and shown with a `stale` tag under `A`. A receiver with no terminal, or on another terminal or host, is never hidden. A stale address typed with `t` still works. `operator listeners` hides them the same way (`stale_hidden` count) and `--all` shows them. The kill switch is unchanged. Picker keys: `/` filters by name, location, CLI, or address; Tab stops typing and keeps the filter; `Esc` clears it; `j`/`k` or Page Up/Down move; `Enter` or `1`-`9` selects; `A` shows all candidates; `t` types any address, which is validated first. Selecting a recipient continues the latest thread with them or starts a new one.
+With nothing selected, or with `M`, the picker lists the mailboxes first, then listening agents and `asked` entries, each with its state in plain words; `i` adds the address and where it runs. No-listener entries, finished tasks, request records and second rows for a listed agent are hidden until `A`. Receivers on the same host running the same CLI process share one row; older addresses appear as `also_registered`. Receivers on the same hc terminal and host share one row too: after `/bg` a Claude session runs as a fork that keeps its `HC_TERMINAL_ID`, while the old attached client still registers an inbox nobody reads. The adapter records `hc_terminal`, `session_kind` and `fork_source_session` in each receiver file (all optional). A receiver matches its terminal by `hc_terminal` first, then by foreground pid, so the fork gets the terminal's name and `where`. The row kept is the newest registration by the record's `updated_at`; a receiver whose `session` is another's `fork_source_session` on that terminal is always the stale one, even if its record looks newer. Stale rows are hidden, counted in the footer as `+N stale hidden  (A show all)`, listed in the survivor's detail and `also_registered`, and shown with a `stale` tag under `A`. A receiver with no terminal, or on another terminal or host, is never hidden. A stale address typed with `t` still works. `operator listeners` hides them the same way (`stale_hidden` count) and `--all` shows them. The kill switch is unchanged. Picker keys: `/` filters by name, location, CLI, or address; Tab stops typing and keeps the filter; `Esc` clears it; `j`/`k` or Page Up/Down move; `Enter` or `1`-`9` selects; `A` shows all candidates; `t` types any address, which is validated first. Selecting a recipient continues the latest thread with them or starts a new one.
 
-The prompt takes text up to 16384 bytes; `Enter` sends, `Esc` cancels, and `Ctrl-J` or a trailing backslash before `Enter` inserts a newline. Sending to a `no listener` recipient asks for a confirm first; an `asked` task address does not ("nobody is listening; it will not be read. Send it anyway?"). A failed send keeps the draft for retry. Picker discovery reads at most 600 task manifests and the executions of at most 60 open tasks, and shows at most 15 tasks.
+Sending to an address nobody listens on asks for a confirm first; an `asked` task address does not. A failed send keeps the draft for retry. Picker discovery reads at most 600 task manifests and the executions of at most 60 open tasks, and shows at most 15 tasks.
+
+### Writing
+
+The compose screen names the recipient, says whether the message reaches them now, wakes them or waits, shows the conversation so far (the wheel scrolls it), and has one field at the bottom that wraps and grows. It takes up to 16384 bytes.
+
+| Key | Action |
+| --- | --- |
+| `Enter` | Send (or save a note) |
+| `Shift+Enter`, `Alt+Enter`, `Ctrl-J`, or a trailing `\` before `Enter` | New line |
+| Arrows, Home, End, `Ctrl-Left`/`Ctrl-Right`; with `Shift`, select | Move |
+| Click, drag | Place the cursor, select |
+| `Ctrl-W` or `Alt-Backspace`, `Ctrl-U`, `Ctrl-K` | Delete a word, to the line start, to the line end |
+| `Ctrl-Z`, `Ctrl-Y` | Undo, redo |
+| `Ctrl-C`, `Ctrl-X` | Copy or cut the selection (`Ctrl-C` without one quits) |
+| `Ctrl-O` | Details: address, thread, size |
+| `Esc` | Leave and keep the draft |
+
+A multi-line paste stays in the field and does not send. Unsent drafts are kept under the state root, per recipient or ask, for up to 30 days. `Shift+Enter` needs a terminal that reports it (the kitty keyboard protocol or xterm `modifyOtherKeys`). While a field is open the terminal's own mouse selection goes to the view; most terminals still select with `Shift` held.
 
 ### Restarting after an update
 
-The view records the installed `akagent` binary's identity when it starts. When `akagent update` replaces it, the title bar shows `UPDATED: R restarts`. `R` restores the terminal and re-executes the installed binary with the same arguments, in the same shell or tab; a pending draft is not carried over. If the binary is missing, `R` stays in the view and says `cannot restart (...); quit and rerun akagent operator`. Without an update it says `no update found`.
+The view records the installed `akagent` binary's identity when it starts. When `akagent update` replaces it, the title bar shows `UPDATED: R restarts`. `R` restores the terminal and re-executes the installed binary with the same arguments, in the same shell or tab. If the binary is missing, `R` stays in the view and says `cannot restart (...); quit and rerun akagent operator`. Without an update it says `no update found`.
 
 ### Scripted mode
 

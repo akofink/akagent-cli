@@ -117,7 +117,9 @@ func TestTextPromptSendCancelNote(t *testing.T) {
 		t.Fatal("Esc must cancel the prompt")
 	}
 	s.keys("nbecause<Enter>")
-	s.keys("ihi<BS>ey there<Enter>")
+	s.keys("i")
+	mustContain(t, render(s, 80, 24), "hello") // the draft survived Esc
+	s.keys("<C-u>hi<BS>ey there<Enter>")
 	m, err := f.answerOf("agent:a", id)
 	if err != nil || !strings.Contains(m.Text, `"text":"hey there"`) || !strings.Contains(m.Text, `"note":"because"`) {
 		t.Fatalf("reply = %+v, %v", m, err)
@@ -258,7 +260,7 @@ func TestMessageToSelectedAskSender(t *testing.T) {
 	if s.M.Mode != ModeInput {
 		t.Fatalf("mode = %v", s.M.Mode)
 	}
-	mustContain(t, render(s, 80, 24), "Replying to Agent A about: Soft?", "address agent:a", "[listening] Claude Code", "does not answer the ask", "message> _", "Esc cancel")
+	mustContain(t, render(s, 80, 24), "To: Agent A", "It is running", "About: Soft?", "does not answer it", "│ _", "Esc keep draft")
 	s.keys("please wait<Enter>")
 	msgs, err := f.st.PendingMessages("agent:a", 10)
 	if err != nil || len(msgs) != 1 {
@@ -305,7 +307,7 @@ func TestComposePickerAndAddress(t *testing.T) {
 	}
 	// Typed address: invalid first, then valid.
 	s.keys("Mt")
-	mustContain(t, render(s, 80, 24), "address> _", "letters, digits")
+	mustContain(t, render(s, 80, 24), "│ _", "letters, digits")
 	s.keys("bad addr<Enter>")
 	if s.M.inputKind != "address" || s.M.inputErr == "" {
 		t.Fatal("invalid address must be refused with a hint")
@@ -620,7 +622,7 @@ func TestParseScriptAndDecodeInput(t *testing.T) {
 		t.Fatal("unknown token")
 	}
 	got := DecodeInput([]byte("a\x1b[Bb\x1b\r\x03\x7f\x1b[1;5C"))
-	want := []Key{Char('a'), Named(KeyDown), Char('b'), Named(KeyEsc), Named(KeyEnter), Named(KeyCtrlC), Named(KeyBackspace), Named(KeyRight)}
+	want := []Key{Char('a'), Named(KeyDown), Char('b'), Named(KeyAltEnter), Named(KeyCtrlC), Named(KeyBackspace), Named(KeyCtrlRight)}
 	if len(got) != len(want) {
 		t.Fatalf("%v", got)
 	}

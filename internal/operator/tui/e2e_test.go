@@ -387,7 +387,7 @@ func TestTmuxMessageAndDismissRoundTrip(t *testing.T) {
 
 	// m on the second ask (agent:two): note to its sender, sent with reply-to.
 	tm.keys("j", "m")
-	tm.waitFor("Replying to agent:two")
+	tm.waitFor("To: agent:two")
 	tm.literal("hold the canary")
 	tm.keys("Enter")
 	tm.waitFor("sent to agent:two")
@@ -406,15 +406,15 @@ func TestTmuxMessageAndDismissRoundTrip(t *testing.T) {
 
 	// M with a typed address: no ask involved.
 	tm.keys("M")
-	tm.waitFor("Message which recipient?")
+	tm.waitFor("Send a message to")
 	tm.keys("t")
 	tm.literal("task:throwaway")
 	tm.keys("Enter")
-	tm.waitFor("Message to task:throwaway")
+	tm.waitFor("To: task:throwaway")
 	tm.literal("status please")
 	tm.keys("Enter")
 	// Nobody listens on task:throwaway: the send needs an explicit confirm.
-	tm.waitFor("nobody is listening; it will not be read")
+	tm.waitFor("Send it anyway?")
 	tm.keys("Enter")
 	waitUntil(t, "typed address message", func() bool { return len(sb.inbox("task:throwaway")) == 1 })
 	if got := sb.inbox("task:throwaway")[0]; got.ReplyTo != "" || got.Text != `akagent.msg/v1 {"thread":"task:throwaway","task":"throwaway","text":"status please"}` || got.From != opAddr {

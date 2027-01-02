@@ -250,9 +250,9 @@ func TestPtyComposeMessageAndDismiss(t *testing.T) {
 	// Down to agent:two, then m, text, Enter.
 	pty.send("\x1b[B")
 	pty.send("m")
-	pty.waitFrame(t, "Replying to agent:two")
+	pty.waitFrame(t, "To: agent:two")
 	pty.send("hello from pty")
-	pty.waitFrame(t, "message> hello from pty_")
+	pty.waitFrame(t, "│ hello from pty")
 	pty.send("\r")
 	pty.waitFrame(t, "sent to agent:two")
 	waitUntil(t, "pty message delivered", func() bool { return len(sb.inbox("agent:two")) == 1 })
@@ -262,11 +262,11 @@ func TestPtyComposeMessageAndDismiss(t *testing.T) {
 
 	// Ctrl-J (a raw newline byte) adds a line instead of sending.
 	pty.send("m")
-	pty.waitFrame(t, "Replying to agent:two")
+	pty.waitFrame(t, "To: agent:two")
 	pty.send("a\nb")
-	pty.waitFrame(t, "message> a\u21b5b_")
+	pty.waitFrame(t, "│ b")
 	pty.send("\x1b")
-	pty.waitFrame(t, "cancelled")
+	pty.waitFrame(t, "draft kept")
 	if len(sb.inbox("agent:two")) != 1 {
 		t.Fatal("Esc must not send")
 	}
@@ -290,7 +290,7 @@ func TestPtyKillSwitchFlippedMidCompose(t *testing.T) {
 	cmd := pty.start(t, sb, "operator", "--refresh", "1s")
 	pty.waitFrame(t, "m message")
 	pty.send("m")
-	pty.waitFrame(t, "Replying to agent:one")
+	pty.waitFrame(t, "To: agent:one")
 	pty.send("secret plans")
 	marker := filepath.Join(sb.stateRoot(), "operator.disabled")
 	if err := os.WriteFile(marker, nil, 0o600); err != nil {
@@ -336,7 +336,7 @@ func TestPtyOfflineStoreKeepsDraft(t *testing.T) {
 	cmd := pty.start(t, sb, "operator", "--refresh", "1s")
 	pty.waitFrame(t, "m message")
 	pty.send("m")
-	pty.waitFrame(t, "Replying to agent:one")
+	pty.waitFrame(t, "To: agent:one")
 	pty.send("draft text")
 	// Make the message directory unwritable-by-type: replace it with a file.
 	msgs := filepath.Join(sb.stateRoot(), "messages")
@@ -349,7 +349,7 @@ func TestPtyOfflineStoreKeepsDraft(t *testing.T) {
 	}
 	pty.send("\r")
 	pty.waitFrame(t, "not sent:")
-	pty.waitFrame(t, "message> draft text_")
+	pty.waitFrame(t, "│ draft text")
 	_ = os.Remove(msgs)
 	_ = os.Rename(backup, msgs)
 	pty.send("\r")

@@ -55,7 +55,7 @@ func TestMessageToAskedTaskNeedsNoConfirmAndPickerShowsAge(t *testing.T) {
 	f.ask(5*time.Minute, "task:fresh", operator.Envelope{Type: "confirm", Title: "Merge?", Dedupe: "a"})
 	s := f.session()
 	s.keys("M")
-	mustContain(t, render(s, 100, 24), "[asked]", "asked 5m ago")
+	mustContain(t, render(s, 100, 24), "asked you 5m ago")
 	s.M.beginMessage("task:fresh", "")
 	s.keys("go ahead<Enter>")
 	if s.M.Mode == ModeConfirm {

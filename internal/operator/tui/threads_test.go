@@ -179,7 +179,9 @@ func TestPlainAndEnvelopedRepliesShowInThread(t *testing.T) {
 		t.Fatal("a plain message must not be an ask")
 	}
 	s.keys("T<Enter>")
-	mustContain(t, render(s, 80, 24), "plain, no envelope", "enveloped without a thread id", "agent 9f3ac1e2", hashAddr[:40])
+	mustContain(t, render(s, 80, 24), "plain, no envelope", "enveloped without a thread id", "agent 9f3ac1e2")
+	s.keys("i") // addresses are behind the details key
+	mustContain(t, render(s, 80, 24), hashAddr[:40])
 }
 
 func TestRestartKeepsHistory(t *testing.T) {
@@ -243,7 +245,7 @@ func TestConversationScrollsAndWrapsToTheEnd(t *testing.T) {
 	}
 	s.keys("g")
 	top := render(s, w, h)
-	mustContain(t, top, "Paragraph A:", "name: derived from the address")
+	mustContain(t, top, "Paragraph A:")
 	if strings.Contains(top, "LAST LINE") {
 		t.Fatal("g shows the top")
 	}
@@ -315,7 +317,7 @@ func TestComposeDraftWrapsAtPaneWidth(t *testing.T) {
 	s.keys("T<Enter>m")
 	s.keys(strings.Repeat("wrapping words ", 12) + "end")
 	screen := render(s, 80, 24)
-	if !strings.Contains(screen, "draft:") || !strings.Contains(screen, "wrapping words wrapping") {
+	if !strings.Contains(screen, "│ wrapping words wrapping") {
 		t.Fatalf("draft not shown wrapped:\n%s", screen)
 	}
 	for _, l := range strings.Split(screen, "\n") {
@@ -348,7 +350,7 @@ func TestSendInThreadFailuresKeepDraft(t *testing.T) {
 	}
 	// Offline store: the send fails, draft kept.
 	f.sendErr = errBoom
-	s.keys("mkeep me<Enter>")
+	s.keys("m<C-u>keep me<Enter>") // the oversize draft is kept until cleared
 	if s.M.Mode != ModeInput || s.M.input != "keep me" {
 		t.Fatalf("offline: %v %q", s.M.Mode, s.M.input)
 	}
@@ -501,7 +503,7 @@ func TestPickerRankingWithStatusBadges(t *testing.T) {
 	}
 	s.keys("A")
 	screen := render(s, 80, 24)
-	mustContain(t, screen, "[listening]", "[no listener]", "Active job", "waiting", "finished 3h", "Waiting job")
+	mustContain(t, screen, "running", "not listening, nobody reads it", "Active job", "finished 3h", "Waiting job")
 	if strings.Index(screen, "Active job") > strings.Index(screen, "Waiting job") {
 		t.Fatal("the listening entry must come first")
 	}

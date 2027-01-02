@@ -1,40 +1,40 @@
  akagent operator @akwin | open 10 | blocking 3 | fyi 2 | 15:00:00
-Message which recipient?
+Send a message to
 
-  1 [no listener] Extra task 11                      task:extra-11
-  2 [no listener] Extra task 12                      task:extra-12
-  3 [no listener] Extra task 13                      task:extra-13
-  4 [no listener] Extra task 14                      task:extra-14
-  5 [no listener] Extra task 15                      task:extra-15
-  6 [no listener] Extra task 16                      task:extra-16
-  7 [no listener] Extra task 17                      task:extra-17
-  8 [no listener] Extra task 18                      task:extra-18
-  9 [no listener] Extra task 19                      task:extra-19
-    [no listener] Extra task 20                      task:extra-20
-    [no listener] Extra task 21                      task:extra-21
-    [no listener] Extra task 22                      task:extra-22
-    [no listener] Extra task 23                      task:extra-23
-    [no listener] Extra task 24                      task:extra-24
-    [no listener] Extra task 25                      task:extra-25
-    [no listener] Extra task 26                      task:extra-26
-    [no listener] Extra task 27                      task:extra-27
-    [no listener] Extra task 28                      task:extra-28
-    [no listener] Extra task 29                      task:extra-29
-    [no listener] Extra task 30                      task:extra-30
-    [no listener] Extra task 31                      task:extra-31
-    [no listener] Extra task 32                      task:extra-32
-    [no listener] Extra task 33                      task:extra-33
-    [no listener] Extra task 34                      task:extra-34
-    [no listener] Extra task 35                      task:extra-35
-    [no listener] agent:zeta                         asked 5m ago
-    [no listener] agent:epsilon                      asked 10m ago
-    [no listener] agent:delta                        asked 15m ago
-    [no listener] agent:gamma                        asked 25m ago
->   [no listener] agent:beta                         asked 45m ago
-↑ (13 more)  ↓ (2 more)
-
-address agent:beta
-no listener: no registered receiver for this address
-a message will sit unread
+  1 Extra task 09                      not listening, nobody reads it
+  2 Extra task 10                      not listening, nobody reads it
+  3 Extra task 11                      not listening, nobody reads it
+  4 Extra task 12                      not listening, nobody reads it
+  5 Extra task 13                      not listening, nobody reads it
+  6 Extra task 14                      not listening, nobody reads it
+  7 Extra task 15                      not listening, nobody reads it
+  8 Extra task 16                      not listening, nobody reads it
+  9 Extra task 17                      not listening, nobody reads it
+    Extra task 18                      not listening, nobody reads it
+    Extra task 19                      not listening, nobody reads it
+    Extra task 20                      not listening, nobody reads it
+    Extra task 21                      not listening, nobody reads it
+    Extra task 22                      not listening, nobody reads it
+    Extra task 23                      not listening, nobody reads it
+    Extra task 24                      not listening, nobody reads it
+    Extra task 25                      not listening, nobody reads it
+    Extra task 26                      not listening, nobody reads it
+    Extra task 27                      not listening, nobody reads it
+    Extra task 28                      not listening, nobody reads it
+    Extra task 29                      not listening, nobody reads it
+    Extra task 30                      not listening, nobody reads it
+    Extra task 31                      not listening, nobody reads it
+    Extra task 32                      not listening, nobody reads it
+    Extra task 33                      not listening, nobody reads it
+    Extra task 34                      not listening, nobody reads it
+    Extra task 35                      not listening, nobody reads it
+    agent:zeta                         not listening, nobody reads it
+    agent:epsilon                      not listening, nobody reads it
+    agent:delta                        not listening, nobody reads it
+    agent:gamma                        not listening, nobody reads it
+    agent:beta                         not listening, nobody reads it
+    agent:alpha                        not listening, nobody reads it
+> t type an address...
+↑ (11 more)
 Showing all recipients  (A show recent)
-j/k PgUp/PgDn move  Enter/1-9 select  / filter  t address  Esc
+j/k move  Enter/1-9 select  / filter  i details  t address  Esc

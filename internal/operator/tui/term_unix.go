@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"encoding/base64"
 	"fmt"
 	"io"
 	"os"
@@ -32,6 +33,12 @@ func Size(f *os.File) (int, int) {
 const (
 	enterScreen = "\x1b[?1049h\x1b[?25l"
 	leaveScreen = "\x1b[?25h\x1b[?1049l"
+
+	// While a field is open: mouse presses and drags in SGR form, bracketed
+	// paste, and distinct Shift+Enter by either the kitty protocol or xterm's
+	// modifyOtherKeys. A terminal ignores what it does not know.
+	enterField = "\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[>1u\x1b[>4;2m"
+	leaveField = "\x1b[>4m\x1b[<u\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l"
 )
 
 // Run drives the session on a real terminal until quit. The terminal is
@@ -51,7 +58,11 @@ func Run(s *Session, in, out *os.File) (err error) {
 		return err
 	}
 	_, _ = io.WriteString(out, enterScreen)
+	field := false
 	restore := func() {
+		if field {
+			_, _ = io.WriteString(out, leaveField)
+		}
 		_, _ = io.WriteString(out, leaveScreen)
 		_ = unix.IoctlSetTermios(fd, ioctlWriteTermios, saved)
 	}
@@ -68,11 +79,12 @@ func Run(s *Session, in, out *os.File) (err error) {
 
 	keys := make(chan []Key, 8)
 	go func() {
-		buf := make([]byte, 256)
+		var decoder Decoder
+		buf := make([]byte, 4096)
 		for {
 			n, rerr := in.Read(buf)
 			if n > 0 {
-				keys <- DecodeInput(buf[:n])
+				keys <- decoder.Feed(buf[:n])
 			}
 			if rerr != nil {
 				close(keys)
@@ -91,9 +103,22 @@ func Run(s *Session, in, out *os.File) (err error) {
 	draw := func() {
 		w, h := Size(out)
 		s.M.SetSize(w, h)
-		_, _ = io.WriteString(out, frame(Render(s.M, w, h), w))
+		if editing := s.M.Editing(); editing != field {
+			field = editing
+			if field {
+				_, _ = io.WriteString(out, enterField)
+			} else {
+				_, _ = io.WriteString(out, leaveField)
+			}
+		}
+		lines := Render(s.M, w, h)
+		_, _ = io.WriteString(out, frame(lines, w, s.M.Highlights()))
+		if text := s.M.TakeClipboard(); text != "" {
+			_, _ = io.WriteString(out, "\x1b]52;c;"+base64.StdEncoding.EncodeToString([]byte(text))+"\a")
+		}
 	}
 	draw()
+	defer s.SaveDrafts()
 	defer func() {
 		if err == nil && s.M.Restart {
 			err = ErrRestart
@@ -127,7 +152,7 @@ func Run(s *Session, in, out *os.File) (err error) {
 
 // frame positions the cursor home and rewrites every line, styling the title
 // bar and the key-hint footer. Lines are padded so no stale cell survives.
-func frame(lines []string, w int) string {
+func frame(lines []string, w int, spans []Span) string {
 	var b strings.Builder
 	b.WriteString("\x1b[H")
 	for i, l := range lines {
@@ -135,7 +160,7 @@ func frame(lines []string, w int) string {
 		if pad < 0 {
 			pad = 0
 		}
-		text := l + strings.Repeat(" ", pad)
+		text := reverse(l+strings.Repeat(" ", pad), i, spans)
 		switch {
 		case i == 0:
 			b.WriteString("\x1b[7m" + text + "\x1b[0m")
@@ -149,4 +174,32 @@ func frame(lines []string, w int) string {
 		}
 	}
 	return b.String()
+}
+
+// reverse draws the cells of line n that a span covers in reverse video.
+func reverse(text string, n int, spans []Span) string {
+	for _, s := range spans {
+		if s.Line != n {
+			continue
+		}
+		var b strings.Builder
+		cell, on := 0, false
+		for _, r := range text {
+			if !on && cell >= s.From && cell < s.To {
+				b.WriteString("\x1b[7m")
+				on = true
+			}
+			if on && cell >= s.To {
+				b.WriteString("\x1b[27m")
+				on = false
+			}
+			b.WriteRune(r)
+			cell += textWidth(string(r))
+		}
+		if on {
+			b.WriteString("\x1b[27m")
+		}
+		return b.String()
+	}
+	return text
 }

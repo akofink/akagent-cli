@@ -214,6 +214,42 @@ func (b ServiceBackend) Cancel(id string) (operator.Outgoing, error) {
 	return svc.CancelWaiting(id)
 }
 
+// Drafts reads the unsent text kept from before.
+func (b ServiceBackend) Drafts() map[string]string {
+	svc, err := b.Open()
+	if err != nil {
+		return nil
+	}
+	return svc.Drafts()
+}
+
+// SaveDrafts keeps the changed drafts, except from a view that only reads.
+func (b ServiceBackend) SaveDrafts(changed map[string]string) error {
+	svc, err := b.Open()
+	if err != nil || svc.ReadOnly {
+		return err
+	}
+	return svc.SaveDrafts(changed)
+}
+
+// drafts is the backend that keeps unsent text, when it does.
+type drafts interface {
+	Drafts() map[string]string
+	SaveDrafts(map[string]string) error
+}
+
+// SaveDrafts writes the drafts that changed. A failure keeps the view usable:
+// the text stays in it.
+func (s *Session) SaveDrafts() {
+	b, ok := s.B.(drafts)
+	if !ok || !s.draftsLoaded || !s.B.Switch().Enabled {
+		return
+	}
+	if changed := s.M.TakeDrafts(); changed != nil {
+		_ = b.SaveDrafts(changed)
+	}
+}
+
 // Delivery reads the state of a sent message from the store.
 func (b ServiceBackend) Delivery(id, to string) (operator.DeliveryState, error) {
 	svc, err := b.Open()
@@ -235,7 +271,8 @@ type Session struct {
 	// tests) turns update detection off, so --keys output stays deterministic.
 	Watch Watcher
 	// Coordinator is an optional read-only route lookup on entry to help.
-	Coordinator func() CoordinatorRoute
+	Coordinator  func() CoordinatorRoute
+	draftsLoaded bool
 }
 
 // Watcher reports whether the installed akagent changed, and can say whether
@@ -272,7 +309,15 @@ func (s *Session) Refresh() {
 	now := s.B.Now()
 	if sw := s.B.Switch(); !sw.Enabled {
 		s.M.SetDisabled(sw.Reason, now)
+		s.draftsLoaded = false
 		return
+	}
+	if b, ok := s.B.(drafts); ok {
+		if !s.draftsLoaded {
+			s.M.SetDrafts(b.Drafts())
+			s.draftsLoaded = true
+		}
+		s.SaveDrafts()
 	}
 	res, err := s.B.List()
 	if err != nil {
@@ -314,11 +359,15 @@ func (s *Session) Refresh() {
 // Key applies a key and performs the effects it queued.
 func (s *Session) Key(k Key) {
 	wasHelp := s.M.Mode == ModeHelp
+	editing := s.M.Editing()
 	s.M.HandleKey(k)
 	if s.Coordinator != nil && !wasHelp && s.M.Mode == ModeHelp {
 		s.M.coordinatorRoute = s.Coordinator()
 	}
 	s.RunEffects()
+	if editing && !s.M.Editing() || s.M.Quit {
+		s.SaveDrafts()
+	}
 }
 
 // RunEffects performs queued effects, refreshing after any store change.
@@ -455,5 +504,6 @@ func (s *Session) RunScript(keys []Key, w, h int) string {
 		}
 		s.Key(k)
 	}
+	s.SaveDrafts()
 	return strings.Join(Render(s.M, w, h), "\n") + "\n"
 }

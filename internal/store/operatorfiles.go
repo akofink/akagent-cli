@@ -9,6 +9,9 @@ import (
 	"strings"
 )
 
+// MaxMessageTextBytes is the limit of one message's text.
+const MaxMessageTextBytes = maxMessageTextBytes
+
 // Operator files are small records the operator views keep under the state
 // root, one level of directory deep.
 

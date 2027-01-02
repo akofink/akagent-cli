@@ -1,11 +1,8 @@
  akagent operator @akwin | open 10 | blocking 3 | fyi 2 | 15:00:00
-Replying to agent:alpha about: Merge PR 123?
-address agent:alpha
-[no listener] nobody is listening; it will not be read (you will confirm)
-this note does not answer the ask; the ask stays open until you answer it
-13 of 16384 bytes; sent as plain text
-draft:
-  not delivered_
+To: agent:alpha
+Nobody is reading this.
+About: Merge PR 123?
+This does not answer it; it stays open.
 
 
 
@@ -36,5 +33,8 @@ draft:
 
 
 
-nobody is listening; it will not be read. Send it anyway?
+│ not delivered
+│
+│
+Nobody is reading this. Send it anyway?
 Enter send anyway  any other key returns to your draft

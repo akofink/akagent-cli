@@ -1,15 +1,15 @@
  akagent operator @akwin | open 1 | blocking 1 | fyi 0 | 15:00:00
-Message which recipient?
+Send a message to
 
-> 1 [listening]   Release notes writer     seen 20s hc t31 (dev / inbox) Claud…
-  2 [listening]   Codex 01a1bcda           seen 3m Codex
+> 1 Release notes writer             running
+  2 Codex 01a1bcda                   busy, may see it after its turn
   t type an address...
 
-address
-workflow:v1:1111111111111111111111111111111111111111111111111111111111111111
-listening: Claude Code, session 8c33ee08, hc t31 (dev / inbox)
-also registered
-workflow:v1:3333333333333333333333333333333333333333333333333333333333333333
+
+
+
+
+
 
 
 
@@ -21,4 +21,4 @@ workflow:v1:3333333333333333333333333333333333333333333333333333333333333333
 
 
 +2 finished tasks, +2 no-listener hidden  (A show all)
-j/k PgUp/PgDn move  Enter/1-9 select  / filter  t address  Esc
+j/k move  Enter/1-9 select  / filter  i details  t address  Esc

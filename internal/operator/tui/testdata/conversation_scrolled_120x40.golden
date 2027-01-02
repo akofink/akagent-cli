@@ -1,6 +1,5 @@
  akagent operator @akwin | open 0 | blocking 0 | fyi 0 | 15:00:00
-address agent:long  thread agent:long
-name: derived from the address (no record names it)
+agent:long
 
 agent:long  1h ago  [new]
   Paragraph A: the migration plan touches the billing pipeline, the queue consumers, and the nightly reconciliation
@@ -36,5 +35,6 @@ agent:long  1h ago  [new]
   789
   wide 界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界
   LAST LINE: end of the message?[2J
-[lines 2-38 of 38]
-Esc back  j/k PgUp/PgDn scroll  g/G top/bottom  m reply  ? help  q quit
+
+
+Esc back  j/k scroll  g/G top/end  m reply  i details  ? help  q quit

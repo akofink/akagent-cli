@@ -1,5 +1,5 @@
  akagent operator @akwin | open 0 | blocking 0 | fyi 0 | 15:00:00
-Message which recipient?
+Send a message to
 
 > t type an address...
 
@@ -37,4 +37,4 @@ Message which recipient?
 
 
 
-j/k PgUp/PgDn move  Enter/1-9 select  / filter  t address  Esc
+j/k move  Enter/1-9 select  / filter  i details  t address  Esc

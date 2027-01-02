@@ -46,12 +46,16 @@ func TestPickerTagsAndRankingGolden(t *testing.T) {
 		// agent:alpha (the asker) has no receiver and is tagged no listener too.
 		t.Fatalf("tags = %s", got)
 	}
+	checkGolden(t, "picker_listening_tags", s)
+	if plain := render(s, 80, 24); strings.Contains(plain, f.recips[0].Addr) || strings.Contains(plain, "hc t31") {
+		t.Fatalf("addresses and hosts belong behind the details key:\n%s", plain)
+	}
+	s.keys("i")
 	screen := render(s, 80, 24)
-	mustContain(t, screen, "[listening]", "Release notes writer", "Claude Code", "hc t31 (dev / inbox)", "seen 20s", "also registered", f.recips[0].AlsoRegistered[0], "+2 finished tasks, +2 no-listener hidden")
+	mustContain(t, screen, "running", "Release notes writer", "Claude Code", "hc t31 (dev / inbox)", "also registered", f.recips[0].AlsoRegistered[0], "+2 finished tasks, +2 no-listener hidden")
 	if strings.Contains(screen, "Build pipeline worker") || strings.Contains(screen, "Release checklist") {
 		t.Fatalf("default picker listed an inactive address:\n%s", screen)
 	}
-	checkGolden(t, "picker_listening_tags", s)
 	s.keys("A")
 	checkGolden(t, "picker_show_all", s)
 	s.keys("/INBOX")
@@ -63,7 +67,7 @@ func TestPickerTagsAndRankingGolden(t *testing.T) {
 	s.keys("<Esc>")
 	// Selecting the held-wake agent shows the note on screen.
 	s.keys("j")
-	mustContain(t, render(s, 80, 24), "agent may not see this until its next turn", "listening: Codex")
+	mustContain(t, render(s, 80, 24), "busy, may see it after its turn", "listening: Codex")
 	// A no-listener row says so in its details.
 	s.keys("jjj")
 	mustContain(t, render(s, 80, 24), "no listener: task address convention", "a message will sit unread")
@@ -112,7 +116,7 @@ func TestNoListenerSendNeedsExplicitConfirm(t *testing.T) {
 		t.Fatal("nothing may be sent before the confirm")
 	}
 	screen := render(s, 80, 24)
-	mustContain(t, screen, "nobody is listening; it will not be read", "Enter send anyway", "is anyone there?")
+	mustContain(t, screen, "Nobody is reading this. Send it anyway?", "Enter send anyway", "is anyone there?")
 	checkGolden(t, "no_listener_confirm", s)
 	// Any other key returns to the draft, still unsent.
 	s.keys("x")
@@ -134,7 +138,7 @@ func TestListeningSendNeedsNoConfirmAndNotesHeldWake(t *testing.T) {
 	f := pickerFixture(t)
 	s := f.session()
 	s.keys("M2")
-	mustContain(t, render(s, 80, 24), "[listening] Codex", "agent may not see this until its next turn")
+	mustContain(t, render(s, 80, 24), "To: Codex", "may not see your message until its next turn")
 	s.keys("hello<Enter>")
 	if s.M.Mode == ModeConfirm {
 		t.Fatal("a listening agent needs no confirm")
@@ -171,7 +175,7 @@ func TestReplyingToLineAndKeystrokeCounts(t *testing.T) {
 	}
 	press("m")
 	screen := render(s, 80, 24)
-	mustContain(t, screen, "Replying to Release owner about: What should the release be called?", "[listening] Claude Code", "this note does not answer the ask")
+	mustContain(t, screen, "To: Release owner", "About: What should the release be called?", "This does not answer it")
 	checkGolden(t, "replying_to", s)
 	textKeys := count
 	_ = textKeys
@@ -564,7 +568,7 @@ func TestLongNamesTruncateWithEllipsisAndNeverWrap(t *testing.T) {
 	// Each candidate is exactly one row.
 	rows := 0
 	for _, l := range strings.Split(screen, "\n") {
-		if strings.Contains(l, "[listening]") || strings.Contains(l, "[no listener]") {
+		if len(l) > 3 && (l[:2] == "> " || l[:2] == "  ") && l[2] >= '1' && l[2] <= '9' && l[3] == ' ' {
 			rows++
 		}
 	}

@@ -1,17 +1,17 @@
  akagent operator @akwin | open 0 | blocking 0 | fyi 0 | unread 4 | 15:00:00
-Message which recipient?
+Send a message to
 
-> 1 [listening]   agent:two                seen 1m Claude Code
-  2 [listening]   task:build-ci            seen 1m Claude Code
-  3 [listening]   agent 9f3ac1e2           seen 1m Claude Code
-  4 [no listener] Operator inbox threads   active
-  5 [no listener] Review the compose flow  waiting
-  6 [no listener] Release checklist        blocked
-  7 [no listener] Pane identity            finished 3h
+> 1 agent:two                        running
+  2 task:build-ci                    running
+  3 agent 9f3ac1e2                   running
+  4 Operator inbox threads           not listening, nobody reads it
+  5 Review the compose flow          not listening, nobody reads it
+  6 Release checklist                not listening, nobody reads it
+  7 Pane identity                    finished 3h ago, nobody reads it
   t type an address...
 
-address agent:two
-listening: Claude Code
+
+
 
 
 
@@ -21,4 +21,4 @@ listening: Claude Code
 
 
 Showing all recipients  (A show recent)
-j/k PgUp/PgDn move  Enter/1-9 select  / filter  t address  Esc
+j/k move  Enter/1-9 select  / filter  i details  t address  Esc

@@ -1,11 +1,8 @@
  akagent operator @akwin | open 10 | blocking 3 | fyi 2 | 15:00:00
-Replying to agent:gamma about: Enable verbose logs for the soak test?
-address agent:gamma
-[no listener] nobody is listening; it will not be read (you will confirm)
-this note does not answer the ask; the ask stays open until you answer it
-0 of 16384 bytes; sent as plain text
-draft:
-  _
+To: agent:gamma
+Nobody is reading this. You will be asked to confirm.
+About: Enable verbose logs for the soak test?
+This does not answer it; it stays open.
 
 
 
@@ -20,5 +17,8 @@ draft:
 
 
 
-message> _
-Enter send  Ctrl-J or trailing \ newline  Esc cancel
+│ _
+│
+│
+
+Enter send  Shift+Enter new line  Esc keep draft  Ctrl-O details

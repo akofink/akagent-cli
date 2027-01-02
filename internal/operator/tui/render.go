@@ -174,10 +174,8 @@ func Render(m *Model, w, h int) []string {
 	if h < 6 {
 		h = 6
 	}
-	head := []string{m.titleBarFor(w)}
-	if s := m.statusLine(); s != "" {
-		head = append(head, wrap(s, w, 2)...)
-	}
+	m.SetSize(w, h)
+	head := m.headRows(w)
 	avail := h - len(head) - 2
 	var body []string
 	var footer []string
@@ -190,13 +188,16 @@ func Render(m *Model, w, h int) []string {
 		footer = []string{" build " + clean(shortRev(m.Build), 12), "any key returns"}
 	case m.Mode == ModePick:
 		body = m.pickBody(w, avail)
-		footer = []string{m.pickNote(), "j/k PgUp/PgDn move  Enter/1-9 select  / filter  t address  Esc"}
+		footer = []string{m.pickNote(), "j/k move  Enter/1-9 select  / filter  i details  t address  Esc"}
+		if w < 62 {
+			footer[1] = "Enter select  / filter  i details  Esc"
+		}
 		if m.pickEditing {
 			footer[1] = "↑/↓ move  Enter select  Tab stop typing  Esc clear filter"
 		}
 	case m.Mode == ModeConfirm && m.confirmKind == "send":
-		body = m.composeBody(w, avail)
-		footer = []string{"nobody is listening; it will not be read. Send it anyway?", "Enter send anyway  any other key returns to your draft"}
+		body = m.inputBody(w, avail)
+		footer = []string{"Nobody is reading this. Send it anyway?", "Enter send anyway  any other key returns to your draft"}
 	case m.Mode == ModeConfirm:
 		body = m.underlay(w, avail)
 		footer = []string{"dismiss BLOCKING ask? an agent is waiting; it gets a dismissed reply", "Enter confirm dismiss  any other key cancels"}
@@ -204,25 +205,14 @@ func Render(m *Model, w, h int) []string {
 			footer[0] = "dismiss BLOCKING ask? an agent is waiting; it gets a dismissal and your note"
 		}
 	case m.Mode == ModeInput:
-		body = m.underlay(w, avail)
-		footer = []string{m.inputLine(w), "Enter send  Esc cancel"}
-		switch m.inputKind {
-		case "note":
-			footer[1] = "Enter save note  Esc cancel"
-		case "message":
-			body = m.composeBody(w, avail)
-			footer[1] = "Enter send  Ctrl-J or trailing \\ newline  Esc cancel"
-		case "address":
-			body = m.composeBody(w, avail)
-			footer[1] = "Enter next  Esc back to the picker"
-		}
+		body, footer = m.inputBody(w, avail), m.inputFooter(w)
 	case m.Mode == ModeDetail:
 		all := m.detailBody(w)
 		body, footer = m.scrolled(all, avail), []string{m.scrollContext(all, avail, m.contextLine()), m.detailHint(len(all), avail)}
 	case m.Mode == ModeThread:
 		all := m.conversationLines(w)
 		body = m.scrolled(all, avail)
-		keys := "Esc back  j/k PgUp/PgDn scroll  g/G top/bottom  m reply  ? help  q quit"
+		keys := "Esc back  j/k scroll  g/G top/end  m reply  i details  ? help  q quit"
 		if m.waitingMessage() != "" {
 			keys = "Esc back  j/k scroll  m reply  C cancel waiting  ? help  q quit"
 		}
@@ -301,119 +291,6 @@ func (m *Model) detailHint(total, avail int) string {
 	return "Esc back  j/k next  n note  d snooze  x dismiss  m message  ? help  q quit"
 }
 
-func (m *Model) inputLine(w int) string {
-	label := "answer> "
-	switch m.inputKind {
-	case "note":
-		label = "note> "
-	case "message":
-		label = "message> "
-	case "address":
-		label = "address> "
-	}
-	text := clean(strings.ReplaceAll(m.input, "\n", "\u21b5"), MaxMessageBytes)
-	room := w - len(label) - 1
-	if r := []rune(text); len(r) > room && room > 0 {
-		text = string(r[len(r)-room:])
-	}
-	return label + text + "_"
-}
-
-// composeBody shows who the message goes to and the draft, wrapped at the pane
-// width. In a thread it also shows the end of the conversation above the draft.
-func (m *Model) composeBody(w, avail int) []string {
-	var lines []string
-	if m.inputKind == "address" {
-		lines = append(lines, "Send a message to which address?", "")
-		lines = append(lines, wrapFull("Format: "+AddressHint+".", w-2)...)
-		if m.inputErr != "" {
-			lines = append(lines, "", "! "+clean(m.inputErr, 300))
-		}
-		return lines
-	}
-	draft := indentLines(wrapFull(strings.ReplaceAll(m.input, "\r", "")+"_", w-2), "  ")
-	var info []string
-	name := m.nameOf(m.msgTo)
-	ask, isAsk := m.itemByID(m.msgReply)
-	switch {
-	case isAsk && m.msgThread == "":
-		info = append(info, preview("Replying to "+name+" about: "+ask.Title, w-1))
-	case m.msgReply != "":
-		info = append(info, preview("Replying to "+name, w-1))
-	default:
-		info = append(info, preview("Message to "+name, w-1))
-	}
-	info = append(info, preview("address "+m.msgTo, w-1))
-	info = append(info, m.listenerLines(m.msgTo, w)...)
-	if m.msgThread != "" {
-		_, existing := m.threadByID(m.msgThread)
-		label := "new thread " + m.msgThread
-		if existing {
-			label = "reply in thread " + m.msgThread
-		}
-		info = append(info, wrapFull(label+"; sent in an akagent.msg/v1 envelope carrying the thread id", w-1)...)
-		info = append(info, fmt.Sprintf("%d of %d bytes", len(m.input), MaxMessageBytes))
-	} else {
-		if isAsk {
-			info = append(info, wrapFull("this note does not answer the ask; the ask stays open until you answer it", w-1)...)
-		} else if m.msgReply != "" {
-			info = append(info, wrapFull("note on message "+m.msgReply+" (sent with reply-to)", w-1)...)
-		}
-		info = append(info, fmt.Sprintf("%d of %d bytes; sent as plain text", len(m.input), MaxMessageBytes))
-	}
-	if m.inputErr != "" {
-		info = append(info, "! "+clean(m.inputErr, 300))
-	}
-	room := avail - len(info) - 1 // one separator line above the draft
-	if m.msgThread != "" && m.thr != nil && room > len(draft) {
-		convo := m.conversationLines(w)
-		keep := room - len(draft)
-		if len(convo) > keep {
-			convo = convo[len(convo)-keep:]
-		}
-		lines = append(lines, convo...)
-	}
-	lines = append(lines, info...)
-	lines = append(lines, "draft:")
-	if over := len(lines) + len(draft) - avail; over > 0 && over < len(draft) {
-		draft = draft[over:] // keep the cursor end visible
-	}
-	return append(lines, draft...)
-}
-
-// listenerLines says whether anything is listening on addr, and when the
-// agent may not see a message at once.
-func (m *Model) listenerLines(addr string, w int) []string {
-	if box, ok := m.mailbox(addr); ok {
-		return wrapFull("["+box.Tag+"] "+mailboxMeans(box), w-1)
-	}
-	if operator.IsRemoteAddress(addr) {
-		return wrapFull("[remote] sent over hc, or waits here while that machine is unreachable", w-1)
-	}
-	l, ok := m.live[addr]
-	if at, asked := m.askedAt(addr); !ok && asked {
-		return wrapFull("["+TagAsked+"] no registered receiver, but it asked "+age(m.Now.Sub(at))+" ago and should read its inbox", w-1)
-	}
-	if by, stale := m.staleBy[addr]; !ok && stale {
-		return wrapFull("["+TagStale+"] superseded by "+clean(by, 80)+" on the same terminal; nobody reads this inbox (you will confirm)", w-1)
-	}
-	if !ok {
-		return wrapFull("["+TagNoListener+"] nobody is listening; it will not be read (you will confirm)", w-1)
-	}
-	line := "[" + TagListening + "]"
-	if l.CLI != "" {
-		line += " " + l.CLI
-	}
-	if l.Where != "" {
-		line += ", " + l.Where
-	}
-	lines := wrapFull(line, w-1)
-	if l.WakeHeld {
-		lines = append(lines, wrapFull("agent may not see this until its next turn", w-1)...)
-	}
-	return lines
-}
-
 func (m *Model) pickNote() string {
 	_, hidden := m.pickerRows()
 	var parts []string
@@ -439,17 +316,48 @@ func (m *Model) pickNote() string {
 	}
 }
 
+// pickStatus says in a few words what a message to c does.
+func (m *Model) pickStatus(c Recipient) string {
+	switch {
+	case c.Mailbox:
+		var s string
+		switch c.Tag {
+		case operator.StateAwake:
+			s = "running"
+		case operator.StateAsleep:
+			s = "asleep, your message starts it"
+		case operator.StateOff:
+			s = "paused, your message waits"
+		default:
+			s = "not reachable, your message waits"
+		}
+		if stale := m.mailboxAge(c); stale != "" {
+			s += " (" + stale + ")"
+		}
+		return s
+	case c.Tag == TagListening:
+		if c.WakeHeld {
+			return "busy, may see it after its turn"
+		}
+		return "running"
+	case c.Tag == TagAsked:
+		return "asked you " + age(m.Now.Sub(c.Asked)) + " ago"
+	case c.Tag == TagStale:
+		return "replaced, nobody reads it"
+	case c.Finished && !c.At.IsZero():
+		return "finished " + age(m.Now.Sub(c.At)) + " ago, nobody reads it"
+	}
+	return "not listening, nobody reads it"
+}
+
+// pickDetail is what the details key adds under the list.
 func (m *Model) pickDetail(c Recipient, w, avail int) []string {
-	if c.Addr == "" {
+	if c.Addr == "" || !m.details {
 		return nil
 	}
 	detail := append([]string{""}, wrap("address "+c.Addr, w, 7)...)
 	if c.Mailbox {
-		detail = append(detail, preview(c.Tag+": "+mailboxMeans(c), w-1))
-		if stale := m.mailboxAge(c); stale != "" {
-			detail = append(detail, preview("state "+stale, w-1))
-		}
-		return detail
+		return append(detail, preview("permanent mailbox on "+clean(c.Machine, 40)+": "+c.Tag, w-1))
 	}
 	if c.Tag == TagAsked {
 		return append(detail, preview("asked "+age(m.Now.Sub(c.Asked))+" ago: no registered receiver, but it reads its answer from this inbox", w-1))
@@ -508,13 +416,9 @@ func (m *Model) pickBody(w, avail int) []string {
 			filter += "  (no matching recipients)"
 		}
 	}
-	lines := []string{"Message which recipient?", filter}
+	lines := []string{"Send a message to", filter}
 	top, listRoom := m.pickWindow(cands, cur, w, avail)
-	nameW := 24
-	if w >= 110 {
-		nameW = 34
-	}
-	tagW := len("[no listener]")
+	nameW := min(max(w*2/5, 16), 34)
 	for i := top; i < len(cands) && i < top+listRoom; i++ {
 		mark := "  "
 		if i == cur {
@@ -533,42 +437,8 @@ func (m *Model) pickBody(w, avail int) []string {
 		if name == "" {
 			name = operator.FallbackName(c.Addr)
 		}
-		var rest []string
-		if c.Badge != "" {
-			rest = append(rest, c.Badge)
-		}
-		switch {
-		case c.Mailbox:
-			rest = append(rest, mailboxMeans(c))
-			if stale := m.mailboxAge(c); stale != "" {
-				rest = append(rest, "("+stale+")")
-			}
-		case (c.Tag == TagListening || c.Tag == TagStale) && !c.At.IsZero():
-			rest = append(rest, "seen "+age(m.Now.Sub(c.At)))
-		case c.Tag == TagAsked && !c.Asked.IsZero():
-			rest = append(rest, "asked "+age(m.Now.Sub(c.Asked))+" ago")
-		case c.Finished && !c.At.IsZero():
-			if c.Badge == "finished" {
-				rest = nil
-			}
-			rest = append(rest, "finished "+age(m.Now.Sub(c.At)))
-		}
-		if c.Where != "" {
-			rest = append(rest, c.Where)
-		}
-		if c.CLI != "" {
-			rest = append(rest, c.CLI)
-		}
-		restText := strings.Join(rest, " ")
-		if restText == "" {
-			restText = c.Label
-		}
-		if restText == "" {
-			restText = c.Addr
-		}
-		tag := "[" + c.Tag + "]"
-		room := max(w-1-len(mark+num)-nameW-1-tagW-1, 1)
-		lines = append(lines, mark+num+fit(tag, tagW)+" "+fit(preview(name, nameW), nameW)+" "+preview(clean(restText, 120), room))
+		room := max(w-1-len(mark+num)-nameW-1, 1)
+		lines = append(lines, mark+num+fit(preview(name, nameW), nameW)+" "+preview(m.pickStatus(c), room))
 	}
 	var hints []string
 	if top > 0 {
@@ -581,19 +451,6 @@ func (m *Model) pickBody(w, avail int) []string {
 		lines = append(lines, strings.Join(hints, "  "))
 	}
 	return append(lines, m.pickDetail(cands[cur], w, avail)...)
-}
-
-// mailboxMeans says what a message to a mailbox in its state does.
-func mailboxMeans(c Recipient) string {
-	switch c.Tag {
-	case operator.StateAwake:
-		return "a message reaches it"
-	case operator.StateAsleep:
-		return "a message starts it"
-	case operator.StateOff:
-		return "waking is off: a message waits"
-	}
-	return "a message waits here"
 }
 
 // mailboxAge says how old a mailbox's state is when that matters: a watcher
@@ -1021,9 +878,9 @@ func (m *Model) helpBody() []string {
                blocking ask asks for Enter to confirm first)
  m             reply to the selected ask's sender ("Replying to <name>",
                Enter sends; the ask stays open); on a thread, reply in it
- M             picker: [listening] agents first, then recent finished tasks (a
-               send to those asks you to confirm). Ctrl-J or a trailing \
-               adds a newline
+ M             list: machines first, then running agents; A shows all,
+               i details. In a field: Shift+Enter, Alt+Enter or Ctrl-J is a
+               new line; mouse selects; Ctrl-Z undo, Ctrl-Y redo
  T             threads view; "N wd" marks asks agents took back
  R             restart into a newer installed akagent (title: UPDATED)
  PgUp/PgDn g/G scroll a long detail or conversation (j/k when long)

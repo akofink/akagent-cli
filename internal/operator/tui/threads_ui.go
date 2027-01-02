@@ -197,12 +197,14 @@ func (m *Model) conversationLines(w int) []string {
 	sum := v.Summary
 	var lines []string
 	lines = append(lines, wrapFull(sum.Name.Full, w-1)...)
-	meta := "address " + sum.Peer + "  thread " + sum.ID
-	if sum.Task != "" {
-		meta += "  task " + sum.Task
+	if m.details {
+		meta := "address " + sum.Peer + "  thread " + sum.ID
+		if sum.Task != "" {
+			meta += "  task " + sum.Task
+		}
+		lines = append(lines, wrapFull(meta, w-1)...)
+		lines = append(lines, wrapFull(sourceNote(sum.Name.Source), w-1)...)
 	}
-	lines = append(lines, wrapFull(meta, w-1)...)
-	lines = append(lines, wrapFull(sourceNote(sum.Name.Source), w-1)...)
 	if v.Truncated > 0 {
 		lines = append(lines, fmt.Sprintf("(%d older messages not shown)", v.Truncated))
 	}
@@ -357,6 +359,8 @@ func (m *Model) keyThread(k Key) {
 		}
 	case k.Rune == 'M':
 		m.message(row{}, false, true)
+	case k.Rune == 'i' || k.Special == "ctrl-o":
+		m.details = !m.details
 	case k.Rune == 'C':
 		if id := m.waitingMessage(); id != "" && !m.refuse() {
 			m.emit(Effect{Kind: EffCancel, ID: id})

@@ -1,14 +1,14 @@
  akagent operator @akwin | open 10 | blocking 3 | fyi 2 | 15:00:00
-Message which recipient?
+Send a message to
 
-> 1 [listening]   akagent dev              seen 5s hc t31 Claude Code
+> 1 akagent dev                      running
   t type an address...
 
-address
-workflow:v1:eaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaea
-listening: Claude Code, hc t31
-also registered
-workflow:v1:a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0
+
+
+
+
+
 
 
 
@@ -21,4 +21,4 @@ workflow:v1:a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0
 
 
 +6 no-listener, +1 stale hidden  (A show all)
-j/k PgUp/PgDn move  Enter/1-9 select  / filter  t address  Esc
+j/k move  Enter/1-9 select  / filter  i details  t address  Esc

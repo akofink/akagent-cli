@@ -10,9 +10,9 @@ Operator inbox keys
                blocking ask asks for Enter to confirm first)
  m             reply to the selected ask's sender ("Replying to <name>",
                Enter sends; the ask stays open); on a thread, reply in it
- M             picker: [listening] agents first, then recent finished tasks (a
-               send to those asks you to confirm). Ctrl-J or a trailing \
-               adds a newline
+ M             list: machines first, then running agents; A shows all,
+               i details. In a field: Shift+Enter, Alt+Enter or Ctrl-J is a
+               new line; mouse selects; Ctrl-Z undo, Ctrl-Y redo
  T             threads view; "N wd" marks asks agents took back
  R             restart into a newer installed akagent (title: UPDATED)
  PgUp/PgDn g/G scroll a long detail or conversation (j/k when long)
